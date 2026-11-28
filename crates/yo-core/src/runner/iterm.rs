@@ -52,7 +52,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Focused, LaunchSpec, Launched, Pane, Runner, RunnerKind, Tabs, WindowChoice, valid_tab,
+    Focused, LaunchSpec, Launched, Pane, Runner, RunnerKind, Tabs, Typed, WindowChoice, valid_tab,
 };
 use crate::harness::shell_word;
 use crate::ojson::OValue;
@@ -70,6 +70,7 @@ const RESYNC: &str = include_str!("iterm/resync.applescript");
 const CLOSE: &str = include_str!("iterm/close.applescript");
 const TABS: &str = include_str!("iterm/tabs.applescript");
 const OWN_TAB: &str = include_str!("iterm/own_tab.applescript");
+const TYPE: &str = include_str!("iterm/type.applescript");
 
 /// `osascript -` with `script` on stdin and `args` after it.
 fn script(script: &str, args: &[&str]) -> CommandSpec {
@@ -520,6 +521,19 @@ impl Runner for Iterm {
         Iterm::own_tab(sys, session)
     }
 
+    fn type_line(&self, sys: &dyn Sys, tty: &str, clear: &str, line: &str) -> Typed {
+        let said = sys
+            .cmd()
+            .run(&script(TYPE, &[tty, clear, line]))
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.text());
+        match said.as_deref() {
+            Some("typed") => Typed::Yes,
+            _ => Typed::NotFound,
+        }
+    }
+
     /// Only while iTerm runs (asking it would start it); with it not
     /// running, nothing has a tab.
     fn tabs(&self, sys: &dyn Sys) -> Option<Tabs> {
@@ -694,6 +708,28 @@ mod tests {
                 .unwrap(),
             Focused::TabOnly
         );
+    }
+
+    #[test]
+    fn typing_passes_the_tty_and_keys_as_arguments() {
+        let sys = FakeSys::new("/h");
+        let it = iterm(Layout::Auto);
+        assert_eq!(
+            it.type_line(&sys, "/dev/ttys003", "\u{15}", "/quit"),
+            Typed::NotFound
+        );
+        sys.answer(
+            "osascript",
+            &["-", "/dev/ttys003", "\u{15}", "/quit"],
+            ok("typed\n"),
+        );
+        assert_eq!(
+            it.type_line(&sys, "/dev/ttys003", "\u{15}", "/quit"),
+            Typed::Yes
+        );
+        let c = &sys.calls()[0];
+        assert_eq!(c.args, ["-", "/dev/ttys003", "\u{15}", "/quit"]);
+        assert_eq!(c.stdin.as_deref(), Some(TYPE.as_bytes()));
     }
 
     #[test]

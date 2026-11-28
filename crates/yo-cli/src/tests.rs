@@ -1538,11 +1538,71 @@ fn down_name_says_a_codex_session_with_no_id_may_be_running() {
     let out = yo(&sys, &api, &["down", "feat", "--yes"]);
     assert_ne!(out.code, 0);
     assert!(
-        out.err.contains("can't tell whether feat is still working"),
+        out.err.contains(
+            "can't tell whether feat is still working, and can't quit it: no session id is recorded for it yet"
+        ),
         "{}",
         out.err
     );
     assert!(rec.exists());
+}
+
+#[test]
+fn down_name_says_it_quits_a_codex_session_or_why_it_cant() {
+    use yo_core::down::{Activity, Found, Other, OtherTab};
+    use yo_core::harness::QuitKeys;
+    use yo_core::plan::{Action, Plan};
+    let other = |cant_quit: Option<&str>| Other {
+        name: "feat".into(),
+        found: Found::InPlace {
+            dir: "/w".into(),
+            key: None,
+        },
+        activity: Activity::Unknown,
+        tab: OtherTab::Close("pty-W/40".into()),
+        cant_quit: cant_quit.map(str::to_string),
+    };
+    let end = Action::EndSession {
+        harness: "codex".into(),
+        id: "c1".into(),
+        pid: 40,
+        after_close: false,
+    };
+    let quit = Action::QuitSession {
+        harness: "codex".into(),
+        id: "c1".into(),
+        pid: 40,
+        tty: "/dev/ttys020".into(),
+        keys: QuitKeys {
+            clear: "\u{15}".into(),
+            line: "/quit".into(),
+        },
+        fallback: false,
+    };
+    let said = |o: &Other, actions: Vec<Action>| {
+        let mut out = Vec::new();
+        crate::teardown::say_other(
+            &mut out,
+            o,
+            &Plan {
+                notes: vec![],
+                actions,
+            },
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let s = said(&other(None), vec![quit, end.clone()]);
+    assert!(
+        s.contains("  quit its codex session (pid 40) with /quit, typed into its tab (yo can't tell whether it's still working)\n"),
+        "{s}"
+    );
+    assert!(!s.contains("end its"), "{s}");
+    let s = said(&other(Some("its recorded tab isn't open")), vec![end]);
+    assert!(
+        s.contains("  end its codex session (pid 40), running; yo can't tell whether it's still working\n    (yo can't quit it gently instead: its recorded tab isn't open)\n"),
+        "{s}"
+    );
 }
 
 #[test]

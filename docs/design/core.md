@@ -820,7 +820,17 @@ pub struct LaunchSpec {
   terminal shown nowhere and the tab has a pane that could be its hidden
   peer (no yo title, as a workgroup's CLI has none, or its own). Whether a
   session is still working comes from its harness (Claude's session files
-  say `idle` or `busy`; Codex says nothing, so yo asks). A worktree is
+  say `idle` or `busy`; Codex says nothing). One whose harness can't say
+  is quit first the way a person would (#75): the harness gives the keys
+  (`Harness::quit_keys`: Codex's empty its input box with ctrl-k and
+  ctrl-u, never ctrl-c, then type `/quit`), and the runner types them into
+  its terminal without bringing the tab forward (`Runner::type_line`), but
+  only where its confirmed tab shows that terminal. Then yo waits for it
+  to exit. Signals kill Codex without restoring the terminal; `/quit`
+  restores it. The quit is planned first, so if it can't be reached or
+  doesn't exit, nothing has been torn down: `--yes` refuses, saying why;
+  asked, yo ends it as before. `/quit` may leave a turn running in
+  Codex's daemon (#76). A worktree is
   held by any session running in it, even one whose id the record doesn't
   have (as sweep keeps it). A worktree yo's own session runs in is
   refused, whoever else runs there, so yo never removes the checkout

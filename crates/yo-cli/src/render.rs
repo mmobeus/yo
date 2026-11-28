@@ -298,6 +298,12 @@ fn action(a: &Action) -> String {
                 format!("end its {harness} session (pid {pid}), still running")
             }
         }
+        Action::QuitSession {
+            harness, pid, keys, ..
+        } => format!(
+            "quit its {harness} session (pid {pid}) with {}, and wait for it to exit",
+            keys.line
+        ),
         Action::RefreshHome { path, remote, base } => format!(
             "move {} to {remote}/{base}, if it has no uncommitted changes",
             path.display()
@@ -411,6 +417,13 @@ impl Report for Progress<'_> {
                 line("brief:", &r.brief);
                 s
             }
+            // It may take a few seconds.
+            Action::QuitSession {
+                harness, pid, keys, ..
+            } => format!(
+                "==> quitting its {harness} session (pid {pid}) with {}\n",
+                keys.line
+            ),
             Action::Launch(_)
             | Action::Focus { .. }
             | Action::DropRecord(_)

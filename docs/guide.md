@@ -83,9 +83,14 @@ yo down retry-fix
 ```
 
 It does the same for that session: ends it if it's running, removes its
-worktree, forgets it, and closes its tab (the whole tab, CLI too). If the
-session may still be working (Claude says it's busy, or the harness can't
-say, as Codex can't), yo asks first, and `--yes` refuses. It closes the tab
+worktree, forgets it, and closes its tab (the whole tab, CLI too). If
+Claude says the session is busy, yo asks first, and `--yes` refuses. Codex
+can't say whether it's working, so yo quits it the way you would: it empties
+its input box (so a draft isn't sent), types `/quit` into its tab, and waits
+for it to exit. It does this only where it can reach it: its tab still shows
+it, not its CLI. Otherwise yo asks, and `--yes` refuses and says why, as it
+does if Codex hasn't exited after 10 seconds. Codex may keep a turn it was
+in running in the background after `/quit`. It closes the tab
 only if the tab still shows that session's title or terminal, because after
 iTerm restarts an old record's tab id can belong to another tab.
 
@@ -365,8 +370,10 @@ what "done" means.
 
 yo records `--from` with the worker, so the home can find its workers
 later. `yo sessions --from=me-home` lists them, and from inside the home,
-`yo down --children` tears down the ones that are done. It skips any that
-are still working or have uncommitted work, and lists them.
+`yo down --children` tears down the ones that are done, quitting Codex
+workers with `/quit` as `yo down NAME` does. It skips any that are still
+working (or that yo can't tell about and can't reach to quit) or have
+uncommitted work, and lists them.
 
 ### Agents
 

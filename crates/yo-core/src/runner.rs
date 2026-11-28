@@ -54,10 +54,26 @@ pub trait Runner {
     fn own_tab(&self, _sys: &dyn Sys, _session: &str) -> Option<String> {
         None
     }
+    /// Types `clear` (if not empty), then `line`, then Enter, into the
+    /// session on terminal `tty` (`/dev/ttys003`), without bringing it
+    /// forward. `Typed::NotFound` (the default) when nothing shown is on
+    /// that terminal.
+    fn type_line(&self, _sys: &dyn Sys, _tty: &str, _clear: &str, _line: &str) -> Typed {
+        Typed::NotFound
+    }
     /// Whether it really ends sessions (a dry runner says it would).
     fn ends_sessions(&self) -> bool {
         true
     }
+}
+
+/// What [`Runner::type_line`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Typed {
+    Yes,
+    NotFound,
+    /// Nothing ran.
+    Dry,
 }
 
 /// What a runner shows: the terminals of its sessions, and their tabs.
@@ -221,6 +237,10 @@ impl Runner for DryLaunch {
 
     fn close_tab(&self, _sys: &dyn Sys, _tab: &str) -> bool {
         false
+    }
+
+    fn type_line(&self, _sys: &dyn Sys, _tty: &str, _clear: &str, _line: &str) -> Typed {
+        Typed::Dry
     }
 
     fn ends_sessions(&self) -> bool {

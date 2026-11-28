@@ -73,6 +73,15 @@ fn is_running(ctx: &Ctx, id: &str, pid: u32) -> bool {
     ctx.live().iter().any(|l| l.id == id && l.pid == pid)
 }
 
+/// How long a session typed a quit into ([`crate::harness::QuitKeys`])
+/// gets to exit. Codex takes a second or two after `/quit`.
+pub const QUIT_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether session `id` (process `pid`) has exited within `d`.
+pub fn exits_within(ctx: &Ctx, id: &str, pid: u32, d: Duration) -> bool {
+    !running_within(ctx, id, pid, d)
+}
+
 /// Whether it's still running after up to `d`, checked every [`POLL`].
 fn running_within(ctx: &Ctx, id: &str, pid: u32, d: Duration) -> bool {
     let mut left = d;

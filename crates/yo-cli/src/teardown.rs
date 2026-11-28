@@ -210,7 +210,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
 
 /// What happens to another session, as `down NAME` and `--children` say
 /// it, each line indented.
-fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()> {
+pub(crate) fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()> {
     match &o.found {
         Found::Worktree {
             repo,
@@ -235,7 +235,18 @@ fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()>
     }) {
         writeln!(out, "  forget it in yo's session ledger ({})", k.0)?;
     }
-    if let Some((harness, pid)) = plan.actions.iter().find_map(|a| match a {
+    let quit = plan.actions.iter().find_map(|a| match a {
+        Action::QuitSession {
+            harness, pid, keys, ..
+        } => Some((harness, pid, &keys.line)),
+        _ => None,
+    });
+    if let Some((harness, pid, line)) = quit {
+        writeln!(
+            out,
+            "  quit its {harness} session (pid {pid}) with {line}, typed into its tab (yo can't tell whether it's still working)"
+        )?;
+    } else if let Some((harness, pid)) = plan.actions.iter().find_map(|a| match a {
         Action::EndSession { harness, pid, .. } => Some((harness, pid)),
         _ => None,
     }) {
@@ -245,6 +256,9 @@ fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()>
             _ => "running; yo can't tell whether it's still working",
         };
         writeln!(out, "  end its {harness} session (pid {pid}), {how}")?;
+        if let Some(why) = &o.cant_quit {
+            writeln!(out, "    (yo can't quit it gently instead: {why})")?;
+        }
     } else if o.activity == Activity::Unknown {
         writeln!(
             out,
@@ -329,7 +343,14 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
 /// would lose uncommitted work.
 fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
     let runner = runner(ctx);
-    let Children { go, skipped } = plan_down_children(ctx, &*runner, d.discard)?;
+    let Children { go, skipped } = plan_down_children(
+        ctx,
+        &*runner,
+        DownOpts {
+            yes: d.yes,
+            discard: d.discard,
+        },
+    )?;
     if go.is_empty() && skipped.is_empty() {
         writeln!(out, "no sessions in the ledger were started from this one.")?;
         return Ok(0);
@@ -347,7 +368,11 @@ fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
         writeln!(out, "Skipped:")?;
         for Skipped { name, why } in &skipped {
             match why {
-                Skip::Working => writeln!(out, "  {name}: may still be working")?,
+                Skip::Working(None) => writeln!(out, "  {name}: may still be working")?,
+                Skip::Working(Some(why)) => writeln!(
+                    out,
+                    "  {name}: may still be working, and yo can't quit it: {why}"
+                )?,
                 Skip::Uncommitted(files) => {
                     writeln!(
                         out,
