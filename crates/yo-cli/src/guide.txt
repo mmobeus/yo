@@ -179,13 +179,16 @@ Usage:
                        One whose harness can't say (Codex) is quit first by
                        typing into its tab: its input box emptied, /quit, and
                        up to 10s to exit. One yo can't reach there, or that
-                       doesn't exit, is asked about, and refused with --yes.
+                       doesn't exit, is asked about, and refused with --yes
+                       (asked and answered yes, it's ended as before).
                        Its tab is closed only if it still shows the session's
                        title or terminal: an old record's tab may be another's.
   yo down --children [--dry-run] [--yes [--discard]]
                        Tear down the sessions this one started (with --from
                        naming it: its Claude name, yo name or id) that are
-                       done, Codex ones quit as down NAME quits them. Those
+                       done, Codex ones quit as down NAME quits them (one
+                       that doesn't exit is left with --yes, ended once you
+                       say yes without it). Those
                        still working (or that yo can't tell about and can't
                        quit), or with uncommitted work (without --discard),
                        are skipped and listed.

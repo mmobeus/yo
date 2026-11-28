@@ -1547,61 +1547,96 @@ fn down_name_says_a_codex_session_with_no_id_may_be_running() {
     assert!(rec.exists());
 }
 
+/// `feat` as a live Codex session (pid 40 on `/dev/ttys020`), recorded in
+/// tab `pty-W/40`, from `from` if given.
+fn live_codex(t: &TempDir, sys: &FakeSys, wt: &Path, from: Option<&str>) {
+    let id = "01a222b8-402c-7bf3-9011-65c9a371cf98";
+    let from = from
+        .map(|f| format!(r#""from": "{f}", "#))
+        .unwrap_or_default();
+    fs::write(
+        t.path()
+            .join(".local/state/yo/sessions/src__api-worktrees__feat.json"),
+        format!(
+            r#"{{{from}"worktree": "{}", "sessionId": "{id}", "name": "feat", "repo": "api", "title": "feat", "harness": "codex", "tab": "pty-W/40"}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    yo_core::fake::FakeCodex { sys }.running(&[(id, 40, wt)]);
+}
+
 #[test]
-fn down_name_says_it_quits_a_codex_session_or_why_it_cant() {
-    use yo_core::down::{Activity, Found, Other, OtherTab};
-    use yo_core::harness::QuitKeys;
-    use yo_core::plan::{Action, Plan};
-    let other = |cant_quit: Option<&str>| Other {
-        name: "feat".into(),
-        found: Found::InPlace {
-            dir: "/w".into(),
-            key: None,
-        },
-        activity: Activity::Unknown,
-        tab: OtherTab::Close("pty-W/40".into()),
-        cant_quit: cant_quit.map(str::to_string),
+fn down_name_quits_a_codex_session_through_its_tab() {
+    use yo_core::harness::Harness;
+    let (t, sys, api, wt) = with_session();
+    worktree_git(&sys, &api, &wt);
+    live_codex(&t, &sys, &wt, None);
+    // The real runner, in another tab; iTerm shows feat's tab.
+    sys.set_env("YO_DRY_LAUNCH", "");
+    sys.set_env("ITERM_SESSION_ID", "w0t2p0:ME");
+    sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
+    sys.answer_ok("osascript", &["-"], "/dev/ttys020\tpty-W/40\tfeat\n");
+    let typed = || {
+        sys.calls()
+            .iter()
+            .any(|c| c.program == "osascript" && c.args.iter().any(|a| a == "/quit"))
     };
-    let end = Action::EndSession {
-        harness: "codex".into(),
-        id: "c1".into(),
-        pid: 40,
-        after_close: false,
-    };
-    let quit = Action::QuitSession {
-        harness: "codex".into(),
-        id: "c1".into(),
-        pid: 40,
-        tty: "/dev/ttys020".into(),
-        keys: QuitKeys {
-            clear: "\u{15}".into(),
-            line: "/quit".into(),
-        },
-        fallback: false,
-    };
-    let said = |o: &Other, actions: Vec<Action>| {
-        let mut out = Vec::new();
-        crate::teardown::say_other(
-            &mut out,
-            o,
-            &Plan {
-                notes: vec![],
-                actions,
-            },
-        )
-        .unwrap();
-        String::from_utf8(out).unwrap()
-    };
-    let s = said(&other(None), vec![quit, end.clone()]);
+
+    let out = yo(&sys, &api, &["down", "feat", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
     assert!(
-        s.contains("  quit its codex session (pid 40) with /quit, typed into its tab (yo can't tell whether it's still working)\n"),
-        "{s}"
+        out.out.contains("  quit its codex session (pid 40) with /quit, typed into its tab (yo can't tell whether it's still working)\n"),
+        "{}",
+        out.out
     );
-    assert!(!s.contains("end its"), "{s}");
-    let s = said(&other(Some("its recorded tab isn't open")), vec![end]);
+    assert!(!out.out.contains("end its"), "{}", out.out);
+    assert!(!typed());
+
+    // Typed, but this fake Codex never exits: refused, nothing torn down.
+    let keys = yo_core::harness::codex::Codex.quit_keys().unwrap();
+    sys.answer_ok(
+        "osascript",
+        &["-", "/dev/ttys020", &keys.clear, "/quit"],
+        "typed\n",
+    );
+    let out = yo(&sys, &api, &["down", "feat", "--yes"]);
+    assert_ne!(out.code, 0);
+    assert!(typed());
     assert!(
-        s.contains("  end its codex session (pid 40), running; yo can't tell whether it's still working\n    (yo can't quit it gently instead: its recorded tab isn't open)\n"),
-        "{s}"
+        out.out
+            .contains("==> quitting its codex session (pid 40) with /quit\n"),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.err.contains("still running 10s after /quit"),
+        "{}",
+        out.err
+    );
+    assert!(
+        t.path()
+            .join(".local/state/yo/sessions/src__api-worktrees__feat.json")
+            .exists()
+    );
+}
+
+#[test]
+fn down_children_says_why_it_cant_quit_a_codex_child() {
+    let (t, sys, api, wt) = with_session();
+    worktree_git(&sys, &api, &wt);
+    live_codex(&t, &sys, &wt, Some("home-1"));
+    live_claude(&t, &sys, 50, "home-1", "ttys001", "busy");
+    sys.set_env("CLAUDE_CODE_SESSION_ID", "home-1");
+    // A dry launch can't see iTerm's tabs.
+    let out = yo(&sys, &api, &["down", "--children", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "Skipped:\n  feat: may still be working, and yo can't quit it: yo can't see iTerm2's tabs\n"
+        ),
+        "{}",
+        out.out
     );
 }
 

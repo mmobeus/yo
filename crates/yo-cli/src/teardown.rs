@@ -210,7 +210,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
 
 /// What happens to another session, as `down NAME` and `--children` say
 /// it, each line indented.
-pub(crate) fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()> {
+fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()> {
     match &o.found {
         Found::Worktree {
             repo,

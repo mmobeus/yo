@@ -828,3 +828,35 @@ fn children_yo_cant_tell_about_are_quit_or_skipped_saying_why() {
         Skip::Working(Some("its recorded tab isn't open".into()))
     );
 }
+
+#[test]
+fn nothing_is_typed_once_the_session_has_left_its_terminal() {
+    let t = T::new();
+    let e = codex(&t);
+    let runner = Types::new(&t, &[SHOWN], false);
+    let (_, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    let quit = Plan {
+        notes: vec![],
+        actions: vec![plan.actions[0].clone()],
+    };
+    // Its terminal now another process's (the tty reused): refused, and
+    // nothing typed into it.
+    t.sys.add_process(40, "codex", Some("ttys030"));
+    let err = execute(&t.ctx(), &quit, &runner, &mut Said(Vec::new())).unwrap_err();
+    assert!(
+        err.to_string().contains("no longer on /dev/ttys020"),
+        "{err}"
+    );
+    // Ended between planning and now (while a prompt waited): it says so,
+    // types nothing, and the teardown goes on.
+    fs::remove_file(t.home.join(".codex/thread-writer-locks/c1.lock")).unwrap();
+    let mut said = Said(Vec::new());
+    execute(&t.ctx(), &quit, &runner, &mut said).unwrap();
+    assert!(
+        said.0
+            .contains(&"the codex session (pid 40) has already exited".to_string()),
+        "{:?}",
+        said.0
+    );
+    assert!(runner.typed.lock().unwrap().is_empty());
+}

@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::end::{Ended, QUIT_WAIT, end_session, exits_within};
 use crate::harness::{Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
-use crate::runner::{Focused, LaunchSpec, Launched, Runner, Typed};
+use crate::runner::{Focused, LaunchSpec, Launched, Runner, Typed, tty_of};
 use crate::sys::CommandSpec;
 use crate::{Ctx, Error, Result, git};
 
@@ -414,7 +414,27 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 fallback,
             } => {
                 let line = &keys.line;
-                let failed = match runner.type_line(sys, tty, &keys.clear, line) {
+                // Checked again just before typing: a prompt, or other
+                // children's quits, may have come between planning and
+                // now. Ended by then, its terminal may be another
+                // session's, so nothing is typed.
+                let alive = ctx.live().iter().any(|l| l.id == *id && l.pid == *pid);
+                let on_it = alive && tty_of(sys, *pid).as_deref() == Some(tty.as_str());
+                let typed = if on_it {
+                    runner.type_line(sys, tty, &keys.clear, line)
+                } else {
+                    Typed::NotFound
+                };
+                let failed = match typed {
+                    _ if !alive => {
+                        out.note(&Note::Info(format!(
+                            "the {harness} session (pid {pid}) has already exited"
+                        )));
+                        None
+                    }
+                    Typed::NotFound if !on_it => {
+                        Some(format!("it's no longer on {tty}, so yo typed nothing"))
+                    }
                     Typed::Dry => {
                         out.note(&Note::Info(format!("dry quit: type {line} into {tty}")));
                         None
