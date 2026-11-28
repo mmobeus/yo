@@ -1505,7 +1505,8 @@ fn down_children_goes_on_past_one_that_fails() {
     assert!(!rec.exists());
     assert!(ledger.join("src__api-worktrees__two.json").exists());
 
-    // By id or by name, sessions --from lists the same.
+    // sessions --from lists it by the id it was started from (by name too:
+    // the core test started_from_matches_a_session_however_it_is_named).
     let out = yo(&sys, &api, &["sessions", "--from", "home-1"]);
     assert!(out.out.contains("two"), "{}", out.out);
 }
