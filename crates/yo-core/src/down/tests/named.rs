@@ -483,18 +483,21 @@ fn started_from_matches_a_session_however_it_is_named() {
 }
 
 #[test]
-fn the_session_yo_runs_in_isnt_found_by_directory() {
+fn a_worktree_yo_runs_in_is_refused_whoever_else_runs_there() {
     let t = T::new();
     let shows = Shows::new(&[]);
+    let refusal = "this session runs in feat's worktree: run yo down from outside it";
+    let plan = |e: &Entry| {
+        refused(
+            plan_down_named(&t.ctx(), &shows, e, DownOpts::default()).map(|(o, p)| (o.found, p)),
+        )
+    };
     // A record with no id for the worktree yo itself runs in.
     let mut e = named(&t, Some("idle"));
     e.record.session_id = None;
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s1");
-    let m = refused(
-        plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).map(|(o, p)| (o.found, p)),
-    );
-    assert!(m.starts_with("feat is this session"), "{m}");
-    // Another session in there too: that one holds it, and yo isn't ended.
+    assert_eq!(plan(&e), refusal);
+    // Another session in there too: still refused, and it isn't ended.
     let dir = t.home.join(".claude/sessions");
     fs::write(
         dir.join("31.json"),
@@ -505,13 +508,14 @@ fn the_session_yo_runs_in_isnt_found_by_directory() {
     )
     .unwrap();
     t.sys.add_process(31, "claude", Some("ttys011"));
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
-    assert_eq!(other.activity, Activity::Unknown);
-    assert!(plan.actions.contains(&Action::EndSession {
-        harness: "claude".into(),
-        id: "s2".into(),
-        pid: 31,
-        after_close: false,
-    }));
-    assert!(!plan.actions.contains(&end_s1()));
+    assert_eq!(plan(&e), refusal);
+    // The record's own session, found by its id, with yo running there as
+    // a second session: refused too.
+    e.record.session_id = Some("s1".into());
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s2");
+    assert_eq!(plan(&e), refusal);
+    // From outside the worktree, its session is ended as usual.
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "other");
+    let (_, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    assert!(plan.actions.contains(&end_s1()));
 }

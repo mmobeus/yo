@@ -344,7 +344,7 @@ pub fn plan_down_named(
     }
     let Some((live, activity)) = running(ctx, rec) else {
         return Err(Error::Refused(format!(
-            "{name} is this session (it runs in that worktree): run yo down without a name"
+            "this session runs in {name}'s worktree: run yo down from outside it"
         )));
     };
     if o.yes && activity.working() {
@@ -402,11 +402,25 @@ pub fn plan_down_named(
 /// live session holds), whose id yo can't match, so it may be working;
 /// else, with no id yet from a harness that reports its own later (Codex,
 /// before its first message), yo can't tell. A session in place is never
-/// found by directory: others run in the same checkout. Nor is the one yo
-/// runs in: `None` when it's the only session in the worktree.
+/// found by directory: others run in the same checkout. `None` when yo's
+/// own session runs in the worktree, whoever else does too: removing it
+/// would pull the checkout out from under yo.
 fn running(ctx: &Ctx, rec: &Record) -> Option<(Option<LiveSession>, Activity)> {
     let live = ctx.live();
     let own = ctx.own_session();
+    let inside: Vec<&LiveSession> = if rec.mode_or_default() == Mode::Worktree {
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let wt = real(&rec.worktree);
+        live.iter()
+            .filter(|l| !l.cwd.as_os_str().is_empty() && real(&l.cwd).starts_with(&wt))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // Checked first, even when the record's own session is found by id.
+    if inside.iter().any(|l| own.as_deref() == Some(l.id.as_str())) {
+        return None;
+    }
     if let Some(l) = rec.id().and_then(|id| live.iter().find(|l| l.id == id)) {
         let a = match l.idle {
             Some(true) => Activity::Idle,
@@ -415,19 +429,8 @@ fn running(ctx: &Ctx, rec: &Record) -> Option<(Option<LiveSession>, Activity)> {
         };
         return Some((Some(l.clone()), a));
     }
-    if rec.mode_or_default() == Mode::Worktree {
-        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let wt = real(&rec.worktree);
-        let (mine, others): (Vec<&LiveSession>, Vec<&LiveSession>) = live
-            .iter()
-            .filter(|l| !l.cwd.as_os_str().is_empty() && real(&l.cwd).starts_with(&wt))
-            .partition(|l| own.as_deref() == Some(l.id.as_str()));
-        if let Some(l) = others.first() {
-            return Some((Some((*l).clone()), Activity::Unknown));
-        }
-        if !mine.is_empty() {
-            return None;
-        }
+    if let Some(l) = inside.first() {
+        return Some((Some((*l).clone()), Activity::Unknown));
     }
     let reports = crate::harness::all().iter().any(|h| {
         h.name() == rec.harness.as_deref().unwrap_or(crate::harness::DEFAULT)

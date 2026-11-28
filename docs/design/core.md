@@ -822,7 +822,9 @@ pub struct LaunchSpec {
   session is still working comes from its harness (Claude's session files
   say `idle` or `busy`; Codex says nothing, so yo asks). A worktree is
   held by any session running in it, even one whose id the record doesn't
-  have (as sweep keeps it), other than the one yo runs in; and a record
+  have (as sweep keeps it). A worktree yo's own session runs in is
+  refused, whoever else runs there, so yo never removes the checkout
+  from under itself (#71). A record
   with no id yet from a harness that reports its own later (Codex, before
   its first message) may be working too. Records keep `--from`, so a
   session can find the ones it started (`down --children`), however it was
