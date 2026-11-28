@@ -51,6 +51,13 @@ pub trait Harness: Send + Sync {
     fn reach_hint(&self, _remote_control: Option<&str>) -> Option<String> {
         None
     }
+    /// How to quit one of its running sessions by typing into its terminal,
+    /// the way a person would: for `down` on a session whose harness can't
+    /// say whether it's working (it can't tell idle from busy, so it can't
+    /// wait for idle). `None` (the default): yo doesn't type into it.
+    fn quit_keys(&self) -> Option<QuitKeys> {
+        None
+    }
     /// Its sessions that are running now.
     fn live(&self, sys: &dyn Sys) -> Vec<LiveSession>;
     fn capabilities(&self) -> Capabilities;
@@ -124,6 +131,15 @@ pub struct GlobalHook {
     /// the person.
     pub offer: &'static str,
     pub approve: &'static str,
+}
+
+/// What's typed to quit a session ([`Harness::quit_keys`]): `clear`, which
+/// empties its input box so a draft there isn't sent, then `line`, then
+/// Enter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuitKeys {
+    pub clear: String,
+    pub line: String,
 }
 
 /// A session yo launched, as a harness that reports its ids is asked for

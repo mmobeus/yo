@@ -175,15 +175,23 @@ Usage:
                        running, remove its worktree (branch kept; same
                        refusals as above), forget it, and close its recorded
                        iTerm2 tab, the whole tab, CLI peer included. A session
-                       still working (or whose harness can't say, as Codex
-                       can't) is asked about, and refused with --yes. Its tab
-                       is closed only if it still shows the session's title
-                       or terminal: an old record's tab may be another's.
+                       still working is asked about, and refused with --yes.
+                       One whose harness can't say (Codex) is quit first by
+                       typing into its tab: its input box emptied, /quit, and
+                       up to 10s to exit. One yo can't reach there, or that
+                       doesn't exit, is asked about, and refused with --yes
+                       (asked and answered yes, it's ended as before).
+                       Its tab is closed only if it still shows the session's
+                       title or terminal: an old record's tab may be another's.
   yo down --children [--dry-run] [--yes [--discard]]
                        Tear down the sessions this one started (with --from
                        naming it: its Claude name, yo name or id) that are
-                       done. Those still working, or with uncommitted work
-                       (without --discard), are skipped and listed.
+                       done, Codex ones quit as down NAME quits them (one
+                       that doesn't exit is left with --yes, ended once you
+                       say yes without it). Those
+                       still working (or that yo can't tell about and can't
+                       quit), or with uncommitted work (without --discard),
+                       are skipped and listed.
   yo agent [NAME] [--model=M] [--new-window|--tab] [--dry-run] ['message']
                        Start, or bring back, agent NAME's home session: a
                        long-lived checkout of the repo's base branch at

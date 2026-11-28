@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 
 use super::*;
+use crate::harness::Harness;
 use crate::runner::{Pane, Tabs};
 
 /// Shows `tabs`, and says which tabs it closed.
@@ -412,24 +413,34 @@ fn children_that_may_be_working_or_would_lose_work_are_skipped() {
         },
     );
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "h1");
-    let Children { go, skipped } = plan_down_children(&t.ctx(), &shows, false).unwrap();
+    let Children { go, skipped } =
+        plan_down_children(&t.ctx(), &shows, DownOpts::default()).unwrap();
     assert!(go.is_empty());
     assert_eq!(
         skipped,
         [Skipped {
             name: "feat".into(),
-            why: Skip::Working
+            why: Skip::Working(None)
         }]
     );
     // Done, but dirty: skipped without --discard, torn down with it.
     fs::remove_file(t.home.join(".claude/sessions/30.json")).unwrap();
     t.in_worktree(" M src/lib.rs\n");
-    let Children { skipped, .. } = plan_down_children(&t.ctx(), &shows, false).unwrap();
+    let Children { skipped, .. } =
+        plan_down_children(&t.ctx(), &shows, DownOpts::default()).unwrap();
     assert_eq!(
         skipped[0].why,
         Skip::Uncommitted(vec![" M src/lib.rs".into()])
     );
-    let Children { go, skipped } = plan_down_children(&t.ctx(), &shows, true).unwrap();
+    let Children { go, skipped } = plan_down_children(
+        &t.ctx(),
+        &shows,
+        DownOpts {
+            yes: false,
+            discard: true,
+        },
+    )
+    .unwrap();
     assert!(skipped.is_empty());
     assert_eq!(go[0].0.name, "feat");
     assert!(go[0].1.actions.contains(&Action::RemoveWorktree {
@@ -518,4 +529,334 @@ fn a_worktree_yo_runs_in_is_refused_whoever_else_runs_there() {
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "other");
     let (_, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
     assert!(plan.actions.contains(&end_s1()));
+}
+
+/// A Codex session `feat` running in the worktree (pid 40, on
+/// `/dev/ttys020`), recorded in tab `pty-W/40`. Its harness can't say
+/// whether it's working.
+fn codex(t: &T) -> Entry {
+    t.in_worktree("");
+    let mut e = Entry {
+        key: Key(KEY.into()),
+        record: Record {
+            worktree: t.wt(),
+            session_id: Some("c1".into()),
+            harness: Some("codex".into()),
+            name: Some("feat".into()),
+            title: Some("[api] feat".into()),
+            tab: Some("pty-W/40".into()),
+            ..Record::default()
+        },
+    };
+    t.ctx().ledger().write(&mut e).unwrap();
+    crate::fake::FakeCodex { sys: &t.sys }.running(&[("c1", 40, &t.wt())]);
+    e
+}
+
+/// [`Shows`] its tab, and types into it: Codex exits (its thread lock
+/// goes) if `exits`.
+struct Types {
+    shows: Shows,
+    found: bool,
+    exits: Option<PathBuf>,
+    typed: Mutex<Vec<(String, String, String)>>,
+}
+
+impl Types {
+    fn new(t: &T, panes: &[(&str, &str, &str)], exits: bool) -> Types {
+        Types {
+            shows: Shows::new(panes),
+            found: true,
+            exits: exits.then(|| t.home.join(".codex/thread-writer-locks/c1.lock")),
+            typed: Mutex::default(),
+        }
+    }
+}
+
+impl crate::runner::Runner for Types {
+    fn kind(&self) -> crate::runner::RunnerKind {
+        crate::runner::RunnerKind::Iterm
+    }
+    fn launch(
+        &self,
+        _: &dyn crate::sys::Sys,
+        _: &crate::runner::LaunchSpec,
+    ) -> Result<crate::runner::Launched> {
+        unreachable!()
+    }
+    fn focus(
+        &self,
+        _: &dyn crate::sys::Sys,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<crate::runner::Focused> {
+        unreachable!()
+    }
+    fn close_own_tab(&self, _: &dyn crate::sys::Sys, _: &str, _: Option<&str>) -> bool {
+        unreachable!()
+    }
+    fn close_tab(&self, sys: &dyn crate::sys::Sys, tab: &str) -> bool {
+        self.shows.close_tab(sys, tab)
+    }
+    fn tabs(&self, sys: &dyn crate::sys::Sys) -> Option<Tabs> {
+        self.shows.tabs(sys)
+    }
+    fn type_line(
+        &self,
+        _: &dyn crate::sys::Sys,
+        tty: &str,
+        clear: &str,
+        line: &str,
+    ) -> crate::runner::Typed {
+        if !self.found {
+            return crate::runner::Typed::NotFound;
+        }
+        self.typed
+            .lock()
+            .unwrap()
+            .push((tty.into(), clear.into(), line.into()));
+        if let Some(lock) = &self.exits {
+            let _ = fs::remove_file(lock);
+        }
+        crate::runner::Typed::Yes
+    }
+}
+
+const SHOWN: (&str, &str, &str) = ("/dev/ttys020", "pty-W/40", "[api] feat");
+
+fn quit_c1(fallback: bool) -> Action {
+    Action::QuitSession {
+        harness: "codex".into(),
+        id: "c1".into(),
+        pid: 40,
+        tty: "/dev/ttys020".into(),
+        keys: crate::harness::codex::Codex.quit_keys().unwrap(),
+        fallback,
+    }
+}
+
+fn yes() -> DownOpts {
+    DownOpts {
+        yes: true,
+        discard: false,
+    }
+}
+
+#[test]
+fn a_session_that_cant_say_is_quit_through_its_tab_first() {
+    let t = T::new();
+    let e = codex(&t);
+    let runner = Types::new(&t, &[SHOWN], true);
+    let (other, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    assert_eq!(other.activity, Activity::Unknown);
+    assert_eq!(other.cant_quit, None);
+    // Quit before anything else, then ended (a no-op once it's quit) and
+    // torn down as usual.
+    assert_eq!(plan.actions[0], quit_c1(false));
+    assert!(matches!(
+        &plan.actions[1],
+        Action::EndSession { id, pid: 40, .. } if id == "c1"
+    ));
+    assert_eq!(
+        plan.actions.last(),
+        Some(&Action::CloseTab {
+            tab: "pty-W/40".into()
+        })
+    );
+    // Asked (no --yes), it's quit the same way, and ended if that fails.
+    let (_, asked) = plan_down_named(&t.ctx(), &runner, &e, DownOpts::default()).unwrap();
+    assert_eq!(asked.actions[0], quit_c1(true));
+
+    let mut said = Said(Vec::new());
+    let run = Plan {
+        notes: vec![],
+        actions: plan.actions[..2].to_vec(),
+    };
+    execute(&t.ctx(), &run, &runner, &mut said).unwrap();
+    let typed = runner.typed.lock().unwrap().clone();
+    let keys = crate::harness::codex::Codex.quit_keys().unwrap();
+    assert_eq!(
+        typed,
+        [("/dev/ttys020".to_string(), keys.clear, "/quit".to_string())]
+    );
+    assert!(
+        said.0
+            .contains(&"the codex session (pid 40) exited".to_string()),
+        "{:?}",
+        said.0
+    );
+    // It exited by itself: no signal.
+    assert!(t.sys.signals().is_empty());
+}
+
+#[test]
+fn the_codex_quit_empties_the_input_box_before_quit() {
+    let keys = crate::harness::codex::Codex.quit_keys().unwrap();
+    assert_eq!(keys.line, "/quit");
+    // ctrl-k then ctrl-u, and nothing else: never ctrl-c, which quits an
+    // empty box (sending /quit to the shell) and interrupts a turn.
+    let (k, u) = keys.clear.split_at(keys.clear.len() / 2);
+    assert!(!k.is_empty() && k.chars().all(|c| c == '\u{0b}'));
+    assert!(u.len() == k.len() && u.chars().all(|c| c == '\u{15}'));
+}
+
+#[test]
+fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
+    let t = T::new();
+    let e = codex(&t);
+    let cases: Vec<(Box<dyn crate::runner::Runner>, &str)> = vec![
+        (
+            Box::new(Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false)),
+            "its recorded tab isn't open",
+        ),
+        (
+            Box::new(Types::new(
+                &t,
+                &[("/dev/ttys004", "pty-W/40", "mine")],
+                false,
+            )),
+            "its recorded tab no longer shows it",
+        ),
+        // Hidden in its tab, which shows its CLI peer: typing would go to
+        // the shell.
+        (
+            Box::new(Types::new(&t, &[("/dev/ttys004", "pty-W/40", "")], false)),
+            "its tab is showing something else",
+        ),
+        (Box::new(DryLaunch), "yo can't see iTerm2's tabs"),
+    ];
+    for (runner, why) in &cases {
+        let m = refused(plan_down_named(&t.ctx(), &**runner, &e, yes()).map(|(o, p)| (o.found, p)));
+        assert!(
+            m.starts_with(
+                "refusing: yo can't tell whether feat is still working, and can't quit it: "
+            ),
+            "{m}"
+        );
+        assert!(m.contains(why), "{why}: {m}");
+        // Asked instead: it's ended, as before, and says why not quit.
+        let (other, plan) = plan_down_named(&t.ctx(), &**runner, &e, DownOpts::default()).unwrap();
+        assert!(other.cant_quit.as_deref().is_some_and(|c| c.contains(why)));
+        assert!(matches!(plan.actions[0], Action::EndSession { .. }));
+    }
+    // No tab recorded.
+    let mut e = e;
+    e.record.tab = None;
+    let m = refused(
+        plan_down_named(&t.ctx(), &Types::new(&t, &[SHOWN], false), &e, yes())
+            .map(|(o, p)| (o.found, p)),
+    );
+    assert!(m.contains("no tab is recorded for it"), "{m}");
+    // A harness yo doesn't type into (Claude, found only by its worktree).
+    let e = named(&t, Some("idle"));
+    let mut e2 = e.clone();
+    e2.record.session_id = None;
+    let shows = Shows::new(&[("/dev/ttys009", "pty-W/40", "[api] feat")]);
+    let m = refused(plan_down_named(&t.ctx(), &shows, &e2, yes()).map(|(o, p)| (o.found, p)));
+    assert!(m.contains("yo has no way to quit a claude session"), "{m}");
+}
+
+#[test]
+fn a_quit_that_fails_stops_the_teardown_unless_a_person_said_go_on() {
+    let t = T::new();
+    let e = codex(&t);
+    // Typed, but it doesn't exit (a dialog, or a draft too long to clear).
+    let stays = Types::new(&t, &[SHOWN], false);
+    let (_, plan) = plan_down_named(&t.ctx(), &stays, &e, yes()).unwrap();
+    let err = execute(&t.ctx(), &plan, &stays, &mut Said(Vec::new())).unwrap_err();
+    let Error::Refused(m) = err else {
+        panic!("{err:?}")
+    };
+    assert!(m.contains("still running 10s after /quit"), "{m}");
+    assert!(m.contains("Nothing was torn down"), "{m}");
+    assert!(t.ctx().ledger().all().iter().any(|e| e.key.0 == KEY));
+    assert!(stays.shows.1.lock().unwrap().is_empty());
+    assert!(t.sys.signals().is_empty());
+    // Not on that terminal any more.
+    let mut gone = Types::new(&t, &[SHOWN], false);
+    gone.found = false;
+    let err = execute(&t.ctx(), &plan, &gone, &mut Said(Vec::new())).unwrap_err();
+    assert!(
+        err.to_string().contains("couldn't find its terminal"),
+        "{err}"
+    );
+    // Asked, and told yes: it says so, and goes on to end it.
+    let mut said = Said(Vec::new());
+    let run = Plan {
+        notes: vec![],
+        actions: vec![quit_c1(true)],
+    };
+    execute(&t.ctx(), &run, &stays, &mut said).unwrap();
+    assert!(
+        said.0.iter().any(|s| s.contains("ending it instead")),
+        "{:?}",
+        said.0
+    );
+}
+
+#[test]
+fn children_yo_cant_tell_about_are_quit_or_skipped_saying_why() {
+    let t = T::new();
+    let mut e = codex(&t);
+    e.record.from = Some("home".into());
+    t.ctx().ledger().write(&mut e).unwrap();
+    t.record(
+        "id-home",
+        Record {
+            worktree: t.home.join("src/api"),
+            session_id: Some("h1".into()),
+            name: Some("home".into()),
+            mode: Some(Mode::Here),
+            ..Record::default()
+        },
+    );
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "h1");
+    let reach = Types::new(&t, &[SHOWN], true);
+    let Children { go, skipped } = plan_down_children(&t.ctx(), &reach, yes()).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert_eq!(go[0].1.actions[0], quit_c1(false));
+    // Without --yes, the person answers for the lot.
+    let Children { go, .. } = plan_down_children(&t.ctx(), &reach, DownOpts::default()).unwrap();
+    assert_eq!(go[0].1.actions[0], quit_c1(true));
+    // Its tab not open: skipped, and why.
+    let away = Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false);
+    let Children { go, skipped } = plan_down_children(&t.ctx(), &away, yes()).unwrap();
+    assert!(go.is_empty());
+    assert_eq!(
+        skipped[0].why,
+        Skip::Working(Some("its recorded tab isn't open".into()))
+    );
+}
+
+#[test]
+fn nothing_is_typed_once_the_session_has_left_its_terminal() {
+    let t = T::new();
+    let e = codex(&t);
+    let runner = Types::new(&t, &[SHOWN], false);
+    let (_, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    let quit = Plan {
+        notes: vec![],
+        actions: vec![plan.actions[0].clone()],
+    };
+    // Its terminal now another process's (the tty reused): refused, and
+    // nothing typed into it.
+    t.sys.add_process(40, "codex", Some("ttys030"));
+    let err = execute(&t.ctx(), &quit, &runner, &mut Said(Vec::new())).unwrap_err();
+    assert!(
+        err.to_string().contains("no longer on /dev/ttys020"),
+        "{err}"
+    );
+    // Ended between planning and now (while a prompt waited): it says so,
+    // types nothing, and the teardown goes on.
+    fs::remove_file(t.home.join(".codex/thread-writer-locks/c1.lock")).unwrap();
+    let mut said = Said(Vec::new());
+    execute(&t.ctx(), &quit, &runner, &mut said).unwrap();
+    assert!(
+        said.0
+            .contains(&"the codex session (pid 40) has already exited".to_string()),
+        "{:?}",
+        said.0
+    );
+    assert!(runner.typed.lock().unwrap().is_empty());
 }

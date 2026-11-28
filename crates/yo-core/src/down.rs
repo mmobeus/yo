@@ -17,7 +17,11 @@
 //! outside it, by its record: it ends the session if it's running, removes
 //! its worktree as above, drops its record, and closes its recorded tab
 //! (every member of it, a workgroup's CLI too). A session still working
-//! is asked about, and refused with `--yes`. A recorded tab is closed only
+//! is asked about, and refused with `--yes`. One whose harness can't say
+//! whether it's working (Codex) is quit first the way a person would, by
+//! typing into its terminal ([`crate::harness::QuitKeys`]), where yo can
+//! reach it there; with `--yes`, one it can't reach, or that doesn't exit,
+//! is refused. A recorded tab is closed only
 //! once yo confirms it's still that session's: tab ids are a window's id
 //! and a small number, so after iTerm restarts, an old record's tab may be
 //! someone else's. [`children`] finds the sessions this one started, for
@@ -29,7 +33,7 @@ use crate::harness::LiveSession;
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Mode;
-use crate::runner::{Runner, tty_of};
+use crate::runner::{Runner, Tabs, tty_of};
 use crate::{Ctx, Error, Result, git};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -315,18 +319,38 @@ pub struct Other {
     pub found: Found,
     pub activity: Activity,
     pub tab: OtherTab,
+    /// For one whose harness can't say whether it's working: why yo can't
+    /// quit it by typing into it, if it can't.
+    pub cant_quit: Option<String>,
 }
 
 /// What `down NAME` would do to session `e`, from outside it: end it if
 /// it's running, remove its worktree (if it's a yo worktree still there)
 /// and drop its record, then close its tab, in that order, so the tab
-/// closes last even if it's the one yo runs in. With `yes`, a session that
-/// may still be working is refused, like uncommitted work.
+/// closes last even if it's the one yo runs in. A session whose harness
+/// can't say whether it's working is quit first, by typing into its
+/// terminal, where its tab shows it. With `yes`, a session still working
+/// is refused, like uncommitted work, and so is one that may be and can't
+/// be quit that way.
 pub fn plan_down_named(
     ctx: &Ctx,
     runner: &dyn Runner,
     e: &Entry,
     o: DownOpts,
+) -> Result<(Other, Plan)> {
+    plan_named(ctx, runner, e, o, o.yes)
+}
+
+/// [`plan_down_named`], refusing what `--yes` refuses only with `refuse`
+/// (`--children` skips those instead). `o.yes` still says nobody was
+/// asked: a quit that fails then stops the teardown, rather than going on
+/// to end it.
+fn plan_named(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    e: &Entry,
+    o: DownOpts,
+    refuse: bool,
 ) -> Result<(Other, Plan)> {
     let sys = &*ctx.sys;
     let rec = &e.record;
@@ -347,19 +371,26 @@ pub fn plan_down_named(
             "this session runs in {name}'s worktree: run yo down from outside it"
         )));
     };
-    if o.yes && activity.working() {
-        return Err(Error::Refused(match activity {
-            Activity::Busy => format!("refusing: {name} is still working"),
-            _ => format!(
-                "refusing: yo can't tell whether {name} is still working; without --yes, yo asks"
-            ),
-        }));
+    if refuse && activity == Activity::Busy {
+        return Err(Error::Refused(format!("refusing: {name} is still working")));
     }
     // The tab is looked at before anything changes: once its session has
     // ended, a hidden chat can't be told from a stale tab.
-    let tab = confirm_tab(ctx, runner, rec, live.as_ref());
+    let shown = runner.tabs(sys);
+    let tab = confirm_tab(ctx, shown.as_ref(), rec, live.as_ref());
+    let quit = (activity == Activity::Unknown)
+        .then(|| quit_session(ctx, shown.as_ref(), live.as_ref(), &tab, !o.yes));
+    let cant_quit = quit.as_ref().and_then(|q| q.as_ref().err().cloned());
+    if refuse && let Some(why) = &cant_quit {
+        return Err(Error::Refused(format!(
+            "refusing: yo can't tell whether {name} is still working, and can't quit it: {why}; without --yes, yo asks"
+        )));
+    }
 
     let mut plan = Plan::default();
+    if let Some(Ok(q)) = quit {
+        plan.actions.push(q);
+    }
     if let Some(l) = live {
         plan.actions.push(Action::EndSession {
             harness: l.harness,
@@ -392,9 +423,53 @@ pub fn plan_down_named(
             found,
             activity,
             tab,
+            cant_quit,
         },
         plan,
     ))
+}
+
+/// How to quit `live`, which may be working, the way a person would
+/// ([`crate::harness::Harness::quit_keys`]): only where yo can type into
+/// it, so its tab is confirmed as its own and shows its terminal. Else
+/// why not. `fallback`: see [`Action::QuitSession`].
+fn quit_session(
+    ctx: &Ctx,
+    shown: Option<&Tabs>,
+    live: Option<&LiveSession>,
+    tab: &OtherTab,
+    fallback: bool,
+) -> std::result::Result<Action, String> {
+    let Some(l) = live else {
+        return Err("no session id is recorded for it yet, so yo can't find it".into());
+    };
+    let keys = ctx
+        .harness(&l.harness)
+        .ok()
+        .and_then(|h| h.quit_keys())
+        .ok_or_else(|| format!("yo has no way to quit a {} session for you", l.harness))?;
+    let tty = tty_of(&*ctx.sys, l.pid).ok_or("it has no terminal")?;
+    let t = match tab {
+        OtherTab::Close(t) => t,
+        OtherTab::NoneRecorded => return Err("no tab is recorded for it".into()),
+        OtherTab::NotOpen => return Err("its recorded tab isn't open".into()),
+        OtherTab::Unconfirmed(_) => return Err("its recorded tab no longer shows it".into()),
+        OtherTab::CantTell => return Err("yo can't see iTerm2's tabs".into()),
+    };
+    // Confirmed, but hidden there: its tab shows its CLI peer, and typing
+    // would go to the shell.
+    let in_view = shown.is_some_and(|s| s.panes.iter().any(|p| &p.tab == t && p.tty == tty));
+    if !in_view {
+        return Err("its tab is showing something else (iTerm's CLI view)".into());
+    }
+    Ok(Action::QuitSession {
+        harness: l.harness.clone(),
+        id: l.id.clone(),
+        pid: l.pid,
+        tty,
+        keys,
+        fallback,
+    })
 }
 
 /// The session running for `rec`, and what it's doing. By its id; else,
@@ -447,14 +522,14 @@ fn running(ctx: &Ctx, rec: &Record) -> Option<(Option<LiveSession>, Activity)> {
 /// nowhere (hidden in that tab: a workgroup showing CLI).
 fn confirm_tab(
     ctx: &Ctx,
-    runner: &dyn Runner,
+    shown: Option<&Tabs>,
     rec: &Record,
     live: Option<&LiveSession>,
 ) -> OtherTab {
     let Some(tab) = rec.tab() else {
         return OtherTab::NoneRecorded;
     };
-    let Some(shown) = runner.tabs(&*ctx.sys) else {
+    let Some(shown) = shown else {
         return OtherTab::CantTell;
     };
     if !shown.tabs.iter().any(|t| t == tab) {
@@ -484,8 +559,9 @@ fn confirm_tab(
 /// Why `--children` leaves a child alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Skip {
-    /// It may still be working (busy, or yo can't tell).
-    Working,
+    /// It may still be working: busy (`None`), or yo can't tell and can't
+    /// quit it, for this reason.
+    Working(Option<String>),
     /// Uncommitted work, and no `--discard`.
     Uncommitted(Vec<String>),
     /// `down` refuses it (an agent's home, an unknown repo).
@@ -507,24 +583,37 @@ pub struct Children {
 }
 
 /// `down --children`: the sessions this one started ([`children`]), each
-/// planned as `down NAME` would, but those that may still be working, or
-/// would lose uncommitted work without `discard`, or that `down` refuses,
-/// are skipped rather than asked about one by one. Any other error (yo
+/// planned as `down NAME` would (one yo can't tell is working quit the
+/// same way), but those that may still be working, or would lose
+/// uncommitted work without `o.discard`, or that `down` refuses, are
+/// skipped rather than asked about one by one. Any other error (yo
 /// couldn't read its own state) stops it, before anything has changed:
 /// planning changes nothing, and a broken ledger isn't a child to skip.
-pub fn plan_down_children(ctx: &Ctx, runner: &dyn Runner, discard: bool) -> Result<Children> {
+pub fn plan_down_children(ctx: &Ctx, runner: &dyn Runner, o: DownOpts) -> Result<Children> {
     let mut c = Children::default();
+    // Uncommitted work is checked here, not refused.
+    let each = DownOpts {
+        yes: o.yes,
+        discard: true,
+    };
     for e in children(ctx)? {
         let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
-        let why = match plan_down_named(ctx, runner, &e, DownOpts::default()) {
-            Ok((o, _)) if o.activity.working() => Skip::Working,
+        let why = match plan_named(ctx, runner, &e, each, false) {
+            Ok((o, _)) if o.activity == Activity::Busy => Skip::Working(None),
+            Ok((
+                Other {
+                    cant_quit: Some(why),
+                    ..
+                },
+                _,
+            )) => Skip::Working(Some(why)),
             Ok((
                 Other {
                     found: Found::Worktree { dirty, .. },
                     ..
                 },
                 _,
-            )) if !dirty.is_empty() && !discard => Skip::Uncommitted(dirty),
+            )) if !dirty.is_empty() && !o.discard => Skip::Uncommitted(dirty),
             Ok(p) => {
                 c.go.push(p);
                 continue;

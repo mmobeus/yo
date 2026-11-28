@@ -6,10 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::end::{Ended, end_session};
-use crate::harness::Prep;
+use crate::end::{Ended, QUIT_WAIT, end_session, exits_within};
+use crate::harness::{Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
-use crate::runner::{Focused, LaunchSpec, Launched, Runner};
+use crate::runner::{Focused, LaunchSpec, Launched, Runner, Typed, tty_of};
 use crate::sys::CommandSpec;
 use crate::{Ctx, Error, Result, git};
 
@@ -126,6 +126,22 @@ pub enum Action {
         id: String,
         pid: u32,
         after_close: bool,
+    },
+    /// Quits a running session (`harness`'s session `id`, process `pid`)
+    /// the way a person would, by typing `keys` into its terminal `tty`,
+    /// and waits up to [`QUIT_WAIT`] for it to exit: for one whose harness
+    /// can't say whether it's working, before [`Action::EndSession`]. If it
+    /// can't be reached or doesn't exit, `down` stops there, so this comes
+    /// first and nothing has been torn down; unless `fallback` (a person
+    /// said to tear it down anyway), when it says so and goes on, and
+    /// `EndSession` ends it.
+    QuitSession {
+        harness: String,
+        id: String,
+        pid: u32,
+        tty: String,
+        keys: QuitKeys,
+        fallback: bool,
     },
     Launch(LaunchSpec),
     /// A running session (process `pid`, on terminal `tty` if it has one):
@@ -386,6 +402,66 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                         Ended::Survived => out.note(&Note::Warn(format!(
                             "the {harness} session (pid {pid}) is still running after SIGTERM; kill -KILL {pid}"
                         ))),
+                    }
+                }
+            }
+            Action::QuitSession {
+                harness,
+                id,
+                pid,
+                tty,
+                keys,
+                fallback,
+            } => {
+                let line = &keys.line;
+                // Checked again just before typing: a prompt, or other
+                // children's quits, may have come between planning and
+                // now. Ended by then, its terminal may be another
+                // session's, so nothing is typed.
+                let alive = ctx.live().iter().any(|l| l.id == *id && l.pid == *pid);
+                let on_it = alive && tty_of(sys, *pid).as_deref() == Some(tty.as_str());
+                let typed = if on_it {
+                    runner.type_line(sys, tty, &keys.clear, line)
+                } else {
+                    Typed::NotFound
+                };
+                let failed = match typed {
+                    _ if !alive => {
+                        out.note(&Note::Info(format!(
+                            "the {harness} session (pid {pid}) has already exited"
+                        )));
+                        None
+                    }
+                    Typed::NotFound if !on_it => {
+                        Some(format!("it's no longer on {tty}, so yo typed nothing"))
+                    }
+                    Typed::Dry => {
+                        out.note(&Note::Info(format!("dry quit: type {line} into {tty}")));
+                        None
+                    }
+                    Typed::NotFound => Some(format!(
+                        "yo couldn't find its terminal ({tty}) in iTerm2 to type {line} into"
+                    )),
+                    Typed::Yes if exits_within(ctx, id, *pid, QUIT_WAIT) => {
+                        out.note(&Note::Info(format!(
+                            "the {harness} session (pid {pid}) exited"
+                        )));
+                        None
+                    }
+                    Typed::Yes => Some(format!(
+                        "it's still running {}s after {line} (a dialog may be open in it, or a draft too long to clear went out as a prompt)",
+                        QUIT_WAIT.as_secs()
+                    )),
+                };
+                match failed {
+                    None => {}
+                    Some(why) if *fallback => out.note(&Note::Warn(format!(
+                        "couldn't quit the {harness} session (pid {pid}): {why}; ending it instead"
+                    ))),
+                    Some(why) => {
+                        return Err(Error::Refused(format!(
+                            "refusing: couldn't quit the {harness} session (pid {pid}): {why}.\n    Nothing was torn down: look at its tab, or run yo down without --yes to be asked."
+                        )));
                     }
                 }
             }

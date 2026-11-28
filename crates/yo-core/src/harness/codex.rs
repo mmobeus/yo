@@ -52,7 +52,7 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalHook, Harness, IdPolicy, Launch,
-    LiveSession, PrepareAsk, Prepared, SessionSpec, valid_session_id,
+    LiveSession, PrepareAsk, Prepared, QuitKeys, SessionSpec, valid_session_id,
 };
 use crate::ledger::HookEvent;
 use crate::ojson::OValue;
@@ -73,6 +73,9 @@ pub const NAME: &str = "codex";
 /// thread only by `/rename`, and the tab's title has it anyway.
 const STATUS_LINE: &str =
     r#"["model-with-reasoning","current-dir","git-branch","context-used","five-hour-limit"]"#;
+
+/// How many lines of a draft [`Harness::quit_keys`] empties.
+const CLEAR_LINES: usize = 256;
 
 #[derive(Debug, Default)]
 pub struct Codex;
@@ -105,6 +108,29 @@ impl Harness for Codex {
 
     fn ids(&self) -> IdPolicy {
         IdPolicy::Reported
+    }
+
+    /// `/quit`, after emptying the input box. Every signal kills Codex
+    /// without restoring the terminal (mouse tracking and the rest left
+    /// on), while `/quit` exits cleanly, idle or mid-turn. ctrl-c would
+    /// empty the box too, but on an empty one it quits, and `/quit` would
+    /// then go to the shell; mid-turn it interrupts the turn. ctrl-k (to
+    /// the end of the line) and ctrl-u (to its start) each also take the
+    /// line break they stop at, so [`CLEAR_LINES`] of each empty a draft of
+    /// that many lines wherever its cursor is (a paste counts as one: Codex
+    /// shows it as a placeholder). Neither does anything else, mid-turn
+    /// or in a shell. A longer draft keeps its first lines, and `/quit`
+    /// goes out with them as a prompt: Codex doesn't exit, and `down` says
+    /// so. Checked against 0.172.0, in a pty and through iTerm.
+    fn quit_keys(&self) -> Option<QuitKeys> {
+        Some(QuitKeys {
+            clear: format!(
+                "{}{}",
+                "\u{0b}".repeat(CLEAR_LINES),
+                "\u{15}".repeat(CLEAR_LINES)
+            ),
+            line: "/quit".into(),
+        })
     }
 
     /// Every thread lock a `codex` process holds, with that process's

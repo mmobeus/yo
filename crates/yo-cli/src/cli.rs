@@ -175,7 +175,8 @@ pub struct Down {
     #[arg(value_name = "NAME", conflicts_with = "children")]
     pub name: Option<String>,
     /// Tear down the sessions this one started (with --from naming it)
-    /// that are done; those still working are skipped and listed.
+    /// that are done (Codex ones quit with /quit); those still working are
+    /// skipped and listed.
     #[arg(long)]
     pub children: bool,
     /// Say what would happen, and change nothing.
