@@ -177,6 +177,79 @@ fn every_status_line_run_is_logged_and_the_latest_shown() {
     assert_eq!(f.activity, None);
 }
 
+fn notifications(sys: &FakeSys) -> Vec<Vec<String>> {
+    sys.calls()
+        .into_iter()
+        .filter(|c| c.program == "osascript")
+        .map(|c| {
+            assert_eq!(c.stdin.as_deref(), Some(NOTIFY.as_bytes()));
+            c.args
+        })
+        .collect()
+}
+
+const ASKS: &str = r#"{"hook_event_name":"Notification","session_id":"s","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#;
+
+#[test]
+fn a_session_needing_you_raises_a_notification_unless_turned_off() {
+    let (t, sys, paths) = sandbox();
+    let ledger = Ledger::new(sys.clone(), paths.clone());
+    let mut e = crate::ledger::Entry {
+        key: Key("k".into()),
+        record: Record {
+            worktree: t.path().join("w"),
+            session_id: Some("s".into()),
+            name: Some("my-fix".into()),
+            title: Some("[api] Fix\nit".into()),
+            ..Record::default()
+        },
+    };
+    ledger.write(&mut e).unwrap();
+    hook(sys.clone(), None, ASKS);
+    // Only asking for a person raises one.
+    hook(sys.clone(), None, PROMPT);
+    hook(
+        sys.clone(),
+        None,
+        r#"{"hook_event_name":"Notification","session_id":"s","notification_type":"idle_prompt"}"#,
+    );
+    assert_eq!(
+        notifications(&sys),
+        [[
+            "-",
+            "yo: my-fix needs you",
+            "permission prompt · [api] Fix it"
+        ]]
+    );
+    assert_eq!(lines(&paths)[0]["kind"], "needs_input");
+
+    // A session the ledger doesn't hold.
+    let (_t, sys, _) = sandbox();
+    hook(sys.clone(), None, ASKS);
+    assert_eq!(
+        notifications(&sys),
+        [["-", "yo: a session needs you", "permission prompt"]]
+    );
+
+    for (file, env) in [
+        (Some(r#"{"defaults": {"notify": false}}"#), None),
+        (Some(r#"{"defaults": {"notify": true}}"#), Some("false")),
+        (Some("{broken"), None),
+    ] {
+        let (_t, sys, paths) = sandbox();
+        if let Some(f) = file {
+            config(&paths, f);
+        }
+        if let Some(v) = env {
+            sys.set_env("YO_NOTIFY", v);
+        }
+        hook(sys.clone(), None, ASKS);
+        assert!(notifications(&sys).is_empty(), "{file:?} {env:?}");
+        // Still logged.
+        assert_eq!(lines(&paths)[0]["kind"], "needs_input");
+    }
+}
+
 #[test]
 fn bad_payloads_log_nothing() {
     let (_t, sys, paths) = sandbox();

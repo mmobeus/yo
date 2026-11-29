@@ -147,6 +147,22 @@ names without any prompt or summary text, from the next event on. What's
 already written stays until it's pruned, or you delete it. If the hook can't
 read the config, it keeps no text.
 
+#### Notifications
+
+When a Claude session yo launched stops to ask you something (a permission
+prompt, a question, a sign-in), yo raises a macOS notification: `yo: NAME
+needs you`, with what it's waiting for and the session's title, never prompt
+text. It comes from the same `Notification` hook, so it comes when Claude
+Code's own does, about 6 seconds after the prompt appears, and not while you
+type. It's on unless `defaults.notify` is `false` (or `YO_NOTIFY=false` in the
+session's environment); if the hook can't read the config, there's none.
+
+It's shown through `osascript`, so macOS lists it under Script Editor:
+allow Script Editor's notifications in System Settings if none appear.
+Clicking one opens Script Editor rather than the session; `yo NAME` brings
+the session forward. Claude Code can notify you itself too
+(`preferredNotifChannel`), so you may get two.
+
 ### `yo setup`
 
 Installs the skills, the settings layer and the statusline from copies built
@@ -315,6 +331,7 @@ setting's environment variable, if set, beats the file.
 | `cloneProtocol` | `ssh` or `https` | `ssh` | `YO_CLONE_PROTOCOL` |
 | `guestProfile` | a profile to run guests under | none | `YO_ADHOC_PROFILE` |
 | `eventText` | `false`: the [event log](#the-event-log) keeps no prompt or tool text | `true` | `YO_EVENT_TEXT` |
+| `notify` | `false`: no [notification](#notifications) when a session needs you | `true` | `YO_NOTIFY` |
 | `reviewCmd` | the command a PR session is seeded with | `/code-review` | `YO_REVIEW_CMD` |
 | `layout` | `auto`, `split` or `workgroup` | `auto` | `YO_LAYOUT` |
 | `windowMode` | `tab` or `window` | `tab` | `YO_WINDOW_MODE` |
