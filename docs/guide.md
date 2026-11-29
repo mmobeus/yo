@@ -205,6 +205,9 @@ record, so a reboot costs nothing. To restart safely, quit iTerm rather than
 `/exit`-ing each session.
 
 A resumed session comes back as it was: same directory, title and settings.
+If you quit it and its tab is still there at the shell, it comes back in that
+tab, whether you run `yo resume` there or elsewhere
+([when](reference.md#reopening-in-the-same-tab)).
 `yo resume --model=opus my-fix` switches its model on the way back.
 
 ### Cleaning up

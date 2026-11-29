@@ -444,6 +444,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         window: req.window,
         group,
         record: Some(key),
+        reuse: false,
     }));
     Ok(plan)
 }

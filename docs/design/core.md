@@ -798,6 +798,18 @@ says what it would do and does none of it. `locate`, `deliver` and `retitle`
 below are the shape for later. A launch carries the harness's command already
 built (`Argv`), so a plan shows the exact command line.
 
+**A resume reuses its pane** (#56). A launch that resumes, with no window
+asked for, says so (`LaunchSpec::reuse`), and the iTerm runner then types the
+command into the pane the session ran in instead of opening a tab
+(`Launched::Reused`). The pane is found by a variable the runner sets on it at
+launch (`user.yoSession`, the ledger key; `adopt` sets it too), not by the
+record's `tab`: a split tab's two panes share a tab id, and the id can be
+another tab's after iTerm restarts. It's reused only when the process table
+says its login shell is in the foreground, or yo itself run from that shell;
+then a detached `yo _type-in-pane` types once yo has exited, and types
+nothing (with no new tab) if the shell doesn't come back in time. Anything
+else gets a new tab.
+
 ```rust
 pub trait Runner {
     fn kind(&self) -> RunnerKind;                                  // iterm | acp | ...

@@ -73,6 +73,18 @@ pub enum Command {
     /// (process PID) if it's still running once its tab has closed.
     #[command(name = "_end-session", hide = true)]
     EndSession { id: String, pid: u32 },
+    /// Run by a resume from the pane it reuses, detached: types LINE into
+    /// iTerm session PANE once that yo (process PID) has exited and the
+    /// shell on TTY is back.
+    #[command(name = "_type-in-pane", hide = true)]
+    TypeInPane {
+        pid: u32,
+        tty: String,
+        pane: String,
+        title: String,
+        marker: String,
+        line: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

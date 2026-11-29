@@ -176,6 +176,9 @@ pub struct LaunchSpec {
     pub group: String,
     /// The ledger record that gets the new tab, once it's open.
     pub record: Option<Key>,
+    /// Reopen it in the pane it ran in before (by `record`), if that's
+    /// still open and free: a resume not told where to go.
+    pub reuse: bool,
 }
 
 /// Where a session's tab goes.
@@ -200,6 +203,12 @@ pub enum Launched {
         split: bool,
         warnings: Vec<String>,
         /// The tab it opened in, if the runner could say.
+        tab: Option<String>,
+    },
+    /// In the tab it ran in before.
+    Reused {
+        /// The pane yo runs in: the command is typed once yo exits.
+        here: bool,
         tab: Option<String>,
     },
 }
