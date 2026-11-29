@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::Ctx;
+use crate::events::EventLog;
 use crate::git::current_branch;
 use crate::harness::{self, LiveSession, LiveStatus};
 use crate::ledger::{Entry, State, state_of, waiting};
@@ -97,6 +98,12 @@ pub struct SessionStatus {
     pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
     pub ended_at: Option<i64>,
+    /// From the event log, once [`add_focus`] has read it.
+    pub last_prompt: Option<String>,
+    pub last_tool: Option<String>,
+    pub last_tool_summary: Option<String>,
+    /// Its latest event (unix seconds).
+    pub last_activity: Option<i64>,
 }
 
 /// Which sessions to list.
@@ -149,6 +156,25 @@ pub fn add_branches(ctx: &Ctx, all: &mut [SessionStatus]) {
     for s in all {
         if s.worktree.is_dir() {
             s.branch = current_branch(&*ctx.sys, &s.worktree);
+        }
+    }
+}
+
+/// Reads each session's last prompt, last tool and latest activity from
+/// the event log.
+pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
+    let ids: Vec<(&str, &str)> = all
+        .iter()
+        .filter_map(|s| Some((s.harness.as_str(), s.session_id.as_deref()?)))
+        .collect();
+    let focus = EventLog::new(&*ctx.sys, &ctx.paths).focus(&ids);
+    for s in all {
+        let Some(id) = &s.session_id else { continue };
+        if let Some(f) = focus.get(&(s.harness.clone(), id.clone())) {
+            s.last_prompt = f.prompt.clone();
+            s.last_tool = f.tool.clone();
+            s.last_tool_summary = f.tool_summary.clone();
+            s.last_activity = f.activity;
         }
     }
 }
@@ -225,6 +251,10 @@ fn status(
         created_at: r.created_at,
         updated_at: r.updated_at,
         ended_at: r.ended_at,
+        last_prompt: None,
+        last_tool: None,
+        last_tool_summary: None,
+        last_activity: None,
     }
 }
 

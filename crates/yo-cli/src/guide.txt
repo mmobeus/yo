@@ -244,6 +244,10 @@ Usage:
                        -o wide adds columns (pid, session id, branch, ...),
                        -o json prints every field, --columns picks them, and
                        --from lists only those started with --from=SESSION.
+                       The columns activity, tool and prompt say what a Claude
+                       session last did, from yo's event log (14 days of the
+                       start of each prompt and tool call, in yo's state
+                       directory; "eventText": false keeps the text out).
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,

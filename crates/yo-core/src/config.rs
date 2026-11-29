@@ -66,6 +66,7 @@ pub struct DefaultsCfg {
     pub clone_root: Option<Text>,
     pub clone_protocol: Option<Text>,
     pub guest_profile: Option<Text>,
+    pub event_text: Option<Text>,
 }
 
 #[derive(Debug, Default, Deserialize)]

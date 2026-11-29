@@ -718,7 +718,7 @@ fn claude_setup_for_a_trusted_worktree() {
         Action::MakeDir { path, .. } if *path == memory)));
     let (path, contents) = settings_file(&p);
     assert_eq!(path, &ctx.paths.settings().join("api.json"));
-    assert!(contents.contains("\"'/opt/yo/bin/yo' _session-hook\""));
+    assert!(contents.contains("\"'/opt/yo/bin/yo' _hook\""));
     assert!(contents.contains(&format!(
         "\"autoMemoryDirectory\": \"{}\"",
         memory.display()

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use yo_core::Ctx;
 use yo_core::create::{CreateRequest, plan_create, unplaced};
-use yo_core::ledger::Ledger;
+use yo_core::events::EventLog;
 use yo_core::ledger::State;
 use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
@@ -116,7 +116,7 @@ fn go(
         }
         Some(_) => {}
     }
-    // `_session-hook` is run before this (main reads its payload).
+    // `_hook` is run before this (main reads its payload).
     let Some(name) = read_only(cli.command.as_ref()) else {
         return Ok(0);
     };
@@ -137,6 +137,8 @@ fn go(
                     writeln!(err, "adopted {} ({}) from a live session", a.name, a.id)?;
                 }
             }
+            // Old days go even when no hook has run since.
+            EventLog::new(&*ctx.sys, &ctx.paths).prune();
             let all = match &args.from {
                 Some(f) => yo_core::session::started_from(&ctx, f),
                 None => ctx.ledger().all(),
@@ -177,22 +179,6 @@ pub fn shown(ctx: &Ctx, live: &[yo_core::harness::LiveSession]) -> Option<Tabs> 
         return None;
     }
     runner(ctx).tabs(&*ctx.sys)
-}
-
-/// `yo _session-hook [HARNESS]`: a harness's ledger hook, with its
-/// payload. Loads no config, so it's fast and a config problem can't break
-/// it. Without a harness named, the first whose payloads it is.
-pub fn session_hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
-    let ledger = Ledger::new(sys.clone(), Paths::new(&*sys));
-    for h in yo_core::harness::all() {
-        if h.capabilities().ledger_hooks
-            && harness.is_none_or(|n| n == h.name())
-            && let Some(ev) = h.hook_event(payload)
-        {
-            ledger.hook(&ev);
-            return;
-        }
-    }
 }
 
 /// Whether any flag was given: `yo NAME --flag` always creates. `--dry-run`

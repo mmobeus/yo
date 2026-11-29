@@ -3,13 +3,14 @@
 use std::fmt::Write as _;
 
 use yo_core::Ctx;
+use yo_core::events::clean;
 use yo_core::harness::LiveSession;
 use yo_core::ledger::Entry;
 use yo_core::plan::{Action, BranchSpec, Note, Plan, Report};
 use yo_core::registry::Mode;
 use yo_core::runner::Tabs;
 use yo_core::runner::{LaunchSpec, Launched};
-use yo_core::status::{Filter, SessionStatus, Status, add_branches, statuses};
+use yo_core::status::{Filter, SessionStatus, Status, add_branches, add_focus, statuses};
 
 use crate::cli::{Column, Output, Sessions};
 
@@ -122,6 +123,11 @@ pub fn sessions(
     if args.output == Some(Output::Json) || columns.contains(&Column::Branch) {
         add_branches(ctx, &mut rows);
     }
+    // Nor is the event log read unless something from it is.
+    let focus = [Column::Activity, Column::Tool, Column::Prompt];
+    if args.output == Some(Output::Json) || columns.iter().any(|c| focus.contains(c)) {
+        add_focus(ctx, &mut rows);
+    }
     if args.output == Some(Output::Json) {
         return Ok(serde_json::to_string_pretty(&rows)? + "\n");
     }
@@ -182,7 +188,13 @@ const WIDE: &[Column] = &[
     Column::Branch,
     Column::StartedBy,
     Column::Created,
+    Column::Activity,
+    Column::Tool,
+    Column::Prompt,
 ];
+
+/// The widest a tool or prompt cell gets; `-o json` has all that's kept.
+const CELL: usize = 50;
 
 /// A header and a line per row, each column as wide as its longest cell.
 fn table(rows: &[SessionStatus], columns: &[Column], now: i64) -> String {
@@ -227,6 +239,9 @@ fn header(c: Column) -> String {
         Column::Branch => "BRANCH",
         Column::StartedBy => "STARTED-BY",
         Column::Created => "CREATED",
+        Column::Activity => "ACTIVITY",
+        Column::Tool => "TOOL",
+        Column::Prompt => "PROMPT",
     }
     .to_string()
 }
@@ -252,6 +267,15 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
         Column::Branch => dash(&s.branch),
         Column::StartedBy => dash(&s.started_by),
         Column::Created => ago(s.created_at),
+        Column::Activity => ago(s.last_activity),
+        Column::Tool => match (&s.last_tool, &s.last_tool_summary) {
+            (Some(tool), Some(about)) => clean(&format!("{tool}: {about}"), CELL),
+            (tool, _) => dash(tool),
+        },
+        Column::Prompt => s
+            .last_prompt
+            .as_deref()
+            .map_or_else(|| "-".into(), |p| clean(p, CELL)),
     }
 }
 

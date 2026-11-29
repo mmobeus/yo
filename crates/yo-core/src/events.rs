@@ -1,0 +1,380 @@
+//! The event log: JSON lines in `$XDG_STATE_HOME/yo/events/`, one file per
+//! UTC day, appended to by the harness's hooks ([`hook`]). What a session
+//! was last doing ([`Focus`]) is read back from it.
+//!
+//! It holds prompt and tool text, so it's private (`0700`, `0600`), the
+//! text is cut short, `defaults.eventText` turns it off, and days older
+//! than [`KEEP_DAYS`] are deleted.
+
+use std::collections::HashMap;
+use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::ledger::Ledger;
+use crate::machine::MachineId;
+use crate::paths::Paths;
+use crate::sys::Sys;
+use crate::{harness, naming};
+
+/// The schema version every event carries.
+const VERSION: u32 = 1;
+/// How many days of events are kept, today's included.
+const KEEP_DAYS: i64 = 14;
+/// The longest prompt or tool summary kept, in characters.
+const TEXT: usize = 200;
+/// The longest of the other words kept (a tool's name, a reason).
+const WORD: usize = 80;
+
+/// One line of the log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub v: u32,
+    /// Unix milliseconds.
+    pub ts: i64,
+    pub machine: MachineId,
+    pub harness: Option<String>,
+    /// The harness's session id.
+    pub session: Option<String>,
+    /// The ledger key, for a session yo launched (`YO_SESSION_KEY`).
+    pub key: Option<String>,
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+/// What happened.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventKind {
+    SessionStart {
+        cwd: PathBuf,
+        source: String,
+    },
+    SessionEnd {
+        reason: String,
+    },
+    /// Empty when event text is off.
+    Prompt {
+        text: String,
+    },
+    /// `summary` is empty when event text is off.
+    ToolUsed {
+        tool: String,
+        summary: String,
+    },
+    /// It asked for a person (a permission prompt, a question).
+    NeedsInput {
+        why: String,
+    },
+    /// Done with its turn.
+    Idle,
+}
+
+impl EventKind {
+    /// As it's written: each string one printable line and cut short, and
+    /// without prompt or tool text unless `keep_text`.
+    fn tidied(self, keep_text: bool) -> EventKind {
+        let text = |s: String| {
+            if keep_text {
+                clean(&s, TEXT)
+            } else {
+                String::new()
+            }
+        };
+        match self {
+            EventKind::SessionStart { cwd, source } => EventKind::SessionStart {
+                cwd,
+                source: clean(&source, WORD),
+            },
+            EventKind::SessionEnd { reason } => EventKind::SessionEnd {
+                reason: clean(&reason, WORD),
+            },
+            EventKind::Prompt { text: t } => EventKind::Prompt { text: text(t) },
+            EventKind::ToolUsed { tool, summary } => EventKind::ToolUsed {
+                tool: clean(&tool, WORD),
+                summary: text(summary),
+            },
+            EventKind::NeedsInput { why } => EventKind::NeedsInput {
+                why: clean(&why, WORD),
+            },
+            EventKind::Idle => EventKind::Idle,
+        }
+    }
+}
+
+/// `s` as one line that's safe to print, of at most `max` characters (the
+/// last an `…` when it was cut): runs of spaces, newlines and control
+/// characters become one space, and characters that reorder or hide text
+/// are dropped.
+pub fn clean(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut len = 0;
+    let mut space = false;
+    for c in s.chars() {
+        if c.is_whitespace() || c.is_control() {
+            space = len > 0;
+            continue;
+        }
+        if matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            continue;
+        }
+        if space {
+            out.push(' ');
+            len += 1;
+            space = false;
+        }
+        out.push(c);
+        len += 1;
+        if len > max {
+            break;
+        }
+    }
+    if len > max {
+        out = out.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+    }
+    out
+}
+
+/// What `defaults.eventText` (or `YO_EVENT_TEXT`) says: `None` for a value
+/// that's neither yes nor no.
+pub fn event_text(value: Option<&str>) -> Option<bool> {
+    match value {
+        None | Some("" | "true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => None,
+    }
+}
+
+/// Whether to keep prompt and tool text, for the hook, which reads only
+/// this setting: a config that can't be read, or a value that isn't one,
+/// keeps none.
+fn keeps_text(sys: &dyn Sys, paths: &Paths) -> bool {
+    let Ok(cfg) = Config::load(&paths.config) else {
+        return false;
+    };
+    let file = cfg.and_then(|c| c.defaults.event_text).map(|t| t.0);
+    event_text(sys.env("YO_EVENT_TEXT").or(file).as_deref()) == Some(true)
+}
+
+/// `yo _hook [HARNESS]`: a harness's hook, with its payload. Updates the
+/// ledger for a start or an end, and logs the event. It never fails: a
+/// hook must not get in a session's way. Without a harness named, the
+/// first whose payload it is.
+pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
+    let paths = Paths::new(&*sys);
+    for h in harness::all() {
+        if !h.capabilities().ledger_hooks || harness.is_some_and(|n| n != h.name()) {
+            continue;
+        }
+        let ledger = h.hook_event(payload);
+        let logged = h.log_event(payload);
+        if ledger.is_none() && logged.is_none() {
+            continue;
+        }
+        if let Some(ev) = ledger {
+            Ledger::new(sys.clone(), paths.clone()).hook(&ev);
+        }
+        if let Some((session, kind)) = logged {
+            let log = EventLog::new(&*sys, &paths);
+            let _ = MachineId::get(&*sys, &paths).and_then(|machine| {
+                log.append(&Event {
+                    v: VERSION,
+                    ts: log.now_ms(),
+                    machine,
+                    harness: Some(h.name().to_string()),
+                    session: Some(session),
+                    key: sys.env_nonempty("YO_SESSION_KEY"),
+                    kind: kind.tidied(keeps_text(&*sys, &paths)),
+                })
+            });
+        }
+        return;
+    }
+}
+
+/// What a session was last doing, from its events.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Focus {
+    pub prompt: Option<String>,
+    pub tool: Option<String>,
+    pub tool_summary: Option<String>,
+    /// Its latest event (unix seconds).
+    pub activity: Option<i64>,
+    prompt_ts: i64,
+    tool_ts: i64,
+}
+
+impl Focus {
+    /// Takes in one of the session's events, in any order (hooks that run
+    /// at once can write out of turn).
+    pub fn apply(&mut self, ev: &Event) {
+        self.activity = self.activity.max(Some(ev.ts.div_euclid(1000)));
+        // The log is a file anyone could edit: clean again for printing.
+        let some = |s: &str, max| Some(clean(s, max)).filter(|s| !s.is_empty());
+        match &ev.kind {
+            EventKind::Prompt { text } if ev.ts >= self.prompt_ts => {
+                self.prompt_ts = ev.ts;
+                self.prompt = some(text, TEXT);
+            }
+            EventKind::ToolUsed { tool, summary } if ev.ts >= self.tool_ts => {
+                self.tool_ts = ev.ts;
+                self.tool = some(tool, WORD);
+                self.tool_summary = some(summary, TEXT);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The log's files.
+pub struct EventLog<'a> {
+    sys: &'a dyn Sys,
+    dir: PathBuf,
+}
+
+impl<'a> EventLog<'a> {
+    pub fn new(sys: &'a dyn Sys, paths: &Paths) -> Self {
+        EventLog {
+            sys,
+            dir: paths.events(),
+        }
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.sys
+            .now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    /// The name of the file for the day `ago` days before today.
+    fn day(&self, ago: i64) -> String {
+        let (y, m, d) = naming::civil(self.sys.unix_now().div_euclid(86_400) - ago);
+        format!("{y:04}-{m:02}-{d:02}.jsonl")
+    }
+
+    /// Adds an event to its day's file, one line, under an advisory lock.
+    /// A lock that stays taken is not waited on for long: the line goes in
+    /// anyway, as one append. The first event of a day prunes old days.
+    pub fn append(&self, ev: &Event) -> Result<()> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .map_err(|e| Error::io(&self.dir, e))?;
+        let path = self.dir.join(self.day(0));
+        let new = !path.exists();
+        let mut line = serde_json::to_vec(ev).map_err(|e| Error::Setting(e.to_string()))?;
+        line.push(b'\n');
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| Error::io(&path, e))?;
+        for _ in 0..20 {
+            match file.try_lock() {
+                Err(TryLockError::WouldBlock) => self.sys.sleep(Duration::from_millis(10)),
+                _ => break,
+            }
+        }
+        file.write_all(&line).map_err(|e| Error::io(&path, e))?;
+        if new {
+            self.prune();
+        }
+        Ok(())
+    }
+
+    /// The log's day files, oldest first: only names yo writes.
+    fn days(&self) -> Vec<(String, PathBuf)> {
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut days: Vec<(String, PathBuf)> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .filter(|(name, _)| is_day(name))
+            .collect();
+        days.sort();
+        days
+    }
+
+    /// Deletes the days that are no longer kept. Best effort.
+    pub fn prune(&self) {
+        let oldest = self.day(KEEP_DAYS - 1);
+        for (name, path) in self.days() {
+            if name < oldest {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    /// Every event of the days kept, as written. A line that isn't one
+    /// (cut short, or a newer yo's kind) is skipped.
+    pub fn each(&self, mut f: impl FnMut(Event)) {
+        let oldest = self.day(KEEP_DAYS - 1);
+        for (name, path) in self.days() {
+            if name >= oldest {
+                read_lines(&path, &mut f);
+            }
+        }
+    }
+
+    /// What each of `sessions` (harness, session id) was last doing, for
+    /// those with any event.
+    pub fn focus(&self, sessions: &[(&str, &str)]) -> HashMap<(String, String), Focus> {
+        let mut want: HashMap<(String, String), Focus> = sessions
+            .iter()
+            .map(|(h, s)| ((h.to_string(), s.to_string()), Focus::default()))
+            .collect();
+        if want.is_empty() {
+            return want;
+        }
+        self.each(|ev| {
+            if let (Some(h), Some(s)) = (&ev.harness, &ev.session)
+                && let Some(focus) = want.get_mut(&(h.clone(), s.clone()))
+            {
+                focus.apply(&ev);
+            }
+        });
+        want.retain(|_, f| f.activity.is_some());
+        want
+    }
+}
+
+fn read_lines(path: &Path, f: &mut impl FnMut(Event)) {
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    for line in bytes.split(|b| *b == b'\n') {
+        if let Ok(ev) = serde_json::from_slice(line) {
+            f(ev);
+        }
+    }
+}
+
+/// `YYYY-MM-DD.jsonl`
+fn is_day(name: &str) -> bool {
+    name.strip_suffix(".jsonl").is_some_and(|d| {
+        d.len() == 10
+            && d.bytes().enumerate().all(|(i, b)| {
+                if i == 4 || i == 7 {
+                    b == b'-'
+                } else {
+                    b.is_ascii_digit()
+                }
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests;

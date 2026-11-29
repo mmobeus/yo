@@ -53,8 +53,14 @@ as `--flag=value` or `--flag value`.
 
 The columns are `state`, `name`, `repo`, `harness`, `since` and `title`;
 `-o wide` adds `pid`, `session-id`, `codename`, `agent`, `branch`,
-`started-by` (`--from`) and `created`. Under the table, yo says what the
-states shown mean.
+`started-by` (`--from`), `created`, `activity`, `tool` and `prompt`. Under
+the table, yo says what the states shown mean.
+
+`activity` is how long ago the session last did something, `tool` the last
+tool it used and what for, and `prompt` the last prompt it was given; the
+table cuts the last two to 50 characters. They come from the
+[event log](#the-event-log), so only Claude sessions that yo launched or
+resumed since it began keeping one have them; the rest show `-`.
 
 | state | meaning |
 | --- | --- |
@@ -83,12 +89,36 @@ sessions show as `running`.
 In JSON, `state` is `needs-you`, `waiting?`, `idle`, `working`, `running`,
 `ready`, `ended`, `gone` or `no-id`; `waitingFor` is Claude's own text;
 `noTab` and `daemon` are the suffixes above; and `since`, `createdAt`,
-`updatedAt` and `endedAt` are unix seconds. A field yo doesn't know is
-`null`.
+`updatedAt`, `endedAt` and `lastActivity` are unix seconds. `lastPrompt`,
+`lastTool` and `lastToolSummary` are as the event log keeps them. A field yo
+doesn't know is `null`.
 
 Only sessions in the ledger are listed. A running session in a worktree of a
 registered clone is recorded when you list; one started by hand elsewhere
 appears after `yo adopt`.
+
+### The event log
+
+yo's settings layer adds Claude hooks that run `yo _hook`: `SessionStart` and
+`SessionEnd` (which also keep the ledger current), and `UserPromptSubmit`,
+`PostToolUse`, `Notification` and `Stop`, which run beside the session rather
+than holding it up. Each adds a line to `~/.local/state/yo/events/`, one
+JSON-lines file per day (UTC): a start or end, a prompt, a tool used, a
+request for you (a permission prompt or a question) or a turn done. Tool
+calls by subagents, and Claude Code's own background-task notices, are left
+out.
+
+**What it holds.** Prompt text and a summary of each tool call (its
+description, else its command, file, pattern or address), each cut to 200
+characters. A command or prompt can carry a secret, so the directory and
+files are readable only by you (`0700`, `0600`), and days older than 14 are
+deleted.
+
+**Turning the text off.** `defaults.eventText: false` (or
+`YO_EVENT_TEXT=false` in the session's environment) keeps the events and tool
+names without any prompt or summary text, from the next event on. What's
+already written stays until it's pruned, or you delete it. If the hook can't
+read the config, it keeps no text.
 
 ### `yo setup`
 
@@ -257,6 +287,7 @@ setting's environment variable, if set, beats the file.
 | `cloneRoot` | where unknown repos are cloned, and where owners are scanned | `~/dev/src/github.com` | `YO_CLONE_ROOT` |
 | `cloneProtocol` | `ssh` or `https` | `ssh` | `YO_CLONE_PROTOCOL` |
 | `guestProfile` | a profile to run guests under | none | `YO_ADHOC_PROFILE` |
+| `eventText` | `false`: the [event log](#the-event-log) keeps no prompt or tool text | `true` | `YO_EVENT_TEXT` |
 | `reviewCmd` | the command a PR session is seeded with | `/code-review` | `YO_REVIEW_CMD` |
 | `layout` | `auto`, `split` or `workgroup` | `auto` | `YO_LAYOUT` |
 | `windowMode` | `tab` or `window` | `tab` | `YO_WINDOW_MODE` |
@@ -372,6 +403,7 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | config | `~/.config/yo/config.json` |
 | base settings layer, statusline | `~/.config/yo/claude-settings.json`, `~/.config/yo/statusline.sh` |
 | ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, and `tab`: the iTerm tab it was last opened in, `<window id>/<tab id>`, recorded at launch and by `yo adopt`; and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
+| event log | `~/.local/state/yo/events/YYYY-MM-DD.jsonl` ([the event log](#the-event-log)) |
 | composed settings, per session label | `~/.local/state/yo/settings/<label>.json` |
 | shared memory | `~/.claude/memories/yo`, or `<memories>/<memory>` |
 | skills | `~/.claude/skills/yo-down`, `yo-adopt`, `yo-title`; for Codex, the same names in `$CODEX_HOME/skills` (`~/.codex/skills`) |

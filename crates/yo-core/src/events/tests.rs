@@ -1,0 +1,250 @@
+use std::os::unix::fs::PermissionsExt;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::fake::{FakeSys, TempDir};
+use crate::ledger::{Key, Record};
+
+/// 2026-11-29T12:00:00Z
+const NOW: u64 = 1_795_953_600;
+
+fn sandbox() -> (TempDir, Arc<FakeSys>, Paths) {
+    let t = TempDir::new().unwrap();
+    let sys = Arc::new(FakeSys::new(t.path()));
+    sys.set_now(NOW);
+    let paths = Paths::new(&*sys);
+    (t, sys, paths)
+}
+
+fn lines(paths: &Paths) -> Vec<Value> {
+    let text = fs::read_to_string(paths.events().join("2026-11-29.jsonl")).unwrap_or_default();
+    text.lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn config(paths: &Paths, text: &str) {
+    fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+    fs::write(&paths.config, text).unwrap();
+}
+
+const PROMPT: &str =
+    r#"{"hook_event_name":"UserPromptSubmit","session_id":"s","cwd":"/w","prompt":"fix it"}"#;
+
+#[test]
+fn a_hook_logs_one_private_line_per_event() {
+    let (_t, sys, paths) = sandbox();
+    sys.set_env("YO_SESSION_KEY", "k");
+    sys.push_ids(["m1"]);
+    hook(sys.clone(), None, PROMPT);
+    hook(
+        sys.clone(),
+        None,
+        r#"{"hook_event_name":"PostToolUse","session_id":"s","tool_name":"Bash",
+            "tool_input":{"command":"cargo test","description":"Run tests"},"tool_response":"x"}"#,
+    );
+    hook(
+        sys.clone(),
+        None,
+        r#"{"hook_event_name":"Stop","session_id":"s"}"#,
+    );
+    let got = lines(&paths);
+    assert_eq!(
+        got[0],
+        json!({"v": 1, "ts": NOW * 1000, "machine": "m1", "harness": "claude",
+               "session": "s", "key": "k", "kind": "prompt", "text": "fix it"})
+    );
+    assert_eq!(got[1]["kind"], "tool_used");
+    assert_eq!(got[1]["tool"], "Bash");
+    assert_eq!(got[1]["summary"], "Run tests");
+    assert_eq!(got[2]["kind"], "idle");
+    assert_eq!(got.len(), 3);
+    let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(paths.events()), 0o700);
+    assert_eq!(mode(paths.events().join("2026-11-29.jsonl")), 0o600);
+}
+
+#[test]
+fn a_start_updates_the_ledger_and_is_logged() {
+    let (t, sys, paths) = sandbox();
+    let ledger = Ledger::new(sys.clone(), paths.clone());
+    let mut e = crate::ledger::Entry {
+        key: Key("k".into()),
+        record: Record {
+            worktree: t.path().join("w"),
+            ..Record::default()
+        },
+    };
+    ledger.write(&mut e).unwrap();
+    sys.set_env("YO_SESSION_KEY", "k");
+    hook(
+        sys.clone(),
+        None,
+        r#"{"hook_event_name":"SessionStart","session_id":"s","cwd":"/w","source":"startup"}"#,
+    );
+    assert_eq!(ledger.all()[0].record.id(), Some("s"));
+    assert_eq!(lines(&paths)[0]["kind"], "session_start");
+    assert_eq!(lines(&paths)[0]["source"], "startup");
+}
+
+#[test]
+fn text_is_one_short_printable_line() {
+    assert_eq!(clean(" a\n\n b\t\u{1b}[2J\u{202e}c ", 200), "a b [2Jc");
+    assert_eq!(clean("abcde", 5), "abcde");
+    assert_eq!(clean("abcdef", 5), "abcd…");
+    assert_eq!(clean(&"é ".repeat(500), 200).chars().count(), 200);
+
+    let (_t, sys, paths) = sandbox();
+    let long = "x\n".repeat(1000);
+    let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": long});
+    hook(sys.clone(), None, &payload.to_string());
+    let raw = fs::read_to_string(paths.events().join("2026-11-29.jsonl")).unwrap();
+    assert_eq!(raw.matches('\n').count(), 1);
+    assert_eq!(
+        lines(&paths)[0]["text"].as_str().unwrap().chars().count(),
+        200
+    );
+}
+
+#[test]
+fn text_can_be_turned_off_and_is_off_when_the_config_cant_be_read() {
+    for (file, env, kept) in [
+        (None, None, true),
+        (Some(r#"{}"#), None, true),
+        (Some(r#"{"defaults": {"eventText": false}}"#), None, false),
+        (
+            Some(r#"{"defaults": {"eventText": false}}"#),
+            Some("true"),
+            true,
+        ),
+        (Some(r#"{"defaults": {"eventText": "nope"}}"#), None, false),
+        (Some("{broken"), None, false),
+        (None, Some("false"), false),
+    ] {
+        let (_t, sys, paths) = sandbox();
+        if let Some(f) = file {
+            config(&paths, f);
+        }
+        if let Some(v) = env {
+            sys.set_env("YO_EVENT_TEXT", v);
+        }
+        hook(sys.clone(), None, PROMPT);
+        hook(
+            sys.clone(),
+            None,
+            r#"{"hook_event_name":"PostToolUse","session_id":"s","tool_name":"Bash",
+                "tool_input":{"command":"secret"}}"#,
+        );
+        let got = lines(&paths);
+        let want = |s: &str| if kept { s.to_string() } else { String::new() };
+        assert_eq!(got[0]["text"], want("fix it"), "{file:?} {env:?}");
+        assert_eq!(got[1]["summary"], want("secret"), "{file:?} {env:?}");
+        assert_eq!(got[1]["tool"], "Bash");
+    }
+}
+
+#[test]
+fn bad_payloads_log_nothing() {
+    let (_t, sys, paths) = sandbox();
+    for p in [
+        "",
+        "null",
+        "[]",
+        "{",
+        r#"{"session_id":"s"}"#,
+        r#"{"hook_event_name":"Stop"}"#,
+        r#"{"hook_event_name":"Stop","session_id":"s; rm -rf ~"}"#,
+        r#"{"hook_event_name":"Nope","session_id":"s"}"#,
+        r#"{"hook_event_name":"PostToolUse","session_id":"s"}"#,
+    ] {
+        hook(sys.clone(), Some("claude"), p);
+    }
+    hook(sys.clone(), Some("vim"), PROMPT);
+    assert!(lines(&paths).is_empty());
+}
+
+#[test]
+fn old_days_are_pruned_and_other_files_left() {
+    let (_t, sys, paths) = sandbox();
+    let dir = paths.events();
+    fs::create_dir_all(&dir).unwrap();
+    for f in [
+        "2026-11-15.jsonl",
+        "2026-11-16.jsonl",
+        "2025-12-31.jsonl",
+        "notes.txt",
+        "2026-11-15.jsonl.bak",
+    ] {
+        fs::write(dir.join(f), "").unwrap();
+    }
+    // The day's first event prunes.
+    hook(sys.clone(), None, PROMPT);
+    let mut left: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "2026-11-15.jsonl.bak",
+            "2026-11-16.jsonl",
+            "2026-11-29.jsonl",
+            "notes.txt"
+        ]
+    );
+}
+
+#[test]
+fn focus_is_the_latest_by_time_and_skips_bad_lines() {
+    let (_t, sys, paths) = sandbox();
+    let log = EventLog::new(&*sys, &paths);
+    let event = |session: &str, ts: i64, kind: EventKind| Event {
+        v: 1,
+        ts,
+        machine: MachineId("m".into()),
+        harness: Some("claude".into()),
+        session: Some(session.into()),
+        key: None,
+        kind,
+    };
+    let prompt = |t: &str| EventKind::Prompt { text: t.into() };
+    let tool = |t: &str| EventKind::ToolUsed {
+        tool: t.into(),
+        summary: String::new(),
+    };
+    fs::create_dir_all(paths.events()).unwrap();
+    let older = serde_json::to_string(&event("a", 1000, prompt("old"))).unwrap();
+    fs::write(
+        paths.events().join("2026-11-28.jsonl"),
+        format!("{older}\n{{cut\n\n{{\"kind\":\"from_later\"}}\n"),
+    )
+    .unwrap();
+    for ev in [
+        event("a", 5000, prompt("new\u{1b}")),
+        event("a", 9000, tool("Read")),
+        // Written after, but earlier.
+        event("a", 8000, tool("Bash")),
+        event("b", 2000, EventKind::Idle),
+        event("other", 9_999_000, prompt("not asked for")),
+    ] {
+        log.append(&ev).unwrap();
+    }
+    let got = log.focus(&[
+        ("claude", "a"),
+        ("claude", "b"),
+        ("claude", "none"),
+        ("codex", "a"),
+    ]);
+    assert_eq!(got.len(), 2);
+    let a = &got[&("claude".to_string(), "a".to_string())];
+    assert_eq!(a.prompt.as_deref(), Some("new"));
+    assert_eq!(a.tool.as_deref(), Some("Read"));
+    assert_eq!(a.tool_summary, None);
+    assert_eq!(a.activity, Some(9));
+    assert_eq!(
+        got[&("claude".to_string(), "b".to_string())].activity,
+        Some(2)
+    );
+}

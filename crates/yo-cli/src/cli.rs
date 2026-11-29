@@ -62,10 +62,12 @@ pub enum Command {
     /// Install yo's skills, settings layer and statusline (run again after
     /// upgrading yo).
     Setup(Setup),
-    /// The ledger hook, run by the harness with its payload on stdin. The
-    /// harness is named by Codex's hook; Claude's names none.
-    #[command(name = "_session-hook", hide = true)]
-    SessionHook { harness: Option<String> },
+    /// The harness's hook, run with its payload on stdin: keeps the ledger
+    /// current and logs the event. The harness is named by Codex's hook;
+    /// Claude's names none. `_session-hook` is its older name, which
+    /// Codex's approved hook and sessions already running still call.
+    #[command(name = "_hook", alias = "_session-hook", hide = true)]
+    Hook { harness: Option<String> },
     /// Run by `down` from inside a session, detached: ends session ID
     /// (process PID) if it's still running once its tab has closed.
     #[command(name = "_end-session", hide = true)]
@@ -152,6 +154,9 @@ pub enum Column {
     Branch,
     StartedBy,
     Created,
+    Activity,
+    Tool,
+    Prompt,
 }
 
 /// Where a session's tab goes.

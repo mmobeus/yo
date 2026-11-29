@@ -48,6 +48,11 @@ impl Paths {
         self.state.join("setup.json")
     }
 
+    /// The event log: one JSON-lines file per day.
+    pub fn events(&self) -> PathBuf {
+        self.state.join("events")
+    }
+
     pub fn machine_id(&self) -> PathBuf {
         self.state.join("machine-id")
     }

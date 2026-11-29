@@ -345,7 +345,10 @@ fn sessions_columns_and_filters() {
             "AGENT",
             "BRANCH",
             "STARTED-BY",
-            "CREATED"
+            "CREATED",
+            "ACTIVITY",
+            "TOOL",
+            "PROMPT"
         ]
     );
 
@@ -401,6 +404,63 @@ fn sessions_as_json() {
     // Nothing listed is still JSON.
     let none = yo(&sys, &home, &["sessions", "-ojson", "--repo=web"]);
     assert_eq!(none.out, "[]\n");
+}
+
+#[test]
+fn sessions_show_the_last_prompt_and_tool_from_the_hooks() {
+    let (_t, sys, home) = live_states();
+    sys.set_now(9_000);
+    let long = "and again ".repeat(10);
+    yo_core::events::hook(
+        sys.clone(),
+        None,
+        &format!(
+            r#"{{"hook_event_name": "UserPromptSubmit", "session_id": "s-ask", "prompt": "fix the\nbuild {long}"}}"#
+        ),
+    );
+    sys.set_now(9_940);
+    yo_core::events::hook(
+        sys.clone(),
+        None,
+        r#"{"hook_event_name": "PostToolUse", "session_id": "s-ask", "tool_name": "Bash", "tool_input": {"command": "cargo test"}}"#,
+    );
+    sys.set_now(10_000);
+    let out = yo(
+        &sys,
+        &home,
+        &["sessions", "--columns=name,activity,tool,prompt"],
+    );
+    assert_eq!(
+        out.out,
+        "NAME  ACTIVITY  TOOL              PROMPT\n\
+         ask   1m        Bash: cargo test  fix the build and again and again and again and a…\n\
+         done  -         -                 -\n\
+         busy  -         -                 -\n\
+         old   -         -                 -\n"
+    );
+    let json = yo(&sys, &home, &["sessions", "-ojson", "--needs-me"]);
+    let all: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(all[0]["lastTool"], "Bash");
+    assert_eq!(all[0]["lastToolSummary"], "cargo test");
+    assert_eq!(all[0]["lastActivity"], 9940);
+    assert!(
+        all[0]["lastPrompt"]
+            .as_str()
+            .unwrap()
+            .ends_with("and again")
+    );
+}
+
+#[test]
+fn the_hook_goes_by_both_names() {
+    use crate::cli::Command;
+    for args in [["yo", "_hook", "codex"], ["yo", "_session-hook", "codex"]] {
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(
+            matches!(&cli.command, Some(Command::Hook { harness: Some(h) }) if h == "codex"),
+            "{args:?}"
+        );
+    }
 }
 
 #[test]
@@ -551,7 +611,7 @@ fn the_session_hook_updates_its_record_and_never_fails() {
     fs::create_dir_all(&wt).unwrap();
     sys.set_env("YO_SESSION_KEY", "src__api-worktrees__feat");
     let cwd = wt.display();
-    crate::run::session_hook(
+    yo_core::events::hook(
         sys.clone(),
         None,
         &format!(
@@ -565,8 +625,8 @@ fn the_session_hook_updates_its_record_and_never_fails() {
     .unwrap();
     assert!(rec.contains(r#""sessionId": "new-id""#), "{rec}");
     for junk in ["", "{", "null", r#"{"session_id": "a b"}"#] {
-        crate::run::session_hook(sys.clone(), None, junk);
-        crate::run::session_hook(sys.clone(), Some("codex"), junk);
+        yo_core::events::hook(sys.clone(), None, junk);
+        yo_core::events::hook(sys.clone(), Some("codex"), junk);
     }
     // The same end, as Claude sends it (a closed tab) and as Codex's hook
     // does: only Codex's is a deliberate end.
@@ -580,9 +640,9 @@ fn the_session_hook_updates_its_record_and_never_fails() {
         )
         .unwrap()
     };
-    crate::run::session_hook(sys.clone(), None, &end);
+    yo_core::events::hook(sys.clone(), None, &end);
     assert!(!rec().contains("endedAt"), "{}", rec());
-    crate::run::session_hook(sys.clone(), Some("codex"), &end);
+    yo_core::events::hook(sys.clone(), Some("codex"), &end);
     assert!(rec().contains("endedAt"), "{}", rec());
 }
 
