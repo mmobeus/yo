@@ -17,7 +17,7 @@
 | 1 | Rust core with CLI parity | done (#18, #19, #20, #21; PRs #22 to #32, and the switch, PR #33): the parity harness taken out of the plan; `Sys`, config, the registry and the ledger; `yo-cli` on clap; every command ported, area by area; one review round over the whole phase (#21); `install.sh` builds the binary, and `scripts/yo` is retired |
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
-| 3 | status and events | in progress (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one |
+| 3 | status and events | in progress (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | not started |
 | 5 | the daemon, ACP runner and relay | not started |
 | 6 | `yo app` | not started |
@@ -1209,7 +1209,17 @@ TUI (`--no-daemon`), so there's no app-server to ask:
   session whose latest `needs_input` is newer than the rollout's last line
   needs you. Answering either way has Codex write again, which clears it.
 - Events don't hold Codex's state or usage: the rollout is read where
-  they're shown. Last prompt and last tool aren't logged for Codex.
+  they're shown. Last prompt and last tool come from there too, rather
+  than from `UserPromptSubmit` and `PostToolUse` hooks, which would be one
+  more approval and would put prompt text in the event log (#100): the
+  latest `item_completed` of each kind, a `UserMessage` (what the person
+  typed; the context Codex adds goes in as `response_item`s of the user's
+  role, which aren't read) and a `CommandExecution` (`shell`, its command)
+  or `FileChange` (`apply_patch`, its files). `LiveSession::focus` carries
+  them, with when the rollout last wrote as the activity; `status.rs`
+  prefers them to the log's, cleans and cuts them as the log does, and
+  drops the text when `eventText` is off. So an ended Codex session, whose
+  rollout isn't read, shows none.
 - `yo down` now knows when a Codex session is idle or working: it's still
   quit by typing `/quit` (a signal leaves its terminal in a mess), but one
   that's working is refused with `--yes`, like Claude's.

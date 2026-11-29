@@ -676,6 +676,7 @@ mod tests {
             status_since: None,
             shared: None,
             context_pct: None,
+            focus: Default::default(),
         }
     }
 

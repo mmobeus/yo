@@ -65,7 +65,7 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalHook, Harness, IdPolicy, Launch,
-    LiveSession, PrepareAsk, Prepared, QuitKeys, SessionSpec, valid_session_id,
+    LiveFocus, LiveSession, PrepareAsk, Prepared, QuitKeys, SessionSpec, valid_session_id,
 };
 use crate::events::EventKind;
 use crate::ledger::HookEvent;
@@ -197,6 +197,7 @@ impl Harness for Codex {
                 status_since: None,
                 shared: is_daemon(sys, *pid).then(|| IN_DAEMON.to_string()),
                 context_pct: None,
+                focus: LiveFocus::default(),
             });
         }
         if out.is_empty() {
@@ -223,11 +224,17 @@ impl Harness for Codex {
                 })
                 .unwrap_or_default();
             if let Some(r) = &rollout {
-                let tail = rollout::read(r);
+                let tail = rollout::read(r, &l.cwd);
                 l.status = tail.status;
                 l.status_since = tail.since;
                 l.updated_at = tail.updated_ms.unwrap_or(0);
                 l.context_pct = tail.context_pct;
+                l.focus = LiveFocus {
+                    prompt: tail.prompt,
+                    tool: tail.tool,
+                    tool_summary: tail.tool_summary,
+                    activity: tail.updated_ms.map(|ms| ms.div_euclid(1000)),
+                };
             }
         }
         out.sort_by_key(|s| s.pid);

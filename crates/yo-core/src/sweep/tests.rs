@@ -40,6 +40,7 @@ impl Harness for OneLive {
             status_since: None,
             shared: None,
             context_pct: None,
+            focus: Default::default(),
         }]
     }
     fn capabilities(&self) -> Capabilities {
