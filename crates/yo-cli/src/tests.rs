@@ -2029,8 +2029,11 @@ fn down_children_skips_the_working_and_sessions_lists_by_from() {
     );
     assert_eq!(snapshot(t.path()), before);
 
-    let out = yo(&sys, &api, &["down", "--children", "--yes"]);
+    // Answered yes at the question, rather than with --yes.
+    sys.push_answers(["y\n"]);
+    let out = yo(&sys, &api, &["down", "--children"]);
     assert_eq!(out.code, 0, "{}", out.err);
+    assert!(out.out.contains("Tear down feat? [y/N] "), "{}", out.out);
     assert!(out.out.ends_with("torn down: feat.\n"), "{}", out.out);
     assert!(!rec.exists());
     assert!(ledger.join("id-busy.json").exists());
@@ -2050,7 +2053,7 @@ fn down_name_asks_about_a_busy_session_and_says_what_it_cant_find() {
         "busy",
     );
     let before = snapshot(t.path());
-    // No answer (the tests' stdin is empty): a no.
+    // No answer (the fake's stdin is at its end): a no.
     let out = yo(&sys, &api, &["down", "feat"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(

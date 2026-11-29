@@ -43,6 +43,12 @@ pub trait Sys: Send + Sync {
     fn interactive(&self) -> bool {
         false
     }
+    /// A line from yo's stdin: the answer to a `[y/N]` question. `None` at
+    /// end of input, or unless a `Sys` says otherwise (tests never read the
+    /// real stdin: run from a terminal, they'd wait on it).
+    fn read_answer(&self) -> Option<String> {
+        None
+    }
 }
 
 impl dyn Sys + '_ {
@@ -243,6 +249,15 @@ impl Sys for RealSys {
     fn interactive(&self) -> bool {
         use std::io::IsTerminal;
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    }
+
+    fn read_answer(&self) -> Option<String> {
+        use std::io::BufRead;
+        let mut ans = String::new();
+        match std::io::stdin().lock().read_line(&mut ans) {
+            Ok(n) if n > 0 => Some(ans),
+            _ => None,
+        }
     }
 }
 

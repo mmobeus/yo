@@ -31,6 +31,7 @@ pub struct FakeSys {
     procs: FakeProcs,
     slept: Mutex<Vec<Duration>>,
     interactive: Mutex<bool>,
+    answers: Mutex<VecDeque<String>>,
 }
 
 impl FakeSys {
@@ -44,6 +45,7 @@ impl FakeSys {
             home: home.into(),
             hostname: "fakehost".to_string(),
             interactive: Mutex::new(false),
+            answers: Mutex::new(VecDeque::new()),
             commands: FakeCommands::default(),
             procs: FakeProcs::default(),
             slept: Mutex::new(Vec::new()),
@@ -53,6 +55,12 @@ impl FakeSys {
     /// Puts yo at a terminal (it isn't by default).
     pub fn set_interactive(&self) {
         *lock(&self.interactive) = true;
+    }
+
+    /// Queues the next lines `read_answer` gives; with none left, it's at
+    /// end of input.
+    pub fn push_answers<I: IntoIterator<Item = S>, S: Into<String>>(&self, answers: I) {
+        lock(&self.answers).extend(answers.into_iter().map(Into::into));
     }
 
     pub fn set_now(&self, secs: u64) {
@@ -201,6 +209,10 @@ impl Sys for FakeSys {
 
     fn interactive(&self) -> bool {
         *lock(&self.interactive)
+    }
+
+    fn read_answer(&self) -> Option<String> {
+        lock(&self.answers).pop_front()
     }
 
     fn exe(&self) -> PathBuf {
