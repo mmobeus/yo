@@ -23,7 +23,7 @@ as `--flag=value` or `--flag value`.
 | `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. Aliases `rm`, `teardown` |
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. One whose harness can't say (Codex) is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it; one yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
-| `yo sessions [--from=SESSION]` | list the ledger: running, running (no tab), running (daemon), ready, ended, gone, no-id, waiting? (a Codex session with no id yet, a while after launch: likely stopped at a prompt in its tab). `--from`: only those started with `--from=SESSION`. Alias `ls` |
+| `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
@@ -38,6 +38,57 @@ as `--flag=value` or `--flag value`.
 | `yo setup [--dry-run] [--uninstall] [--link=CHECKOUT] [--merge-settings] [--no-iterm] [--force] [--hooks]` | install what yo needs besides its binary ([`yo setup`](#yo-setup)) |
 | `yo help` | yo's guide, and what's configured |
 | `yo --version` | yo's version (`0.0.0-dev` when built from a checkout) |
+
+### `yo sessions`
+
+| flag | what it does |
+| --- | --- |
+| `--needs-me` | only those waiting on you: `needs you` and `waiting?` |
+| `--repo=R` | only repo R's |
+| `--harness=H` | only harness H's (`claude`, `codex`) |
+| `--from=SESSION` | only those started with `--from=SESSION` |
+| `-o wide` | more columns |
+| `-o json` | every field of every session listed, as a JSON array (`[]` when there are none) |
+| `--columns=a,b,c` | exactly these columns, in this order, with no notes under the table. Not with `-o` |
+
+The columns are `state`, `name`, `repo`, `harness`, `since` and `title`;
+`-o wide` adds `pid`, `session-id`, `codename`, `agent`, `branch`,
+`started-by` (`--from`) and `created`. Under the table, yo says what the
+states shown mean.
+
+| state | meaning |
+| --- | --- |
+| `needs you` | blocked until you answer it, in its tab. Followed by what it waits for, where Claude says: `permission`, `input`, or Claude's own words (such as `dialog open`) |
+| `waiting?` | a Codex session with no id yet, a while after launch: likely stopped at a prompt in its tab |
+| `idle` | done with its turn, waiting for your next prompt |
+| `working` | in a turn |
+| `running` | running, and its harness doesn't say what it's doing (Codex), or says it in a way yo doesn't know |
+| `ready` | not running; `resume-all` brings it back |
+| `ended` | quit with `/exit`; `yo resume` still reopens it, `resume-all` skips it |
+| `gone` | its directory is gone |
+| `no-id` | no session id recorded |
+
+A running session's state can end in `(no tab)` (its tab was closed) or
+`(daemon)` (it runs in Codex's shared daemon, see [Harnesses](#harnesses)).
+
+They're listed in that order, `needs you` and `waiting?` together, the
+longest waiting first. `since` is how long a session has been in its state
+(`30s`, `5m`, `2h`, `3d`), and `-` where yo doesn't know: Codex, `ready`,
+`gone` and `no-id`. `created` is how long ago it was recorded as started.
+
+Claude's state comes from its session files
+(`~/.claude/sessions/<pid>.json`, which it doesn't document): if they change,
+sessions show as `running`.
+
+In JSON, `state` is `needs-you`, `waiting?`, `idle`, `working`, `running`,
+`ready`, `ended`, `gone` or `no-id`; `waitingFor` is Claude's own text;
+`noTab` and `daemon` are the suffixes above; and `since`, `createdAt`,
+`updatedAt` and `endedAt` are unix seconds. A field yo doesn't know is
+`null`.
+
+Only sessions in the ledger are listed. A running session in a worktree of a
+registered clone is recorded when you list; one started by hand elsewhere
+appears after `yo adopt`.
 
 ### `yo setup`
 

@@ -1,16 +1,17 @@
-//! What the read-only commands print, from the core's data. The text is
-//! what the bash `yo` printed.
+//! What the read-only commands print, from the core's data.
 
 use std::fmt::Write as _;
 
 use yo_core::Ctx;
 use yo_core::harness::LiveSession;
-use yo_core::ledger::{Entry, Record, State, state_of, waiting};
+use yo_core::ledger::Entry;
 use yo_core::plan::{Action, BranchSpec, Note, Plan, Report};
-use yo_core::reach::tabless;
 use yo_core::registry::Mode;
 use yo_core::runner::Tabs;
 use yo_core::runner::{LaunchSpec, Launched};
+use yo_core::status::{Filter, SessionStatus, Status, add_branches, statuses};
+
+use crate::cli::{Column, Output, Sessions};
 
 /// `yo help`: the guide, then what yo can see.
 pub fn help(ctx: &Ctx) -> String {
@@ -96,130 +97,242 @@ pub fn config_show(ctx: &Ctx) -> String {
     s
 }
 
-/// `yo sessions`: one row per record, then what the states mean.
+/// `yo sessions`: one row per record, those needing you first, then what
+/// the states shown mean. Or every field, as JSON.
 pub fn sessions(
     ctx: &Ctx,
     entries: &[Entry],
     live: &[LiveSession],
     shown: Option<&Tabs>,
-) -> String {
+    args: &Sessions,
+) -> serde_json::Result<String> {
+    let filter = Filter {
+        needs_me: args.needs_me,
+        repo: args.repo.clone(),
+        harness: args.harness.clone(),
+    };
+    let mut rows = statuses(ctx, entries, live, shown);
+    rows.retain(|s| filter.keeps(s));
+    let columns: &[Column] = match args.output {
+        _ if !args.columns.is_empty() => &args.columns,
+        Some(Output::Wide) => WIDE,
+        _ => DEFAULT,
+    };
+    // git is asked only when a branch is wanted.
+    if args.output == Some(Output::Json) || columns.contains(&Column::Branch) {
+        add_branches(ctx, &mut rows);
+    }
+    if args.output == Some(Output::Json) {
+        return Ok(serde_json::to_string_pretty(&rows)? + "\n");
+    }
     if entries.is_empty() {
-        return format!(
+        return Ok(format!(
             "no sessions in the ledger ({})\n",
             ctx.ledger().dir().display()
-        );
+        ));
     }
-    let now = ctx.sys.unix_now();
-    let shared = |pid: u32| {
-        live.iter()
-            .find(|l| l.pid == pid)
-            .and_then(|l| l.shared.as_deref())
-    };
-    let status = |r: &Record| {
-        let state = state_of(r, live);
-        if tabless(ctx, r, live, shown).is_some() {
-            (state, "running (no tab)")
-        } else if matches!(state, State::Running { pid } if shared(pid).is_some()) {
-            (state, "running (daemon)")
-        } else if waiting(r, state, now) {
-            (state, "waiting?")
+    if rows.is_empty() {
+        return Ok(if args.needs_me {
+            "no sessions need you\n".to_string()
         } else {
-            (state, state.as_str())
-        }
-    };
-    let rows: Vec<(&Entry, State, &str)> = entries
-        .iter()
-        .map(|e| {
-            let (st, word) = status(&e.record);
-            (e, st, word)
+            "no sessions match\n".to_string()
+        });
+    }
+    let mut s = table(&rows, columns, ctx.sys.unix_now());
+    // Asked for by column: just the table.
+    if args.columns.is_empty() {
+        legend(&mut s, &rows);
+    }
+    Ok(s)
+}
+
+/// The rows of an ambiguous name, with the session ids that tell them apart.
+pub fn matches(ctx: &Ctx, entries: &[Entry], live: &[LiveSession], shown: Option<&Tabs>) -> String {
+    let rows = statuses(ctx, entries, live, shown);
+    let columns = [
+        Column::State,
+        Column::Name,
+        Column::Repo,
+        Column::SessionId,
+        Column::Title,
+    ];
+    table(&rows, &columns, ctx.sys.unix_now())
+}
+
+const DEFAULT: &[Column] = &[
+    Column::State,
+    Column::Name,
+    Column::Repo,
+    Column::Harness,
+    Column::Since,
+    Column::Title,
+];
+
+const WIDE: &[Column] = &[
+    Column::State,
+    Column::Name,
+    Column::Repo,
+    Column::Harness,
+    Column::Since,
+    Column::Title,
+    Column::Pid,
+    Column::SessionId,
+    Column::Codename,
+    Column::Agent,
+    Column::Branch,
+    Column::StartedBy,
+    Column::Created,
+];
+
+/// A header and a line per row, each column as wide as its longest cell.
+fn table(rows: &[SessionStatus], columns: &[Column], now: i64) -> String {
+    let mut lines: Vec<Vec<String>> = vec![columns.iter().map(|c| header(*c)).collect()];
+    lines.extend(
+        rows.iter()
+            .map(|r| columns.iter().map(|c| cell(r, *c, now)).collect()),
+    );
+    let widths: Vec<usize> = (0..columns.len())
+        .map(|i| {
+            lines
+                .iter()
+                .map(|l| l[i].chars().count())
+                .max()
+                .unwrap_or(0)
         })
         .collect();
-    let width = rows
-        .iter()
-        .map(|(_, _, w)| w.len())
-        .max()
-        .unwrap_or(0)
-        .max(8);
-    let mut s = format!(
-        "{:<width$} {:<7} {:<12} {:<10} {:<36} NAME\n",
-        "STATUS", "PID", "REPO", "AGENT", "SESSION"
-    );
-    for (e, state, word) in &rows {
-        let r = &e.record;
-        let pid = match state {
-            State::Running { pid } => pid.to_string(),
-            _ => "-".to_string(),
+    let mut s = String::new();
+    for line in lines {
+        let mut row = String::new();
+        for (text, width) in line.iter().zip(&widths) {
+            let _ = write!(row, "{text:<width$}  ");
+        }
+        s.push_str(row.trim_end());
+        s.push('\n');
+    }
+    s
+}
+
+fn header(c: Column) -> String {
+    match c {
+        Column::State => "STATE",
+        Column::Name => "NAME",
+        Column::Repo => "REPO",
+        Column::Harness => "HARNESS",
+        Column::Since => "SINCE",
+        Column::Title => "TITLE",
+        Column::Pid => "PID",
+        Column::SessionId => "SESSION-ID",
+        Column::Codename => "CODENAME",
+        Column::Agent => "AGENT",
+        Column::Branch => "BRANCH",
+        Column::StartedBy => "STARTED-BY",
+        Column::Created => "CREATED",
+    }
+    .to_string()
+}
+
+fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
+    let dash = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());
+    let ago = |t: Option<i64>| t.map_or_else(|| "-".into(), |t| age(now - t));
+    match c {
+        Column::State => state_words(s),
+        Column::Name => dash(&s.name),
+        Column::Repo => match (&s.repo, &s.profile) {
+            (Some(r), _) => r.clone(),
+            (None, Some(p)) => format!("({p})"),
+            (None, None) => "-".into(),
+        },
+        Column::Harness => s.harness.clone(),
+        Column::Since => ago(s.since),
+        Column::Title => dash(&s.title),
+        Column::Pid => s.pid.map_or_else(|| "-".into(), |p| p.to_string()),
+        Column::SessionId => dash(&s.session_id),
+        Column::Codename => dash(&s.codename),
+        Column::Agent => dash(&s.agent),
+        Column::Branch => dash(&s.branch),
+        Column::StartedBy => dash(&s.started_by),
+        Column::Created => ago(s.created_at),
+    }
+}
+
+/// The state column: the state, what it waits for, and where it is.
+fn state_words(s: &SessionStatus) -> String {
+    let mut w = match s.state {
+        Status::NeedsYou => "needs you",
+        Status::Stuck => "waiting?",
+        Status::Idle => "idle",
+        Status::Working => "working",
+        Status::Running => "running",
+        Status::Ready => "ready",
+        Status::Ended => "ended",
+        Status::Gone => "gone",
+        Status::NoId => "no-id",
+    }
+    .to_string();
+    if let Some(why) = &s.waiting_for {
+        let why = match why.as_str() {
+            "permission prompt" => "permission",
+            "input needed" => "input",
+            other => other,
         };
-        let dash = |v: &Option<String>| {
-            v.clone()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "-".into())
-        };
-        let mut name = dash(&r.name);
-        let title = r
-            .title
-            .clone()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| name.clone());
-        let mut repo = dash(&r.repo);
-        if repo == "-"
-            && let Some(p) = r.profile.as_ref().filter(|p| !p.is_empty())
-        {
-            repo = format!("({p})");
-        }
-        if title != name {
-            name = format!("{name} — {title}");
-        }
-        if let Some(c) = r.codename.as_ref().filter(|c| !c.is_empty())
-            && !name.contains(c.as_str())
-        {
-            name = format!("{name} ({c})");
-        }
-        if r.mode_or_default() == Mode::Here {
-            name.push_str("  (in place)");
-        }
-        if r.home && !name.contains("(home)") {
-            name.push_str("  (home)");
-        }
-        let _ = writeln!(
-            s,
-            "{:<width$} {:<7} {:<12} {:<10} {:<36} {name}",
-            word,
-            pid,
-            repo,
-            dash(&r.agent),
-            dash(&r.session_id),
+        let _ = write!(w, ": {why}");
+    }
+    if s.no_tab {
+        w.push_str(" (no tab)");
+    } else if s.daemon {
+        w.push_str(" (daemon)");
+    }
+    w
+}
+
+/// How long ago, in its largest whole unit.
+fn age(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
+}
+
+/// What the states in `rows` mean, under the table.
+fn legend(s: &mut String, rows: &[SessionStatus]) {
+    let any = |states: &[Status]| rows.iter().any(|r| states.contains(&r.state));
+    let mut l = String::new();
+    if any(&[Status::NeedsYou, Status::Idle]) {
+        l.push_str(
+            "needs you = blocked until you answer it in its tab; idle = done with its turn\n",
         );
     }
-    s.push_str(
-        "\nready = resumable (yo resume <name|id>, or yo resume-all); ended = quit with /exit\n",
-    );
-    s.push_str(
-        "(yo resume <name> still reopens it; resume-all skips it); gone = directory removed\n",
-    );
-    if rows.iter().any(|(_, _, w)| *w == "waiting?") {
-        s.push_str(
+    if any(&[Status::Ready, Status::Ended, Status::Gone]) {
+        l.push_str(
+            "ready = resumable (yo resume <name|id>, or yo resume-all); ended = quit with /exit\n\
+             (yo resume <name> still reopens it; resume-all skips it); gone = directory removed\n",
+        );
+    }
+    if any(&[Status::Stuck]) {
+        l.push_str(
             "waiting? = no session id yet, a while after launch: Codex records a session once its first\n\
              message goes in, so its tab is likely stopped at a prompt (trust, hook review, login)\n",
         );
     }
-    let daemon = rows.iter().find_map(|(_, st, _)| match st {
-        State::Running { pid } => shared(*pid),
-        _ => None,
-    });
-    if let Some(how) = daemon {
+    if let Some(how) = rows.iter().find_map(|r| r.daemon_note.as_deref()) {
         let _ = writeln!(
-            s,
-            "running (daemon) = in a background server shared with other sessions, which yo leaves alone:\n{how}"
+            l,
+            "(daemon) = in a background server shared with other sessions, which yo leaves alone:\n{how}"
         );
     }
-    if rows.iter().any(|(_, _, w)| *w == "running (no tab)") {
-        s.push_str(
-            "running (no tab) = still running, but its tab was closed (iTerm can leave a chat running when\n\
-             its tab is closed showing CLI); end it with kill -HUP <pid>, then yo resume <name>\n",
+    if rows.iter().any(|r| r.no_tab) {
+        l.push_str(
+            "(no tab) = still running, but its tab was closed (iTerm can leave a chat running when\n\
+             its tab is closed showing CLI); end it with kill -HUP <pid> (yo sessions -o wide shows\n\
+             it), then yo resume <name>\n",
         );
     }
-    s
+    if !l.is_empty() {
+        s.push('\n');
+        s.push_str(&l);
+    }
 }
 
 /// A plan, for `--dry-run`: what was found, then each step.

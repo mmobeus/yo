@@ -195,19 +195,21 @@ fn sessions_lists_and_adopts() {
     sys.add_process(41, "claude", None);
     sys.add_process(42, "claude", None);
 
+    sys.set_now(125);
     let out = yo(&sys, home, &["sessions"]);
     assert_eq!(out.code, 0);
     assert_eq!(out.err, "adopted c (s-c) from a live session\n");
+    // Ended at 5, by a clock at 125.
     let rows: Vec<&str> = out.out.lines().collect();
     assert_eq!(
         rows[..6],
         [
-            "STATUS   PID     REPO         AGENT      SESSION                              NAME",
-            "running  41      api          -          s-a                                  a — Fix it (Plucky Gary)",
-            "ended    -       api          cindy      s-b                                  b — Cindy (home)",
-            "running  42      api          -          s-c                                  c",
-            "gone     -       (work)       -          s-g                                  g  (in place)",
-            "no-id    -       -            -          -                                    n",
+            "STATE    NAME  REPO    HARNESS  SINCE  TITLE",
+            "running  a     api     claude   -      Fix it",
+            "running  c     api     claude   -      c",
+            "ended    b     api     claude   2m     Cindy (home)",
+            "gone     g     (work)  claude   -      -",
+            "no-id    n     -       claude   -      -",
         ]
     );
     assert_eq!(
@@ -218,6 +220,187 @@ fn sessions_lists_and_adopts() {
             "(yo resume <name> still reopens it; resume-all skips it); gone = directory removed",
         ]
     );
+}
+
+/// Sessions of `api`: `ask` blocked on a permission prompt for two minutes,
+/// `done` idle for an hour, `busy` working, and `old` not running; a clock
+/// at 10000.
+fn live_states() -> (TempDir, Arc<FakeSys>, std::path::PathBuf) {
+    let (t, sys) = sandbox(Some(r#"{"repos": {"api": {"path": "~/src/api"}}}"#));
+    let home = t.path().to_path_buf();
+    let ledger = home.join(".local/state/yo/sessions");
+    fs::create_dir_all(&ledger).unwrap();
+    let sessions = home.join(".claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    for (pid, name, status) in [
+        (
+            41,
+            "busy",
+            Some(r#""status": "busy", "statusUpdatedAt": 9990000"#),
+        ),
+        (
+            42,
+            "done",
+            Some(r#""status": "idle", "statusUpdatedAt": 6400000"#),
+        ),
+        (
+            43,
+            "ask",
+            Some(
+                r#""status": "waiting", "waitingFor": "permission prompt", "statusUpdatedAt": 9880000"#,
+            ),
+        ),
+        (0, "old", None),
+    ] {
+        let wt = home.join("src/api-worktrees").join(name);
+        fs::create_dir_all(wt.join(".git")).unwrap();
+        fs::write(
+            ledger.join(format!("src__api-worktrees__{name}.json")),
+            format!(
+                r#"{{"worktree": "{}", "sessionId": "s-{name}", "name": "{name}", "repo": "api", "title": "T {name}", "from": "boss", "createdAt": 1000}}"#,
+                wt.display()
+            ),
+        )
+        .unwrap();
+        if let Some(status) = status {
+            fs::write(
+                sessions.join(format!("{pid}.json")),
+                format!(
+                    r#"{{"pid": {pid}, "sessionId": "s-{name}", "cwd": "{}", {status}}}"#,
+                    wt.display()
+                ),
+            )
+            .unwrap();
+            sys.add_process(pid, "claude", None);
+        }
+    }
+    sys.set_now(10_000);
+    (t, sys, home)
+}
+
+#[test]
+fn sessions_show_what_each_is_doing_those_needing_you_first() {
+    let (_t, sys, home) = live_states();
+    let out = yo(&sys, &home, &["sessions"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        out.out,
+        "STATE                  NAME  REPO  HARNESS  SINCE  TITLE\n\
+         needs you: permission  ask   api   claude   2m     T ask\n\
+         idle                   done  api   claude   1h     T done\n\
+         working                busy  api   claude   10s    T busy\n\
+         ready                  old   api   claude   -      T old\n\
+         \n\
+         needs you = blocked until you answer it in its tab; idle = done with its turn\n\
+         ready = resumable (yo resume <name|id>, or yo resume-all); ended = quit with /exit\n\
+         (yo resume <name> still reopens it; resume-all skips it); gone = directory removed\n"
+    );
+    // The branch column is the only one that asks git.
+    assert!(
+        !sys.calls()
+            .iter()
+            .any(|c| c.args.iter().any(|a| a == "--show-current"))
+    );
+}
+
+#[test]
+fn sessions_columns_and_filters() {
+    let (_t, sys, home) = live_states();
+    let ask = home.join("src/api-worktrees/ask").display().to_string();
+    sys.answer_ok("git", &["-C", &ask, "branch", "--show-current"], "feat/ask");
+
+    let out = yo(
+        &sys,
+        &home,
+        &[
+            "sessions",
+            "--needs-me",
+            "--columns=name,pid,session-id,branch,started-by,created",
+        ],
+    );
+    assert_eq!(
+        out.out,
+        "NAME  PID  SESSION-ID  BRANCH    STARTED-BY  CREATED\n\
+         ask   43   s-ask       feat/ask  boss        2h\n"
+    );
+
+    let wide = yo(&sys, &home, &["sessions", "-o", "wide", "--needs-me"]);
+    assert_eq!(
+        wide.out
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        [
+            "STATE",
+            "NAME",
+            "REPO",
+            "HARNESS",
+            "SINCE",
+            "TITLE",
+            "PID",
+            "SESSION-ID",
+            "CODENAME",
+            "AGENT",
+            "BRANCH",
+            "STARTED-BY",
+            "CREATED"
+        ]
+    );
+
+    let none = yo(&sys, &home, &["sessions", "--repo=web"]);
+    assert_eq!(none.out, "no sessions match\n");
+    let none = yo(&sys, &home, &["sessions", "--harness=codex", "--needs-me"]);
+    assert_eq!(none.out, "no sessions need you\n");
+    let bad = yo(&sys, &home, &["sessions", "--harness=vim"]);
+    assert_eq!(bad.code, 1);
+    assert!(bad.err.contains("vim"), "{}", bad.err);
+
+    for args in [
+        ["sessions", "--columns=name", "-owide"],
+        ["sessions", "--columns=name", "-ojson"],
+        ["sessions", "--columns=nme", "--needs-me"],
+    ] {
+        assert!(
+            Cli::try_parse_from(std::iter::once("yo").chain(args)).is_err(),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn sessions_as_json() {
+    let (_t, sys, home) = live_states();
+    let wt = home.join("src/api-worktrees/ask").display().to_string();
+    sys.answer_ok("git", &["-C", &wt, "branch", "--show-current"], "feat/ask");
+    let out = yo(&sys, &home, &["sessions", "-o", "json"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    let all: serde_json::Value = serde_json::from_str(&out.out).unwrap();
+    let names: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["ask", "done", "busy", "old"]);
+    let ask = &all[0];
+    assert_eq!(ask["state"], "needs-you");
+    assert_eq!(ask["waitingFor"], "permission prompt");
+    assert_eq!(ask["since"], 9880);
+    assert_eq!(ask["pid"], 43);
+    assert_eq!(ask["harness"], "claude");
+    assert_eq!(ask["sessionId"], "s-ask");
+    assert_eq!(ask["startedBy"], "boss");
+    assert_eq!(ask["branch"], "feat/ask");
+    assert_eq!(ask["mode"], "worktree");
+    assert_eq!(ask["noTab"], false);
+    // Every field is there, known or not.
+    assert!(ask.as_object().unwrap().contains_key("codename"));
+
+    // Nothing listed is still JSON.
+    let none = yo(&sys, &home, &["sessions", "-ojson", "--repo=web"]);
+    assert_eq!(none.out, "[]\n");
 }
 
 #[test]
@@ -447,6 +630,9 @@ fn yo_name_resumes_a_ready_session_and_refuses_an_ambiguous_one() {
         "{}",
         out.err
     );
+    // The rows that tell them apart, by session id.
+    let header = out.err.lines().nth(1).unwrap();
+    assert!(header.contains("SESSION-ID"), "{}", out.err);
     assert!(
         out.err
             .ends_with("yo: be more specific (use the session id)\n")
@@ -1194,13 +1380,13 @@ fn a_running_session_whose_tab_is_gone() {
     assert_eq!(
         rows[..2],
         [
-            "STATUS           PID     REPO         AGENT      SESSION                              NAME",
-            "running (no tab) 41      api          -          s-f                                  feat",
+            "STATE             NAME  REPO  HARNESS  SINCE  TITLE",
+            "running (no tab)  feat  api   claude   -      -",
         ]
     );
     assert!(
         out.out
-            .contains("running (no tab) = still running, but its tab was closed"),
+            .contains("(no tab) = still running, but its tab was closed"),
         "{}",
         out.out
     );
@@ -1227,12 +1413,35 @@ fn a_running_session_whose_tab_is_gone() {
 }
 
 #[test]
+fn a_blocked_session_with_no_tab_still_needs_you() {
+    let (t, sys, wt) = tabless("/dev/ttys003\tpty-W/27\n");
+    fs::write(
+        t.path().join(".claude/sessions/41.json"),
+        format!(
+            r#"{{"pid": 41, "sessionId": "s-f", "cwd": "{}", "status": "waiting", "waitingFor": "input needed"}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    let out = yo(&sys, t.path(), &["sessions", "--needs-me"]);
+    assert!(
+        out.out.contains("\nneeds you: input (no tab)  feat  api "),
+        "{}",
+        out.out
+    );
+}
+
+#[test]
 fn a_running_session_in_a_tab_showing_another_member() {
     // Its terminal isn't listed, but its tab is: a workgroup showing CLI.
     let (t, sys, _wt) = tabless("/dev/ttys003\tpty-W/27\n/dev/ttys010\tpty-W/40\n");
     let out = yo(&sys, t.path(), &["sessions"]);
     assert!(
-        out.out.lines().nth(1).unwrap().starts_with("running  41 "),
+        out.out
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("running  feat "),
         "{}",
         out.out
     );
@@ -1256,7 +1465,7 @@ fn a_codex_session_learns_its_id_and_resumes_by_it() {
     assert!(!out.out.contains("--session-id"), "{}", out.out);
     let listed = yo(&sys, &api, &["sessions"]);
     assert!(
-        listed.out.starts_with("STATUS") && listed.out.contains("\nno-id "),
+        listed.out.starts_with("STATE") && listed.out.contains("\nno-id "),
         "{}",
         listed.out
     );
@@ -1285,7 +1494,7 @@ fn a_codex_session_learns_its_id_and_resumes_by_it() {
         "cli",
         "Plucky Gary",
     );
-    let listed = yo(&sys, &api, &["sessions"]);
+    let listed = yo(&sys, &api, &["sessions", "-owide"]);
     assert!(listed.out.contains(id), "{}", listed.out);
     let rec = fs::read_to_string(
         t.path()
@@ -1342,7 +1551,7 @@ fn a_dry_run_leaves_a_codex_record_waiting_for_its_id() {
         assert_eq!(snapshot(&state), before, "{args:?} wrote to the ledger");
     }
     // Anything that isn't a dry run learns it.
-    assert!(yo(&sys, &api, &["sessions"]).out.contains(id));
+    assert!(yo(&sys, &api, &["sessions", "-owide"]).out.contains(id));
     assert_ne!(snapshot(&state), before);
 }
 
@@ -1429,10 +1638,9 @@ fn a_codex_session_in_the_shared_daemon_is_listed_and_not_reached_or_retitled() 
     );
 
     let out = yo(&sys, &api, &["sessions"]);
-    assert!(out.out.contains("\nrunning (daemon) 40 "), "{}", out.out);
+    assert!(out.out.contains("\nrunning (daemon)  api "), "{}", out.out);
     assert!(
-        out.out
-            .contains("running (daemon) = in a background server"),
+        out.out.contains("(daemon) = in a background server"),
         "{}",
         out.out
     );

@@ -32,11 +32,12 @@ pub(crate) fn as_dir(cwd: &Path, q: &str) -> String {
 pub(crate) fn ambiguous(ctx: &Ctx, q: &str, hits: &[Entry]) -> Box<dyn std::error::Error> {
     let mut s = format!("ambiguous: {} sessions match '{q}'\n", hits.len());
     let live = ctx.live();
-    let table = render::sessions(ctx, hits, &live, shown(ctx, &live).as_ref());
-    for l in table.lines().take(hits.len() + 1) {
-        s.push_str(l);
-        s.push('\n');
-    }
+    s.push_str(&render::matches(
+        ctx,
+        hits,
+        &live,
+        shown(ctx, &live).as_ref(),
+    ));
     s.push_str("yo: be more specific (use the session id)");
     s.into()
 }
@@ -55,7 +56,9 @@ pub fn resume(ctx: &mut Ctx, r: &Resume, cwd: &Path, out: &mut dyn Write) -> Res
     let Some(q) = &r.query else {
         sync(ctx, out);
         let live = ctx.live();
-        let table = render::sessions(ctx, &ctx.ledger().all(), &live, shown(ctx, &live).as_ref());
+        let all = ctx.ledger().all();
+        let shown = shown(ctx, &live);
+        let table = render::sessions(ctx, &all, &live, shown.as_ref(), &Default::default())?;
         out.write_all(table.as_bytes())?;
         return Ok(0);
     };

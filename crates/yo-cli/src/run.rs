@@ -18,7 +18,7 @@ use yo_core::runner::iterm::{Iterm, Retype};
 use yo_core::runner::{DryLaunch, Runner, Tabs, WindowChoice};
 use yo_core::sys::Sys;
 
-use crate::cli::{Cli, Command, ConfigCmd, Up, Window};
+use crate::cli::{Cli, Command, ConfigCmd, Sessions, Up, Window};
 use crate::{ledger_cmds, render, teardown};
 
 /// Runs `cli`, writing to `out` and `err`, and returns the exit status.
@@ -125,7 +125,10 @@ fn go(
         ReadOnly::Help => render::help(&ctx),
         ReadOnly::ConfigShow => render::config_show(&ctx),
         ReadOnly::ConfigPath => format!("{}\n", ctx.paths.config.display()),
-        ReadOnly::Sessions(from) => {
+        ReadOnly::Sessions(args) => {
+            if let Some(h) = &args.harness {
+                ctx.harness(h)?;
+            }
             let live = ctx.live();
             // Adopt live sessions first, as bash does; a ledger problem
             // doesn't stop the listing.
@@ -134,11 +137,11 @@ fn go(
                     writeln!(err, "adopted {} ({}) from a live session", a.name, a.id)?;
                 }
             }
-            let all = match &from {
+            let all = match &args.from {
                 Some(f) => yo_core::session::started_from(&ctx, f),
                 None => ctx.ledger().all(),
             };
-            render::sessions(&ctx, &all, &live, shown(&ctx, &live).as_ref())
+            render::sessions(&ctx, &all, &live, shown(&ctx, &live).as_ref(), args)?
         }
     };
     out.write_all(text.as_bytes())?;
@@ -449,12 +452,12 @@ fn ambiguous(ctx: &Ctx, a: &Ambiguous) -> Box<dyn std::error::Error> {
     };
     if !a.entries.is_empty() {
         let live = ctx.live();
-        let table = render::sessions(ctx, &a.entries, &live, shown(ctx, &live).as_ref());
-        // The rows, without the legend under them.
-        for l in table.lines().take(a.entries.len() + 1) {
-            s.push_str(l);
-            s.push('\n');
-        }
+        s.push_str(&render::matches(
+            ctx,
+            &a.entries,
+            &live,
+            shown(ctx, &live).as_ref(),
+        ));
     }
     s.push_str("yo: be more specific (use the session id)");
     s.into()
@@ -645,17 +648,16 @@ pub(crate) fn window(w: &Window) -> WindowChoice {
     }
 }
 
-enum ReadOnly {
+enum ReadOnly<'a> {
     Help,
     ConfigShow,
     ConfigPath,
-    /// Only those reporting back to this session, if given.
-    Sessions(Option<String>),
+    Sessions(&'a Sessions),
 }
 
 /// The commands ported so far: the ones that only read (and `sessions`'
 /// ledger sync).
-fn read_only(c: Option<&Command>) -> Option<ReadOnly> {
+fn read_only(c: Option<&Command>) -> Option<ReadOnly<'_>> {
     match c? {
         Command::Help => Some(ReadOnly::Help),
         Command::Config {
@@ -664,7 +666,7 @@ fn read_only(c: Option<&Command>) -> Option<ReadOnly> {
         Command::Config {
             command: Some(ConfigCmd::Path),
         } => Some(ReadOnly::ConfigPath),
-        Command::Sessions { from } => Some(ReadOnly::Sessions(from.clone())),
+        Command::Sessions(s) => Some(ReadOnly::Sessions(s)),
         _ => None,
     }
 }

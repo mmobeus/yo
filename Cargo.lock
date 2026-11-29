@@ -253,6 +253,7 @@ name = "yo-cli"
 version = "0.0.0-dev"
 dependencies = [
  "clap",
+ "serde_json",
  "yo-core",
 ]
 

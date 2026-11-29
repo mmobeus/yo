@@ -37,6 +37,7 @@ pub mod resolve;
 pub mod runner;
 pub mod session;
 pub mod setup;
+pub mod status;
 pub mod sweep;
 pub mod sys;
 

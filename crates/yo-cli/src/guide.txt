@@ -233,11 +233,16 @@ Usage:
                        <repo>`), any flag skips 1-4 (`yo --repo=R NAME`), and
                        an existing branch is still named by its full name
                        (`yo <prefix>/NAME`).
-  yo sessions [--from=SESSION]
-                       List the sessions yo knows about and whether each is
-                       running, ready to resume, or gone (alias: ls).
-                       "running (no tab)": still running though its tab was
+  yo sessions [--needs-me] [--repo=R] [--harness=H] [--from=SESSION]
+              [-o wide|json] [--columns=a,b,c]
+                       List the sessions yo knows about and what each is
+                       doing (alias: ls), those that need you first: needs you
+                       (blocked on a question in its tab), idle, working,
+                       running (Codex doesn't say), ready to resume, ended or
+                       gone. "(no tab)": still running though its tab was
                        closed; end it (kill -HUP <pid>), then yo resume it.
+                       -o wide adds columns (pid, session id, branch, ...),
+                       -o json prints every field, --columns picks them, and
                        --from lists only those started with --from=SESSION.
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and

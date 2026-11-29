@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalSettings, Harness, IdPolicy,
-    LiveSession, PrepareAsk, Prepared, SessionSpec, single_quote, valid_session_id,
+    LiveSession, LiveStatus, PrepareAsk, Prepared, SessionSpec, single_quote, valid_session_id,
 };
 use crate::ledger::HookEvent;
 use crate::ojson::OValue;
@@ -639,8 +639,26 @@ fn session(d: &Value) -> Option<LiveSession> {
             .filter(|s| !s.is_empty())
             .map(str::to_string),
         updated_at: d["updatedAt"].as_i64().unwrap_or(0),
-        idle: d["status"].as_str().map(|s| s == "idle"),
+        status: status(d),
+        status_since: d["statusUpdatedAt"].as_i64().map(|ms| ms / 1000),
     })
+}
+
+/// A session file's `status` and `waitingFor`. Claude doesn't document the
+/// file, so anything missing or new reads as not saying.
+fn status(d: &Value) -> Option<LiveStatus> {
+    Some(match d["status"].as_str()? {
+        "busy" => LiveStatus::Working,
+        "idle" => LiveStatus::Idle,
+        "waiting" => LiveStatus::Waiting(d["waitingFor"].as_str().and_then(reason)),
+        _ => LiveStatus::Other,
+    })
+}
+
+/// `waitingFor` as one short line that's safe to print.
+fn reason(s: &str) -> Option<String> {
+    let s: String = s.chars().filter(|c| !c.is_control()).take(40).collect();
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]
@@ -702,6 +720,45 @@ mod tests {
         assert_eq!(live[0].name.as_deref(), Some("a-1"));
         assert_eq!(live[0].cwd, PathBuf::from("/w/a"));
         assert_eq!(live[0].updated_at, 5);
+    }
+
+    #[test]
+    fn live_status() {
+        let read = |extra: &str| {
+            let d: Value =
+                serde_json::from_str(&format!(r#"{{"pid":1,"sessionId":"s"{extra}}}"#)).unwrap();
+            let s = session(&d).unwrap();
+            (s.status, s.status_since)
+        };
+        // As Claude Code 2.1 writes them.
+        assert_eq!(
+            read(r#","status":"busy","statusUpdatedAt":1795973008250"#),
+            (Some(LiveStatus::Working), Some(1_795_973_008))
+        );
+        assert_eq!(read(r#","status":"idle""#), (Some(LiveStatus::Idle), None));
+        let waiting = |why: Option<&str>| Some(LiveStatus::Waiting(why.map(str::to_string)));
+        assert_eq!(
+            read(r#","status":"waiting","waitingFor":"permission prompt""#).0,
+            waiting(Some("permission prompt"))
+        );
+        // No reason, or not one that's text.
+        assert_eq!(read(r#","status":"waiting""#).0, waiting(None));
+        assert_eq!(
+            read(r#","status":"waiting","waitingFor":{"a":1}"#).0,
+            waiting(None)
+        );
+        // What it waits for can't break the table or drive the terminal.
+        assert_eq!(
+            read(r#","status":"waiting","waitingFor":"a\nb\u001b[2J""#).0,
+            waiting(Some("ab[2J"))
+        );
+        // Changed or missing fields.
+        assert_eq!(
+            read(r#","status":"shell""#),
+            (Some(LiveStatus::Other), None)
+        );
+        assert_eq!(read(r#","status":3,"statusUpdatedAt":"x""#), (None, None));
+        assert_eq!(read(""), (None, None));
     }
 
     #[test]

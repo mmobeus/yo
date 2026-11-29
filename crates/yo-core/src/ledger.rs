@@ -672,7 +672,8 @@ mod tests {
             cwd: cwd.to_path_buf(),
             name: None,
             updated_at: updated,
-            idle: None,
+            status: None,
+            status_since: None,
             shared: None,
         }
     }

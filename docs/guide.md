@@ -100,8 +100,20 @@ iTerm restarts an old record's tab id can belong to another tab.
 ### Seeing what's running
 
 ```sh
-yo sessions
+yo sessions               # what each is doing, those that need you first
+yo sessions --needs-me    # only the ones waiting on you
 ```
+
+```
+STATE                  NAME     REPO  HARNESS  SINCE  TITLE
+needs you: permission  my-fix   app   claude   4m     Fix the flaky retry test
+idle                   docs     app   claude   1h     Docs for the new flags
+working                cleanup  app   claude   20s    cleanup
+```
+
+`needs you` is stopped on a question in its tab (`yo my-fix` brings it
+forward), and `idle` has finished its turn. `-o wide` shows more, `-o json`
+everything; see [`yo sessions`](reference.md#yo-sessions).
 
 That's the whole basic loop: `yo <name> '<what to do>'`, work, `yo down`.
 
@@ -190,7 +202,7 @@ at Codex's hook review.
 | `yo down`, or `yo down NAME` from another session | gone: worktree removed (branch kept), tab closed |
 | `/exit` in claude | **ended**: stays out of `resume-all`, but `yo resume <name>` reopens it |
 | close the tab, quit iTerm, or a crash | **ready**: `resume-all` brings it back |
-| close the tab while it shows CLI | **running (no tab)**: iTerm leaves claude running; see [Troubleshooting](#9-troubleshooting) |
+| close the tab while it shows CLI | still running, marked **(no tab)**: iTerm leaves claude running; see [Troubleshooting](#9-troubleshooting) |
 
 ### Resuming
 
@@ -515,12 +527,12 @@ and suggests another way to reach it (Remote Control or `SendMessage` for a
 Claude session; for a Codex one, only ending it and resuming it). If the tab is showing CLI, yo brings it
 forward but doesn't type into the shell: switch it to the chat.
 
-**`yo sessions` says `running (no tab)`.** The session's claude is still
+**`yo sessions` says `(no tab)`**, as in `idle (no tab)`. The session's claude is still
 running, but its tab is gone. iTerm2 does this when a workgroup tab is
 closed while it shows CLI: only the CLI shell is ended,
 and the chat runs on with no tab (it isn't under Session › Buried Sessions
 either). `resume-all` lists these instead of resuming them. End one with
-`kill -HUP <pid>` (the pid `yo sessions` shows), then `yo resume <name>`.
+`kill -HUP <pid>` (the pid `yo sessions -o wide` shows), then `yo resume <name>`.
 `yo down` from the CLI ends claude itself, so it doesn't leave one behind.
 
 **`worktree path already exists`.** A session by that name already has a

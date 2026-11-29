@@ -33,7 +33,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::harness::LiveSession;
+use crate::harness::{LiveSession, LiveStatus};
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Mode;
@@ -534,9 +534,10 @@ fn running(ctx: &Ctx, rec: &Record) -> Option<(Option<LiveSession>, Activity)> {
         return None;
     }
     if let Some(l) = rec.id().and_then(|id| live.iter().find(|l| l.id == id)) {
-        let a = match l.idle {
-            Some(true) => Activity::Idle,
-            Some(false) => Activity::Busy,
+        // One blocked on a question is mid-turn: busy.
+        let a = match l.status {
+            Some(LiveStatus::Idle) => Activity::Idle,
+            Some(_) => Activity::Busy,
             None => Activity::Unknown,
         };
         return Some((Some(l.clone()), a));

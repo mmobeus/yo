@@ -6,8 +6,9 @@
 > `yo-core`), with two harnesses (Claude and Codex) and one runner (iTerm).
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
 > The [guide](../guide.md) and [reference](../reference.md) describe the
-> Rust `yo`. Nothing from phase 3 on, including ACP sessions, the relay, the
-> daemon, `yo status`, `yo tui` and `yo app`, exists until its phase lands.
+> Rust `yo`. Nothing from phase 4 on, including ACP sessions, the relay, the
+> daemon, `yo tui` and `yo app`, exists until its phase lands. Phase 3 is
+> part built: see the table.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -16,7 +17,7 @@
 | 1 | Rust core with CLI parity | done (#18, #19, #20, #21; PRs #22 to #32, and the switch, PR #33): the parity harness taken out of the plan; `Sys`, config, the registry and the ledger; `yo-cli` on clap; every command ported, area by area; one review round over the whole phase (#21); `install.sh` builds the binary, and `scripts/yo` is retired |
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
-| 3 | status and events | not started |
+| 3 | status and events | in progress (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. Not yet: the event log, Claude's extra hooks, `--watch` and notifications (#89), and Codex's state (#91) |
 | 4 | `yo tui` | not started |
 | 5 | the daemon, ACP runner and relay | not started |
 | 6 | `yo app` | not started |
@@ -463,10 +464,10 @@ pub enum Tab { Held, Gone, Unknown }
 pub fn tab_of(sys: &dyn Sys, tab: Option<&str>, pid: u32, shown: Option<&Tabs>) -> Tab;
 ```
 
-`running (no tab)` in `yo sessions` is `Running` with `Tab::Gone`: the
+`(no tab)` in `yo sessions` is `Running` with `Tab::Gone`: the
 harness still lists the session, but its tab is gone (#35). `Unknown` (the
 runner can't say, or no tab was recorded and its terminal isn't shown) reads
-as plain `running`.
+as having its tab.
 
 Writes go to a temporary file followed by a rename, as today, with sorted
 keys and two-space indents. One difference: Python escaped non-ASCII text
@@ -619,7 +620,6 @@ pub trait Harness {
     fn hook_event(&self, payload: &str) -> Option<HookEvent> { None }  // its ledger hook's payload, made neutral
     fn global_hook(&self, sys: &dyn Sys) -> Option<GlobalHook> { None } // a hook yo setup adds to its own hooks file
     fn prepare(&self, ctx: &Ctx, s: &SessionSpec) -> Result<Vec<HarnessPrep>> { Ok(vec![]) }
-    fn status(&self, sys: &dyn Sys) -> Vec<(SessionId, HarnessStatus)> { vec![] }
     fn relay(&self) -> Option<&dyn Relay> { None }
 }
 
@@ -648,8 +648,8 @@ pub struct SessionSpec {
   `--session-id`, `--settings` and the composed settings layer, the trust
   seeding in `~/.claude.json`, each worktree's `.claude/settings.local.json`
   (MCP pre-approval), shared memory, `--agent` and agents' homes, the ledger
-  hooks, Remote Control names, live sessions from `~/.claude/sessions`, status
-  from `claude agents --json`. It tells the session its codename at the end
+  hooks, Remote Control names, and live sessions and their status from
+  `~/.claude/sessions`. It tells the session its codename at the end
   of the first message, or with `--append-system-prompt` when the message is
   a slash command, whose arguments it would otherwise join. It also starts
   passing `--name <yo name>`, so other sessions (and the relay) can address
@@ -779,11 +779,16 @@ pub struct SessionSpec {
     (`report_back`, which Claude overrides with `SendMessage`).
 - **Flags that don't apply** to a session's harness (`--agent` on Codex, say)
   are an error that names the harness, not silently ignored.
-- **Status** comes from whatever the harness offers. For Claude that's
-  `claude agents --json` (a research preview; the docs say to use it rather
-  than read `~/.claude/jobs`, so yo reads it through one adapter and tolerates
-  fields changing). A harness with nothing reports `unknown`, which the status
-  model treats as normal.
+- **Status** comes from whatever the harness offers, with its live sessions:
+  `live` fills `LiveSession::status` (`Working`, `Idle`, `Waiting(why)`,
+  `Other`) and `status_since`. Claude's is its session file's `status`
+  (`busy`, `idle`, `waiting`), `waitingFor` (`permission prompt`, `input
+  needed`, `dialog open`, ...) and `statusUpdatedAt`, which `claude agents
+  --json` passes through for interactive sessions (2.1.332), so yo reads the
+  files it already reads rather than running it. The format is undocumented:
+  anything missing or new reads as not saying. A harness with nothing
+  (Codex) leaves a running session plain `running`, which the status model
+  treats as normal.
 
 ## Runners
 
@@ -1065,6 +1070,15 @@ is on.
 Status is derived, never stored: a fold over ledger records, the harness's
 live sessions and status, and events.
 
+As built in step 1, `status.rs` is the part without events: `statuses` reads
+each record against the live sessions and the runner's tabs into a flat
+`SessionStatus` (what `yo sessions -o json` prints), whose one `state` is
+`needs-you`, `waiting?`, `idle`, `working`, `running`, `ready`, `ended`,
+`gone` or `no-id`, with `waitingFor` and `since`; those waiting on a person
+(`needs-you` and `waiting?`) sort first, the longest first. `idle`, a turn
+done, isn't one of them: it sorts next, and `--needs-me` leaves it out. The
+fuller shape below (focus, usage, what events add) comes with the event log.
+
 ```rust
 pub struct SessionStatus {
     pub r#ref: SessionRef,
@@ -1073,7 +1087,7 @@ pub struct SessionStatus {
     pub task: Task,                      // title + brief
     pub state: State,                    // running | ready | ended | gone | no-id
     pub activity: Activity,              // working | idle | waiting | unknown
-    pub needs_me: Option<NeedsMe>,       // permission | input | turn done; since when
+    pub needs_me: Option<NeedsMe>,       // permission | input; since when
     pub focus: Option<Focus>,            // last prompt, last tool
     pub harness: String,
     pub runner: RunnerKind,
@@ -1084,13 +1098,13 @@ pub struct SessionStatus {
 }
 
 impl SessionStatus {
-    pub fn apply(&mut self, ev: &Event);              // pure; the TUI, app and `yo status` all use it
-    pub fn observe(&mut self, s: &HarnessStatus);     // the harness's own report, e.g. claude agents --json
+    pub fn apply(&mut self, ev: &Event);              // pure; the TUI, app and `yo sessions` all use it
+    pub fn observe(&mut self, s: &HarnessStatus);     // the harness's own report: its live session's status
 }
 ```
 
-`needs_me` is set by `NeedsInput` and `Idle`, and cleared by the next
-`Prompt` or `ToolUsed`. A harness's own report, when it has one, wins over
+`needs_me` is set by `NeedsInput`, and cleared by the next `Prompt` or
+`ToolUsed`; `Idle` (a turn done) doesn't set it. A harness's own report, when it has one, wins over
 what's inferred from events: Claude's `waitingFor` (a permission prompt, input
 needed, a dialog) says more than a hook can.
 
@@ -1135,8 +1149,11 @@ This replaces the phase list in #9. Each phase is useful on its own.
    `harness/claude/`: looking agents up in `.claude/agents` (`agent.rs`,
    `git.rs`, `create.rs`), and `yo-cli` reading `CLAUDE_CODE_SESSION_ID`
    and `CLAUDECODE`, which become `Harness` methods.
-3. **Status and events:** the event log, Claude's extra hooks, Claude's status
-   from `claude agents --json`, `yo status`, `yo watch`.
+3. **Status and events**, in three steps (#87): Claude's live status in
+   `yo sessions`, with output options and filters; then the event log,
+   Claude's extra hooks, focus, usage, `yo sessions --watch` and an optional
+   macOS notification; then Codex's. There's no separate `yo status` or
+   `yo watch`: both are `yo sessions`.
 4. **`yo tui`:** session list with live status, a "needs me" filter, focus,
    send, start (with an editor for the brief), resume, sweep with checkboxes.
    Built on the yo API's in-process implementation (`yo-local`), since there's
