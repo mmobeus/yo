@@ -41,10 +41,16 @@
 //! workgroup triggers it copies from the Default profile and enters yo's
 //! for each harness's program instead. So a Codex tab gets the same shell
 //! as a Claude one, and nothing depends on iTerm's integration being set
-//! up. Without it, yo splits a pane for the shell. iTerm reads workgroups
-//! at launch, so a tab opened after setup adds it but before iTerm restarts
-//! gets neither: yo can't tell from the preferences what the running iTerm
-//! has loaded, so setup says to restart.
+//! up. Without yo's workgroup, yo splits a pane for the shell. iTerm reads
+//! workgroups at launch, so a tab opened after setup adds it but before
+//! iTerm restarts gets neither: yo can't tell from the preferences what the
+//! running iTerm has loaded, so setup says to restart.
+//!
+//! The trigger's job name is matched against the `argv[0]` basename of every
+//! process from the foreground job up to the login shell. So a wrapper
+//! command that runs a harness matches, and one that runs it under another
+//! name, or elsewhere (ssh, a container), doesn't (#65; checked in iTerm
+//! 3.7.9).
 
 use std::path::PathBuf;
 use std::time::Duration;

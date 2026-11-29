@@ -46,9 +46,10 @@ into yo (Codex's copies of the skills too, into `$CODEX_HOME/skills`, when
 Codex has its home, `~/.codex`), creates the config if there is none (with no repos, or listing the
 `--link` checkout as `yo`), and adds yo's workgroup to iTerm2 if it isn't
 there: the session, with a shell as its terminal peer ("CLI"). The profile yo
-opens tabs with enters that workgroup for every harness's program, in place
-of the workgroup triggers it copies from the Default profile (the Default
-profile itself isn't changed). It's safe to run again:
+opens tabs with enters that workgroup when a tab runs a program called
+`claude` or `codex`, in place of the workgroup triggers it copies from the
+Default profile (the Default profile itself isn't changed). It's safe to run
+again:
 
 - what's already in place is left alone, and what setup installed before is
   replaced;
@@ -239,6 +240,10 @@ harness.
 | --- | --- |
 | `command` | its command, as shell words; default, the harness's own (`claude --permission-mode auto`, `codex`) |
 | `args` | arguments added after the command, each one word |
+
+A command that never runs a program called `claude` or `codex` on this
+machine gets no shell from yo's iTerm2 workgroup: set `layout` to `split`
+(see [the guide](guide.md#iterm2)).
 
 For `claude`, the older `claude` setting (a profile's, `defaults.claude`,
 `YO_CLAUDE_CMD`) beats `harnesses.claude.command`.

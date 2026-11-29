@@ -804,6 +804,14 @@ pub struct LaunchSpec {
   peer), and yo's profile swaps the workgroup triggers it copies from
   Default for ones entering `yo` on each harness's program. `auto` uses it
   when it has a peer, and splits a pane otherwise.
+- **The triggers name the programs, not the configured commands** (#65).
+  iTerm2 3.7.9 matches a job name against the `argv[0]` basename of every
+  process from the deepest foreground job up to the login shell, so a
+  wrapper that ends up running `claude` or `codex` matches too. A renamed
+  binary, or a harness in a container or over ssh, doesn't, and `layout:
+  split` is the way out. Adding the command's first word to the triggers
+  wouldn't help a wrapper script (it runs as `sh`), and could name `env` or
+  `npx`.
 - **Closing a tab doesn't always end its session.** A workgroup tab closed
   while it shows CLI leaves the chat running, with no tab (#35; the details
   are in the iTerm runner's docs). So `down` ends its session itself
