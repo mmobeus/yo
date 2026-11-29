@@ -366,11 +366,11 @@ mod tests {
     fn subcommands_and_aliases() {
         assert!(matches!(
             parse(&["sessions"]).unwrap().command,
-            Some(Command::Sessions(_))
+            Some(Command::Sessions(Sessions { from: None, .. }))
         ));
         assert!(matches!(
             parse(&["ls"]).unwrap().command,
-            Some(Command::Sessions(_))
+            Some(Command::Sessions(Sessions { from: None, .. }))
         ));
         assert!(matches!(
             parse(&["rm"]).unwrap().command,

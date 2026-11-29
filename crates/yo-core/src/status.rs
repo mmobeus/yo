@@ -325,7 +325,12 @@ mod tests {
         let mut other = entry("b", t.path());
         other.record.repo = Some("web".into());
         other.record.harness = Some("codex".into());
-        let entries = [entry("a", t.path()), other];
+        // Codex with no id long after launch: `waiting?`.
+        let mut stuck = entry("c", t.path());
+        stuck.record.session_id = None;
+        stuck.record.harness = Some("codex".into());
+        stuck.record.created_at = Some(5);
+        let entries = [entry("a", t.path()), other, stuck];
         let live = [live("a", Some(LiveStatus::Waiting(None)), None)];
         let all = statuses(&ctx, &entries, &live, None);
         let names = |f: Filter| -> Vec<String> {
@@ -334,17 +339,22 @@ mod tests {
                 .filter_map(|s| s.name.clone())
                 .collect()
         };
-        assert_eq!(names(Filter::default()), ["a", "b"]);
+        assert_eq!(names(Filter::default()), ["c", "a", "b"]);
         let needs_me = Filter {
             needs_me: true,
             ..Filter::default()
         };
-        assert_eq!(names(needs_me), ["a"]);
+        assert_eq!(names(needs_me), ["c", "a"]);
         let repo = Filter {
             repo: Some("web".into()),
             ..Filter::default()
         };
         assert_eq!(names(repo), ["b"]);
+        let codex = Filter {
+            harness: Some("codex".into()),
+            ..Filter::default()
+        };
+        assert_eq!(names(codex), ["c", "b"]);
         // A record naming no harness is Claude's.
         let claude = Filter {
             harness: Some("claude".into()),

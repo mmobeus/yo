@@ -372,6 +372,8 @@ fn sessions_columns_and_filters() {
 #[test]
 fn sessions_as_json() {
     let (_t, sys, home) = live_states();
+    let wt = home.join("src/api-worktrees/ask").display().to_string();
+    sys.answer_ok("git", &["-C", &wt, "branch", "--show-current"], "feat/ask");
     let out = yo(&sys, &home, &["sessions", "-o", "json"]);
     assert_eq!(out.code, 0, "{}", out.err);
     let all: serde_json::Value = serde_json::from_str(&out.out).unwrap();
@@ -390,6 +392,7 @@ fn sessions_as_json() {
     assert_eq!(ask["harness"], "claude");
     assert_eq!(ask["sessionId"], "s-ask");
     assert_eq!(ask["startedBy"], "boss");
+    assert_eq!(ask["branch"], "feat/ask");
     assert_eq!(ask["mode"], "worktree");
     assert_eq!(ask["noTab"], false);
     // Every field is there, known or not.

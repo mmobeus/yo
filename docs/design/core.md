@@ -1075,8 +1075,9 @@ each record against the live sessions and the runner's tabs into a flat
 `SessionStatus` (what `yo sessions -o json` prints), whose one `state` is
 `needs-you`, `waiting?`, `idle`, `working`, `running`, `ready`, `ended`,
 `gone` or `no-id`, with `waitingFor` and `since`; those waiting on a person
-sort first, the longest first. The fuller shape below (focus, usage, what
-events add) comes with the event log.
+(`needs-you` and `waiting?`) sort first, the longest first. `idle`, a turn
+done, isn't one of them: it sorts next, and `--needs-me` leaves it out. The
+fuller shape below (focus, usage, what events add) comes with the event log.
 
 ```rust
 pub struct SessionStatus {
@@ -1086,7 +1087,7 @@ pub struct SessionStatus {
     pub task: Task,                      // title + brief
     pub state: State,                    // running | ready | ended | gone | no-id
     pub activity: Activity,              // working | idle | waiting | unknown
-    pub needs_me: Option<NeedsMe>,       // permission | input | turn done; since when
+    pub needs_me: Option<NeedsMe>,       // permission | input; since when
     pub focus: Option<Focus>,            // last prompt, last tool
     pub harness: String,
     pub runner: RunnerKind,
@@ -1098,12 +1099,12 @@ pub struct SessionStatus {
 
 impl SessionStatus {
     pub fn apply(&mut self, ev: &Event);              // pure; the TUI, app and `yo sessions` all use it
-    pub fn observe(&mut self, s: &HarnessStatus);     // the harness's own report, e.g. claude agents --json
+    pub fn observe(&mut self, s: &HarnessStatus);     // the harness's own report: its live session's status
 }
 ```
 
-`needs_me` is set by `NeedsInput` and `Idle`, and cleared by the next
-`Prompt` or `ToolUsed`. A harness's own report, when it has one, wins over
+`needs_me` is set by `NeedsInput`, and cleared by the next `Prompt` or
+`ToolUsed`; `Idle` (a turn done) doesn't set it. A harness's own report, when it has one, wins over
 what's inferred from events: Claude's `waitingFor` (a permission prompt, input
 needed, a dialog) says more than a hook can.
 
