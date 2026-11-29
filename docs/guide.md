@@ -126,6 +126,10 @@ Claude sessions (`--columns=state,name,activity,cost,prompt` picks among it).
 It holds the start of your prompts and tool calls for 14 days; to keep the
 text out of it, see [the event log](reference.md#the-event-log).
 
+A session that stops to ask you something also raises a macOS notification,
+`yo: NAME needs you`; `"notify": false` in `defaults` turns that off (see
+[notifications](reference.md#notifications)).
+
 That's the whole basic loop: `yo <name> '<what to do>'`, work, `yo down`.
 
 ## 2. Everyday sessions

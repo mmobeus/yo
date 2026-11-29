@@ -249,7 +249,9 @@ Usage:
                        used, from yo's event log (14 days of the start of each
                        prompt and tool call, in yo's state directory;
                        "eventText": false keeps the text out). --watch redraws
-                       the list every 2 seconds until ctrl-c.
+                       the list every 2 seconds until ctrl-c. A Claude session
+                       that stops to ask you something raises a macOS
+                       notification ("notify": false turns it off).
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,

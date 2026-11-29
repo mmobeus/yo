@@ -149,6 +149,8 @@ pub struct Defaults {
     pub guest_profile: Option<String>,
     /// `YO_EVENT_TEXT`: whether the event log keeps prompt and tool text.
     pub event_text: bool,
+    /// `YO_NOTIFY`: whether a session needing you raises a notification.
+    pub notify: bool,
 }
 
 /// `harnesses.<name>`: how to run one harness.
@@ -739,14 +741,13 @@ impl Defaults {
             Some(s) => Some(PathBuf::from(s)),
         };
 
-        let text = get("YO_EVENT_TEXT", &d.event_text);
-        let event_text = crate::events::event_text(text.as_deref()).ok_or_else(|| {
-            bad(
-                "YO_EVENT_TEXT",
-                "'true' or 'false'",
-                text.as_deref().unwrap_or(""),
-            )
-        })?;
+        let switch = |var: &str, file: &Option<Text>| -> Result<bool> {
+            let v = get(var, file);
+            crate::events::on_unless_off(v.as_deref())
+                .ok_or_else(|| bad(var, "'true' or 'false'", v.as_deref().unwrap_or("")))
+        };
+        let event_text = switch("YO_EVENT_TEXT", &d.event_text)?;
+        let notify = switch("YO_NOTIFY", &d.notify)?;
 
         let harness = or(get("YO_HARNESS", &d.harness), crate::harness::DEFAULT);
         if !valid_key(&harness) {
@@ -791,6 +792,7 @@ impl Defaults {
             clone_protocol,
             guest_profile,
             event_text,
+            notify,
         })
     }
 }
@@ -877,6 +879,7 @@ mod tests {
         assert_eq!(d.clone_protocol, CloneProtocol::Ssh);
         assert_eq!(d.layout, Layout::Auto);
         assert!(d.event_text);
+        assert!(d.notify);
     }
 
     #[test]
@@ -948,6 +951,22 @@ mod tests {
             err(&sys, "{}"),
             "YO_EVENT_TEXT must be 'true' or 'false' (got: '0')"
         );
+    }
+
+    #[test]
+    fn notify_is_on_unless_turned_off() {
+        let sys = FakeSys::new("/h");
+        assert!(
+            !reg(&sys, r#"{"defaults": {"notify": false}}"#)
+                .defaults
+                .notify
+        );
+        assert_eq!(
+            err(&sys, r#"{"defaults": {"notify": "sometimes"}}"#),
+            "YO_NOTIFY must be 'true' or 'false' (got: 'sometimes')"
+        );
+        sys.set_env("YO_NOTIFY", "false");
+        assert!(!reg(&sys, "{}").defaults.notify);
     }
 
     #[test]

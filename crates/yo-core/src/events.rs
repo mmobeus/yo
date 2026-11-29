@@ -5,7 +5,8 @@
 //!
 //! It holds prompt and tool text, so it's private (`0700`, `0600`), the
 //! text is cut short, `defaults.eventText` turns it off, and days older
-//! than [`KEEP_DAYS`] are deleted.
+//! than [`KEEP_DAYS`] are deleted. The hook also raises a notification when
+//! a session needs a person, unless `defaults.notify` is off.
 
 use std::collections::HashMap;
 use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
@@ -152,10 +153,11 @@ pub fn clean(s: &str, max: usize) -> String {
     out
 }
 
-/// What `defaults.eventText` (or `YO_EVENT_TEXT`) says: `None` for a value
-/// that's neither yes nor no. A JSON boolean in the config arrives as
-/// `True` or `False` ([`crate::config::Text`]).
-pub fn event_text(value: Option<&str>) -> Option<bool> {
+/// What a setting that's on unless turned off says (`defaults.eventText`,
+/// `defaults.notify`, or their variables): `None` for a value that's
+/// neither yes nor no. A JSON boolean in the config arrives as `True` or
+/// `False` ([`crate::config::Text`]).
+pub fn on_unless_off(value: Option<&str>) -> Option<bool> {
     match value {
         None | Some("" | "true" | "True") => Some(true),
         Some("false" | "False") => Some(false),
@@ -163,15 +165,33 @@ pub fn event_text(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// Whether to keep prompt and tool text, for the hook, which reads only
-/// this setting: a config that can't be read, or a value that isn't one,
-/// keeps none.
-fn keeps_text(sys: &dyn Sys, paths: &Paths) -> bool {
-    let Ok(cfg) = Config::load(&paths.config) else {
-        return false;
-    };
-    let file = cfg.and_then(|c| c.defaults.event_text).map(|t| t.0);
-    event_text(sys.env("YO_EVENT_TEXT").or(file).as_deref()) == Some(true)
+/// The settings the hook goes by, which it reads alone of the config.
+struct Settings {
+    /// Whether to keep prompt and tool text.
+    text: bool,
+    /// Whether to raise a notification when a session needs a person.
+    notify: bool,
+}
+
+impl Settings {
+    /// A config that can't be read, or a value that isn't one, is off:
+    /// no text, no notification.
+    fn load(sys: &dyn Sys, paths: &Paths) -> Settings {
+        let Ok(cfg) = Config::load(&paths.config) else {
+            return Settings {
+                text: false,
+                notify: false,
+            };
+        };
+        let d = cfg.map(|c| c.defaults).unwrap_or_default();
+        let on = |var: &str, file: Option<crate::config::Text>| {
+            on_unless_off(sys.env(var).or(file.map(|t| t.0)).as_deref()) == Some(true)
+        };
+        Settings {
+            text: on("YO_EVENT_TEXT", d.event_text),
+            notify: on("YO_NOTIFY", d.notify),
+        }
+    }
 }
 
 /// `yo _hook [HARNESS]`: a harness's hook, with its payload. Updates the
@@ -193,7 +213,11 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
             Ledger::new(sys.clone(), paths.clone()).hook(&ev);
         }
         if let Some((session, kind)) = logged {
-            record(&*sys, &paths, h.name(), session, kind);
+            let settings = Settings::load(&*sys, &paths);
+            if let (EventKind::NeedsInput { why }, true) = (&kind, settings.notify) {
+                notify(&sys, &paths, &session, why);
+            }
+            record(&*sys, &paths, h.name(), session, kind, &settings);
         }
         return;
     }
@@ -206,12 +230,61 @@ pub fn usage(sys: &dyn Sys, payload: &str) {
         .iter()
         .find_map(|h| Some((h.name().to_string(), h.usage_event(payload)?)));
     if let Some((harness, (session, kind))) = found {
-        record(sys, &Paths::new(sys), &harness, session, kind);
+        let paths = Paths::new(sys);
+        let settings = Settings::load(sys, &paths);
+        record(sys, &paths, &harness, session, kind, &settings);
     }
 }
 
+/// The notification AppleScript, its title and text in `argv`, never in
+/// the script.
+const NOTIFY: &str = "on run argv\n\
+    display notification (item 2 of argv) with title (item 1 of argv)\n\
+    end run\n";
+
+/// A macOS notification that session `session` needs a person, for `why`:
+/// its yo name and title from the ledger, where it's there, and no prompt
+/// text. Best effort: without `osascript` (not on a Mac), nothing.
+fn notify(sys: &Arc<dyn Sys>, paths: &Paths, session: &str, why: &str) {
+    let key = sys.env_nonempty("YO_SESSION_KEY");
+    let rec = Ledger::new(sys.clone(), paths.clone())
+        .all()
+        .into_iter()
+        .find(|e| match &key {
+            Some(k) => &e.key.0 == k,
+            None => e.record.id() == Some(session),
+        })
+        .map(|e| e.record);
+    let field = |f: fn(&crate::ledger::Record) -> &Option<String>| {
+        rec.as_ref()
+            .and_then(|r| f(r).as_deref())
+            .map(|s| clean(s, WORD))
+            .filter(|s| !s.is_empty())
+    };
+    let title = match field(|r| &r.name) {
+        Some(name) => format!("yo: {name} needs you"),
+        None => "yo: a session needs you".to_string(),
+    };
+    let mut body = clean(&why.replace('_', " "), WORD);
+    if let Some(t) = field(|r| &r.title) {
+        body = format!("{body} · {t}");
+    }
+    let spec = crate::sys::CommandSpec {
+        stdin: Some(NOTIFY.as_bytes().to_vec()),
+        ..crate::sys::CommandSpec::new("osascript").args(["-".to_string(), title, body])
+    };
+    let _ = sys.cmd().run(&spec);
+}
+
 /// Adds one event to the log. Best effort.
-fn record(sys: &dyn Sys, paths: &Paths, harness: &str, session: String, kind: EventKind) {
+fn record(
+    sys: &dyn Sys,
+    paths: &Paths,
+    harness: &str,
+    session: String,
+    kind: EventKind,
+    settings: &Settings,
+) {
     let log = EventLog::new(sys, paths);
     let _ = MachineId::get(sys, paths).and_then(|machine| {
         log.append(&Event {
@@ -221,7 +294,7 @@ fn record(sys: &dyn Sys, paths: &Paths, harness: &str, session: String, kind: Ev
             harness: Some(harness.to_string()),
             session: Some(session),
             key: sys.env_nonempty("YO_SESSION_KEY"),
-            kind: kind.tidied(keeps_text(sys, paths)),
+            kind: kind.tidied(settings.text),
         })
     });
 }
