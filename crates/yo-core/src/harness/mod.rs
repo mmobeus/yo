@@ -353,6 +353,18 @@ pub fn single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// What a running session is doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveStatus {
+    Working,
+    /// Done with its turn, waiting for a prompt.
+    Idle,
+    /// Blocked until someone answers it, and on what, if it says.
+    Waiting(Option<String>),
+    /// Something yo doesn't know.
+    Other,
+}
+
 /// A session a harness says is running.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveSession {
@@ -367,9 +379,11 @@ pub struct LiveSession {
     /// When the harness last updated it, in its own units (Claude: unix ms).
     /// Only compared with others from the same harness.
     pub updated_at: i64,
-    /// Whether it's waiting for a prompt rather than working (Claude: its
-    /// `status`). `None`: the harness doesn't say.
-    pub idle: Option<bool>,
+    /// What it's doing, by the harness's own report (Claude: its session
+    /// file's `status`). `None`: the harness doesn't say.
+    pub status: Option<LiveStatus>,
+    /// When `status` last changed, in unix seconds.
+    pub status_since: Option<i64>,
     /// Set when `pid` is a background server that runs other sessions too
     /// (Codex's shared daemon), with how a person deals with this one there.
     /// yo never signals or types into such a process, and what's in its

@@ -2,7 +2,7 @@
 //! (whether `--repo` names a repo, what `yo NAME` means) is checked when the
 //! command runs.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// What `yo --version` says. A release build has it from its tag (`cargo
 /// xtask dist` sets `YO_VERSION`); any other build says the placeholder in
@@ -37,13 +37,10 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<ConfigCmd>,
     },
-    /// The sessions in the ledger.
+    /// The sessions in the ledger: what each is doing, those that need you
+    /// first.
     #[command(visible_alias = "ls")]
-    Sessions {
-        /// Only the sessions started to report back to SESSION (`--from`).
-        #[arg(long, value_name = "SESSION", value_parser = nonempty)]
-        from: Option<String>,
-    },
+    Sessions(Sessions),
     /// Reopen a session (no query: list them).
     Resume(Resume),
     /// Reopen every resumable session.
@@ -103,6 +100,58 @@ pub enum ConfigCmd {
         #[arg(long)]
         key: Option<String>,
     },
+}
+
+/// `yo sessions`: which to list, and how.
+#[derive(Debug, Default, Args)]
+pub struct Sessions {
+    /// Only the sessions started to report back to SESSION (`--from`).
+    #[arg(long, value_name = "SESSION", value_parser = nonempty)]
+    pub from: Option<String>,
+    /// Only the sessions waiting on you.
+    #[arg(long)]
+    pub needs_me: bool,
+    /// Only repo R's sessions.
+    #[arg(long, value_name = "R", value_parser = nonempty)]
+    pub repo: Option<String>,
+    /// Only harness H's sessions (claude, codex).
+    #[arg(long, value_name = "H", value_parser = nonempty)]
+    pub harness: Option<String>,
+    /// More columns (wide), or every field as JSON.
+    #[arg(short, long, value_name = "FORMAT")]
+    pub output: Option<Output>,
+    /// Exactly these columns, comma-separated, in this order.
+    #[arg(
+        long,
+        value_name = "COLUMNS",
+        value_delimiter = ',',
+        conflicts_with = "output"
+    )]
+    pub columns: Vec<Column>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Output {
+    Wide,
+    Json,
+}
+
+/// A column of `yo sessions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Column {
+    State,
+    Name,
+    Repo,
+    Harness,
+    Since,
+    Title,
+    Pid,
+    SessionId,
+    Codename,
+    Agent,
+    Branch,
+    StartedBy,
+    Created,
 }
 
 /// Where a session's tab goes.
@@ -317,11 +366,11 @@ mod tests {
     fn subcommands_and_aliases() {
         assert!(matches!(
             parse(&["sessions"]).unwrap().command,
-            Some(Command::Sessions { from: None })
+            Some(Command::Sessions(_))
         ));
         assert!(matches!(
             parse(&["ls"]).unwrap().command,
-            Some(Command::Sessions { from: None })
+            Some(Command::Sessions(_))
         ));
         assert!(matches!(
             parse(&["rm"]).unwrap().command,

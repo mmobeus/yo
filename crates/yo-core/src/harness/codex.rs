@@ -183,7 +183,8 @@ impl Harness for Codex {
                 name: None,
                 updated_at: 0,
                 // Codex doesn't say.
-                idle: None,
+                status: None,
+                status_since: None,
                 shared: is_daemon(sys, *pid).then(|| IN_DAEMON.to_string()),
             });
         }
