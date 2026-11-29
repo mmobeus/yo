@@ -1,6 +1,7 @@
 //! The event log: JSON lines in `$XDG_STATE_HOME/yo/events/`, one file per
-//! UTC day, appended to by the harness's hooks ([`hook`]). What a session
-//! was last doing ([`Focus`]) is read back from it.
+//! UTC day, appended to by the harness's hooks ([`hook`]) and status line
+//! ([`usage`]). What a session was last doing ([`Focus`]) is read back from
+//! it.
 //!
 //! It holds prompt and tool text, so it's private (`0700`, `0600`), the
 //! text is cut short, `defaults.eventText` turns it off, and days older
@@ -75,6 +76,12 @@ pub enum EventKind {
     },
     /// Done with its turn.
     Idle,
+    /// What it has spent (US dollars, its own estimate, a running total) and
+    /// how full its context is, where it says.
+    Usage {
+        cost_usd: Option<f64>,
+        context_pct: Option<f32>,
+    },
 }
 
 impl EventKind {
@@ -105,6 +112,7 @@ impl EventKind {
                 why: clean(&why, WORD),
             },
             EventKind::Idle => EventKind::Idle,
+            usage @ EventKind::Usage { .. } => usage,
         }
     }
 }
@@ -185,21 +193,37 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
             Ledger::new(sys.clone(), paths.clone()).hook(&ev);
         }
         if let Some((session, kind)) = logged {
-            let log = EventLog::new(&*sys, &paths);
-            let _ = MachineId::get(&*sys, &paths).and_then(|machine| {
-                log.append(&Event {
-                    v: VERSION,
-                    ts: log.now_ms(),
-                    machine,
-                    harness: Some(h.name().to_string()),
-                    session: Some(session),
-                    key: sys.env_nonempty("YO_SESSION_KEY"),
-                    kind: kind.tidied(keeps_text(&*sys, &paths)),
-                })
-            });
+            record(&*sys, &paths, h.name(), session, kind);
         }
         return;
     }
+}
+
+/// `yo _usage`: a harness's status line input, logged as what the session
+/// has used. Like [`hook`], it never fails.
+pub fn usage(sys: &dyn Sys, payload: &str) {
+    let found = harness::all()
+        .iter()
+        .find_map(|h| Some((h.name().to_string(), h.usage_event(payload)?)));
+    if let Some((harness, (session, kind))) = found {
+        record(sys, &Paths::new(sys), &harness, session, kind);
+    }
+}
+
+/// Adds one event to the log. Best effort.
+fn record(sys: &dyn Sys, paths: &Paths, harness: &str, session: String, kind: EventKind) {
+    let log = EventLog::new(sys, paths);
+    let _ = MachineId::get(sys, paths).and_then(|machine| {
+        log.append(&Event {
+            v: VERSION,
+            ts: log.now_ms(),
+            machine,
+            harness: Some(harness.to_string()),
+            session: Some(session),
+            key: sys.env_nonempty("YO_SESSION_KEY"),
+            kind: kind.tidied(keeps_text(sys, paths)),
+        })
+    });
 }
 
 /// What a session was last doing, from its events.
@@ -208,17 +232,23 @@ pub struct Focus {
     pub prompt: Option<String>,
     pub tool: Option<String>,
     pub tool_summary: Option<String>,
-    /// Its latest event (unix seconds).
+    pub cost_usd: Option<f64>,
+    pub context_pct: Option<f32>,
+    /// Its latest event (unix seconds), usage aside: a status line runs for
+    /// more than the session doing something.
     pub activity: Option<i64>,
     prompt_ts: i64,
     tool_ts: i64,
+    usage_ts: i64,
 }
 
 impl Focus {
     /// Takes in one of the session's events, in any order (hooks that run
     /// at once can write out of turn).
     pub fn apply(&mut self, ev: &Event) {
-        self.activity = self.activity.max(Some(ev.ts.div_euclid(1000)));
+        if !matches!(ev.kind, EventKind::Usage { .. }) {
+            self.activity = self.activity.max(Some(ev.ts.div_euclid(1000)));
+        }
         // The log is a file anyone could edit: clean again for printing.
         let some = |s: &str, max| Some(clean(s, max)).filter(|s| !s.is_empty());
         match &ev.kind {
@@ -230,6 +260,15 @@ impl Focus {
                 self.tool_ts = ev.ts;
                 self.tool = some(tool, WORD);
                 self.tool_summary = some(summary, TEXT);
+            }
+            EventKind::Usage {
+                cost_usd,
+                context_pct,
+            } if ev.ts >= self.usage_ts => {
+                self.usage_ts = ev.ts;
+                // One it doesn't say this time keeps what it last said.
+                self.cost_usd = cost_usd.or(self.cost_usd);
+                self.context_pct = context_pct.or(self.context_pct);
             }
             _ => {}
         }
@@ -347,7 +386,7 @@ impl<'a> EventLog<'a> {
                 focus.apply(&ev);
             }
         });
-        want.retain(|_, f| f.activity.is_some());
+        want.retain(|_, f| *f != Focus::default());
         want
     }
 }

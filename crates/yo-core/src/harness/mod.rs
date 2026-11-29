@@ -103,6 +103,11 @@ pub trait Harness: Send + Sync {
     fn log_event(&self, _payload: &str) -> Option<(String, EventKind)> {
         None
     }
+    /// Its status line's input as a usage event, with the session's id, for
+    /// a harness whose status line yo provides.
+    fn usage_event(&self, _payload: &str) -> Option<(String, EventKind)> {
+        None
+    }
     /// What `yo setup` installs for it, from copies built into yo: files
     /// (skills, a settings layer), and the settings `--merge-settings`
     /// merges into its own. Nothing, for a harness with none.

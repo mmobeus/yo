@@ -302,10 +302,9 @@ impl Harness for Claude {
                     .map(|d| d.join("claude-settings.json"))
             })
             .filter(|f| f.is_file());
-        let hook = format!("{} _hook", single_quote(&ctx.sys.exe().to_string_lossy()));
         let contents = settings_layer(
             &[base.as_deref(), extra.as_deref()],
-            &hook,
+            &ctx.sys.exe(),
             memory.as_deref(),
         )?;
         let name = match profile {
@@ -429,6 +428,27 @@ impl Harness for Claude {
             _ => return None,
         };
         Some((id, kind))
+    }
+
+    /// The status line's `cost.total_cost_usd` and
+    /// `context_window.used_percentage`, either of which can be missing or
+    /// null (before the first response).
+    fn usage_event(&self, payload: &str) -> Option<(String, EventKind)> {
+        let d: Value = serde_json::from_str(payload).ok()?;
+        let id = d["session_id"].as_str().filter(|s| valid_session_id(s))?;
+        let number = |v: &Value| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+        let cost_usd = number(&d["cost"]["total_cost_usd"]);
+        let context_pct = number(&d["context_window"]["used_percentage"]).map(|n| n as f32);
+        if cost_usd.is_none() && context_pct.is_none() {
+            return None;
+        }
+        Some((
+            id.to_string(),
+            EventKind::Usage {
+                cost_usd,
+                context_pct,
+            },
+        ))
     }
 }
 
@@ -602,14 +622,17 @@ fn local_settings(worktree: &Path, clone: &Path, mcp: &[String]) -> Result<()> {
 
 /// A session's settings layer: each of `layers` that's given, merged in
 /// order (objects key by key, lists appended to without repeats, anything
-/// else replaced), then yo's hooks running `hook`, then the memory
-/// directory. The ledger's hooks (`SessionStart`, `SessionEnd`) are waited
-/// for; those that only feed the event log run beside the session.
+/// else replaced), then yo's hooks running `yo _hook`, `YO_BIN` (this yo,
+/// for the status line to hand usage to), then the memory directory. The
+/// ledger's hooks (`SessionStart`, `SessionEnd`) are waited for; those that
+/// only feed the event log run beside the session.
 pub fn settings_layer(
     layers: &[Option<&Path>],
-    hook: &str,
+    yo: &Path,
     memory: Option<&Path>,
 ) -> Result<String> {
+    let yo = yo.to_string_lossy();
+    let hook = format!("{} _hook", single_quote(&yo));
     let mut d = OValue::object();
     for path in layers.iter().flatten() {
         let v = read_json(path)?
@@ -617,7 +640,7 @@ pub fn settings_layer(
         merge(&mut d, v);
     }
     let entry = |beside: bool| {
-        let mut command = vec![("type".into(), s("command")), ("command".into(), s(hook))];
+        let mut command = vec![("type".into(), s("command")), ("command".into(), s(&hook))];
         if beside {
             command.push(("async".into(), OValue::Bool(true)));
         }
@@ -639,7 +662,13 @@ pub fn settings_layer(
     .collect();
     merge(
         &mut d,
-        OValue::Object(vec![("hooks".into(), OValue::Object(hooks))]),
+        OValue::Object(vec![
+            ("hooks".into(), OValue::Object(hooks)),
+            (
+                "env".into(),
+                OValue::Object(vec![("YO_BIN".into(), s(&yo))]),
+            ),
+        ]),
     );
     if let Some(m) = memory {
         d.insert("autoMemoryDirectory", s(&m.to_string_lossy()));
@@ -985,6 +1014,38 @@ mod tests {
         assert_eq!(on("Stop", json!({})), Some(EventKind::Idle));
     }
 
+    #[test]
+    fn status_line_input_as_usage() {
+        let usage = |p: Value| Claude.usage_event(&p.to_string()).map(|(_, kind)| kind);
+        let said = |cost_usd, context_pct| {
+            Some(EventKind::Usage {
+                cost_usd,
+                context_pct,
+            })
+        };
+        // As Claude Code 2.1 sends it (trimmed).
+        assert_eq!(
+            usage(json!({"session_id": "s", "cost": {"total_cost_usd": 0.5},
+                         "context_window": {"used_percentage": 37}})),
+            said(Some(0.5), Some(37.0))
+        );
+        assert_eq!(
+            usage(json!({"session_id": "s", "cost": {"total_cost_usd": 0},
+                         "context_window": {"used_percentage": null}})),
+            said(Some(0.0), None)
+        );
+        for nothing in [
+            json!({"session_id": "s"}),
+            json!({"session_id": "s", "cost": {"total_cost_usd": "1"}}),
+            json!({"session_id": "s", "cost": {"total_cost_usd": -1}}),
+            json!({"session_id": "a b", "cost": {"total_cost_usd": 1}}),
+            json!({"cost": {"total_cost_usd": 1}}),
+            json!(null),
+        ] {
+            assert_eq!(usage(nothing.clone()), None, "{nothing}");
+        }
+    }
+
     fn spec(msg: Option<&str>) -> SessionSpec {
         SessionSpec {
             command: "claude --permission-mode auto".into(),
@@ -1009,7 +1070,7 @@ mod tests {
         fs::write(&b, r#"{"permissions": {"allow": ["x", "y"]}, "model": "n", "hooks": {"SessionStart": [0]}}"#).unwrap();
         let text = settings_layer(
             &[Some(&a), None, Some(&b)],
-            "'/opt/yo' _hook",
+            Path::new("/opt/yo"),
             Some(Path::new("/m")),
         )
         .unwrap();
@@ -1031,12 +1092,13 @@ mod tests {
                     "PostToolUse": [beside.clone()],
                     "Notification": [beside],
                 },
+                "env": {"YO_BIN": "/opt/yo"},
                 "autoMemoryDirectory": "/m",
             })
         );
         // A layer that isn't JSON is an error, not silently dropped.
         fs::write(&a, "nope").unwrap();
-        assert!(settings_layer(&[Some(&a)], "h", None).is_err());
+        assert!(settings_layer(&[Some(&a)], Path::new("yo"), None).is_err());
     }
 
     #[test]

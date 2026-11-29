@@ -17,7 +17,7 @@
 | 1 | Rust core with CLI parity | done (#18, #19, #20, #21; PRs #22 to #32, and the switch, PR #33): the parity harness taken out of the plan; `Sys`, config, the registry and the ledger; `yo-cli` on clap; every command ported, area by area; one review round over the whole phase (#21); `install.sh` builds the binary, and `scripts/yo` is retired |
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
-| 3 | status and events | in progress (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. in step 2 (#89): the event log, Claude's extra hooks through `yo _hook`, and last prompt, tool and activity in `yo sessions`. Not yet: usage, `--watch` and notifications (#89), and Codex's state (#91) |
+| 3 | status and events | in progress (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. in step 2 (#89): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity in `yo sessions` (PR #93), cost and context from the status line, and `yo sessions --watch`. Not yet: notifications (#89), and Codex's state (#91) |
 | 4 | `yo tui` | not started |
 | 5 | the daemon, ACP runner and relay | not started |
 | 6 | `yo app` | not started |
@@ -619,6 +619,7 @@ pub trait Harness {
     fn capabilities(&self) -> Capabilities;
     fn hook_event(&self, payload: &str) -> Option<HookEvent> { None }  // its ledger hook's payload, made neutral
     fn log_event(&self, payload: &str) -> Option<(String, EventKind)> { None }  // its hook's payload, as an event
+    fn usage_event(&self, payload: &str) -> Option<(String, EventKind)> { None } // its status line's input
     fn global_hook(&self, sys: &dyn Sys) -> Option<GlobalHook> { None } // a hook yo setup adds to its own hooks file
     fn prepare(&self, ctx: &Ctx, s: &SessionSpec) -> Result<Vec<HarnessPrep>> { Ok(vec![]) }
     fn relay(&self) -> Option<&dyn Relay> { None }
@@ -1076,15 +1077,24 @@ As built in step 2 (`events.rs`), from what Claude Code 2.1.332 sends:
   person are (`permission_prompt`, which comes about 6s after the prompt,
   `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`).
 - The kinds written so far are `session_start`, `session_end`, `prompt`,
-  `tool_used`, `needs_input` and `idle`. `usage` comes next (one per status
-  line run); `message` and `yo` arrive with what writes them.
+  `tool_used`, `needs_input`, `idle` and `usage`; `message` and `yo` arrive
+  with what writes them.
+- `usage` is a line per status line run (about one or two per response), with
+  `cost_usd` and `context_pct` each optional: `statusline.sh` hands its input
+  to `yo _usage` in the background, finding this yo in `YO_BIN`, which the
+  composed settings layer sets in `env`. It's its own command because a status
+  line's input names no event, and the ledger hook takes that for a start.
+  Claude's cost is a running total that a resume carries on. Usage doesn't
+  count as activity.
 - The log holds prompt and tool text, so it's `0700`/`0600`, each string is
   one line of at most 200 characters, days older than 14 are deleted (by the
   day's first event, and by `yo sessions`), and `eventText: false` keeps no
   text. The hook reads that one setting and nothing else of the config; one
   it can't read means no text.
 - Reading is a plain scan of the days kept, and only when something from it
-  is shown: about 60ms for 22MB, more than a heavy fortnight writes.
+  is shown: about 60ms for 22MB, more than a heavy fortnight writes. So
+  `yo sessions --watch` scans again every 2 seconds, rather than following the
+  files, and nothing caches the latest values.
 
 ### Session status
 
@@ -1098,10 +1108,11 @@ each record against the live sessions and the runner's tabs into a flat
 `gone` or `no-id`, with `waitingFor` and `since`; those waiting on a person
 (`needs-you` and `waiting?`) sort first, the longest first. `idle`, a turn
 done, isn't one of them: it sorts next, and `--needs-me` leaves it out. The
-fuller shape below (usage, what events add to state) isn't built.
+fuller shape below (what events add to state) isn't built.
 
 Step 2 added the focus from the event log, flat like the rest: `lastPrompt`,
-`lastTool`, `lastToolSummary` and `lastActivity`, read by `add_focus`. Events
+`lastTool`, `lastToolSummary` and `lastActivity`, then `costUsd` and
+`contextPct`, read by `add_focus`. Events
 don't set Claude's state: its session files already say. `needs_input` and
 `idle` are logged for a harness that can't say (Codex, in step 3).
 

@@ -234,7 +234,7 @@ Usage:
                        an existing branch is still named by its full name
                        (`yo <prefix>/NAME`).
   yo sessions [--needs-me] [--repo=R] [--harness=H] [--from=SESSION]
-              [-o wide|json] [--columns=a,b,c]
+              [-o wide|json] [--columns=a,b,c] [--watch]
                        List the sessions yo knows about and what each is
                        doing (alias: ls), those that need you first: needs you
                        (blocked on a question in its tab), idle, working,
@@ -245,9 +245,11 @@ Usage:
                        -o json prints every field, --columns picks them, and
                        --from lists only those started with --from=SESSION.
                        The columns activity, tool and prompt say what a Claude
-                       session last did, from yo's event log (14 days of the
-                       start of each prompt and tool call, in yo's state
-                       directory; "eventText": false keeps the text out).
+                       session last did, and cost and context what it has
+                       used, from yo's event log (14 days of the start of each
+                       prompt and tool call, in yo's state directory;
+                       "eventText": false keeps the text out). --watch redraws
+                       the list every 2 seconds until ctrl-c.
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,

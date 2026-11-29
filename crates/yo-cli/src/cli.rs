@@ -68,6 +68,10 @@ pub enum Command {
     /// Codex's approved hook and sessions already running still call.
     #[command(name = "_hook", alias = "_session-hook", hide = true)]
     Hook { harness: Option<String> },
+    /// Run by Claude's status line with its input on stdin: logs what the
+    /// session has used.
+    #[command(name = "_usage", hide = true)]
+    Usage,
     /// Run by `down` from inside a session, detached: ends session ID
     /// (process PID) if it's still running once its tab has closed.
     #[command(name = "_end-session", hide = true)]
@@ -130,6 +134,9 @@ pub struct Sessions {
         conflicts_with = "output"
     )]
     pub columns: Vec<Column>,
+    /// Keep showing them, refreshed every 2 seconds, until ctrl-c.
+    #[arg(long)]
+    pub watch: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -155,6 +162,8 @@ pub enum Column {
     StartedBy,
     Created,
     Activity,
+    Cost,
+    Context,
     Tool,
     Prompt,
 }

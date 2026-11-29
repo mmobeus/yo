@@ -117,6 +117,7 @@ pub fn sessions(
     let columns: &[Column] = match args.output {
         _ if !args.columns.is_empty() => &args.columns,
         Some(Output::Wide) => WIDE,
+        _ if args.watch => WATCH,
         _ => DEFAULT,
     };
     // git is asked only when a branch is wanted.
@@ -124,7 +125,13 @@ pub fn sessions(
         add_branches(ctx, &mut rows);
     }
     // Nor is the event log read unless something from it is.
-    let focus = [Column::Activity, Column::Tool, Column::Prompt];
+    let focus = [
+        Column::Activity,
+        Column::Cost,
+        Column::Context,
+        Column::Tool,
+        Column::Prompt,
+    ];
     if args.output == Some(Output::Json) || columns.iter().any(|c| focus.contains(c)) {
         add_focus(ctx, &mut rows);
     }
@@ -145,11 +152,35 @@ pub fn sessions(
         });
     }
     let mut s = table(&rows, columns, ctx.sys.unix_now());
-    // Asked for by column: just the table.
-    if args.columns.is_empty() {
+    // Asked for by column, or redrawn: just the table.
+    if args.columns.is_empty() && !args.watch {
         legend(&mut s, &rows);
     }
     Ok(s)
+}
+
+/// Clears the screen, cursor at the top.
+pub const CLEAR: &str = "\x1b[H\x1b[2J";
+
+/// One redraw of `--watch`: over the last one from the top, each line
+/// clearing what it doesn't cover, cut at the terminal's edge rather than
+/// wrapped, and no more lines than `rows` holds.
+pub fn frame(text: &str, rows: Option<usize>) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    // The last row is the cursor's.
+    if let Some(fit) = rows.map(|r| r.saturating_sub(1).max(2))
+        && lines.len() > fit
+    {
+        let more = lines.len() - (fit - 1);
+        lines.truncate(fit - 1);
+        lines.push(format!("… {more} more lines"));
+    }
+    let mut s = String::from("\x1b[H\x1b[?7l");
+    for line in lines {
+        let _ = writeln!(s, "{line}\x1b[K");
+    }
+    s.push_str("\x1b[J\x1b[?7h");
+    s
 }
 
 /// The rows of an ambiguous name, with the session ids that tell them apart.
@@ -174,6 +205,19 @@ const DEFAULT: &[Column] = &[
     Column::Title,
 ];
 
+/// `--watch`'s: what it's doing and has used, the long ones last.
+const WATCH: &[Column] = &[
+    Column::State,
+    Column::Name,
+    Column::Repo,
+    Column::Harness,
+    Column::Since,
+    Column::Cost,
+    Column::Context,
+    Column::Tool,
+    Column::Title,
+];
+
 const WIDE: &[Column] = &[
     Column::State,
     Column::Name,
@@ -189,6 +233,8 @@ const WIDE: &[Column] = &[
     Column::StartedBy,
     Column::Created,
     Column::Activity,
+    Column::Cost,
+    Column::Context,
     Column::Tool,
     Column::Prompt,
 ];
@@ -240,6 +286,8 @@ fn header(c: Column) -> String {
         Column::StartedBy => "STARTED-BY",
         Column::Created => "CREATED",
         Column::Activity => "ACTIVITY",
+        Column::Cost => "COST",
+        Column::Context => "CONTEXT",
         Column::Tool => "TOOL",
         Column::Prompt => "PROMPT",
     }
@@ -268,6 +316,12 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
         Column::StartedBy => dash(&s.started_by),
         Column::Created => ago(s.created_at),
         Column::Activity => ago(s.last_activity),
+        Column::Cost => s
+            .cost_usd
+            .map_or_else(|| "-".into(), |c| format!("${c:.2}")),
+        Column::Context => s
+            .context_pct
+            .map_or_else(|| "-".into(), |p| format!("{p:.0}%")),
         Column::Tool => match (&s.last_tool, &s.last_tool_summary) {
             (Some(tool), Some(about)) => clean(&format!("{tool}: {about}"), CELL),
             (tool, _) => dash(tool),
