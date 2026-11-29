@@ -479,6 +479,16 @@ of your own wins: yo leaves its out when `~/.codex/config.toml` sets
   starts, so restart it after `yo setup` adds yo's: a tab opened before then
   has no shell. Tabs you open yourself keep iTerm2's own Claude Code
   workgroup.
+- **Wrapper commands.** A tab enters the workgroup when a program run as
+  `claude` or `codex` is in its foreground, whatever started it. So a
+  `command` of your own still gets the shell if it ends up running one: a
+  wrapper script (with `exec` or without), `env X=1 claude`, a full path to
+  it. It doesn't if the program runs under another name (a symlink or copy
+  called `claude-beta`), or only inside a container or over ssh, and under
+  `auto` that tab gets no split either. A script that is itself named
+  `claude` doesn't count: iTerm2 sees the shell running it. For those, set
+  `defaults.layout` to `split` (`YO_LAYOUT=split` for one session); it
+  applies to every harness.
 - **Titles that stick.** claude rewrites the terminal title constantly, so yo
   uses an iTerm profile (`worksesh`) that ignores that and pins the tab title.
 
