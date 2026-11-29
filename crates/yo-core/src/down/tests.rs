@@ -724,3 +724,50 @@ impl crate::runner::Runner for Elsewhere {
 }
 
 mod named;
+
+#[test]
+fn from_inside_a_shared_daemon_nothing_of_the_environments_is_touched() {
+    let t = T::new();
+    let dir = t.home.join("plain");
+    fs::create_dir_all(&dir).unwrap();
+    let rec = |id: &str| Record {
+        worktree: dir.clone(),
+        session_id: Some(id.into()),
+        harness: Some("codex".into()),
+        mode: Some(Mode::Here),
+        tab: Some("pty-A/1".into()),
+        ..Record::default()
+    };
+    t.record("id-c1", rec("c1"));
+    t.record("id-other", rec("other"));
+    let fake = crate::fake::FakeCodex { sys: &t.sys };
+    fake.running(&[("c1", 40, &dir)]);
+    fake.daemon(40);
+    // The daemon's environment: whoever started it.
+    t.sys.set_env("ITERM_SESSION_ID", "w0t0p0:STARTER");
+    t.sys.set_env("YO_SESSION_KEY", "id-other");
+    t.sys.set_env("CODEX_THREAD_ID", "c1");
+    // A daemon started from inside a Claude session hands that on too.
+    t.record(
+        "id-starter",
+        Record {
+            harness: None,
+            ..rec("starter")
+        },
+    );
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "starter");
+    assert_eq!(t.ctx().own_session().as_deref(), Some("c1"));
+    assert_eq!(t.ctx().own_tab_env(), None);
+
+    let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()).unwrap();
+    assert!(
+        matches!(&found, Found::InPlace { key: Some(k), .. } if k.0 == "id-c1"),
+        "{found:?}"
+    );
+    assert_eq!(plan.actions, [Action::DropRecord(Key("id-c1".into()))]);
+    assert!(
+        matches!(&plan.notes[..], [Note::Warn(_), Note::Info(i)] if i.contains("left open")),
+        "{:?}",
+        plan.notes
+    );
+}

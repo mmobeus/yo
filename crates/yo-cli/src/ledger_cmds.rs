@@ -206,9 +206,7 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
         .session_cwd(sys, &id)
         .unwrap_or_else(|| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
     // The title the tab already has, when yo titled it; else derived.
-    let tab_title = sys
-        .env_nonempty("ITERM_SESSION_ID")
-        .and_then(|s| Iterm::own_title(sys, &s));
+    let tab_title = ctx.own_tab_env().and_then(|s| Iterm::own_title(sys, &s));
     // Only --title replaces a recorded title; the tab's names a new record.
     let title = a.title.clone().or(tab_title);
     let e = session::record(
@@ -220,10 +218,7 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
         a.title.is_some(),
     )?;
     // Its tab, so yo can tell later whether it still has one.
-    if let Some(tab) = sys
-        .env_nonempty("ITERM_SESSION_ID")
-        .and_then(|s| Iterm::own_tab(sys, &s))
-    {
+    if let Some(tab) = ctx.own_tab_env().and_then(|s| Iterm::own_tab(sys, &s)) {
         let _ = ctx.ledger().set_tab(&e.key, &tab);
     }
     let shown = e
@@ -235,6 +230,17 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     writeln!(out, "        session: {id}")?;
     writeln!(out, "        dir:     {}", e.record.worktree.display())?;
     writeln!(out, "    yo resume-all will bring it back after a restart.")?;
+    if let Some(how) = ctx
+        .live()
+        .into_iter()
+        .find(|l| l.id == id)
+        .and_then(|l| l.shared)
+    {
+        writeln!(
+            out,
+            "yo: it runs in a background server shared with other sessions, so yo can't reach or end it: {how}\n        to bring it under yo, quit it and yo resume it"
+        )?;
+    }
     Ok(0)
 }
 
@@ -272,6 +278,9 @@ pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) ->
         writeln!(out, "==> session names reset to their yo titles")?;
         return Ok(0);
     };
+    if ctx.inside_shared() {
+        return Err("this session runs in a background server shared with other sessions, so yo can't tell which tab is its own".into());
+    }
     let iterm_id = sys
         .env_nonempty("ITERM_SESSION_ID")
         .ok_or("not inside an iTerm2 session — no tab to retitle")?;

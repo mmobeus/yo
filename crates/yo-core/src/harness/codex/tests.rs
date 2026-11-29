@@ -28,7 +28,14 @@ fn launching_tells_it_its_codename_out_of_band() {
     assert_eq!(a.command, "codex --yolo");
     assert_eq!(
         a.args,
-        ["-c", INSTRUCTIONS, "-m", "gpt-6", "/review do it"],
+        [
+            "--no-daemon",
+            "-c",
+            INSTRUCTIONS,
+            "-m",
+            "gpt-6",
+            "/review do it"
+        ],
         "the message as it is, even a slash command"
     );
     // No brief: it still gets a first message, which is what makes Codex
@@ -47,6 +54,7 @@ fn flags_from_prepare_follow_the_codename() {
     assert_eq!(
         Codex.tui_command(&s).args,
         [
+            "--no-daemon",
             "-c",
             INSTRUCTIONS,
             "-c",
@@ -60,6 +68,7 @@ fn flags_from_prepare_follow_the_codename() {
         Codex.resume_command("id", &s).args,
         [
             "resume",
+            "--no-daemon",
             "-c",
             INSTRUCTIONS,
             "-c",
@@ -81,7 +90,7 @@ fn the_codename_survives_toml_and_the_shell() {
         .cmd()
         .run(&CommandSpec::new("sh").arg("-c").arg(format!(
             "set -- {}; printf %s \"$2\"",
-            line.trim_start_matches("codex --yolo ")
+            line.trim_start_matches("codex --yolo --no-daemon ")
         )))
         .unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), INSTRUCTIONS);
@@ -95,6 +104,7 @@ fn resuming_passes_the_id_and_message() {
         a.args,
         [
             "resume",
+            "--no-daemon",
             "-c",
             INSTRUCTIONS,
             "-m",
@@ -393,4 +403,57 @@ fn trusting_writes_the_clone_into_codex_config() {
     );
     // Once there, it isn't added twice.
     assert!(Prep::Trust { root }.run(&sys).is_err());
+}
+
+#[test]
+fn it_runs_in_its_own_server_unless_the_command_picks_one() {
+    for command in [
+        "codex --no-daemon",
+        "codex --remote unix://",
+        "codex --remote=ws://h:1",
+    ] {
+        let mut s = spec(Some("hi"));
+        s.command = command.into();
+        for a in [Codex.tui_command(&s), Codex.resume_command("id", &s)] {
+            assert!(!a.args.contains(&"--no-daemon".to_string()), "{command}");
+        }
+    }
+    // Even with no codename and no other flag, which is what kept a TUI off
+    // the daemon before.
+    let mut s = spec(None);
+    s.codename = String::new();
+    s.model = None;
+    assert_eq!(
+        Codex.resume_command("id", &s).args,
+        ["resume", "--no-daemon", "id"]
+    );
+}
+
+#[test]
+fn a_session_the_daemon_holds_is_shared_and_where_its_rollout_says() {
+    let t = TempDir::new().unwrap();
+    let sys = FakeSys::new(t.path());
+    let fake = FakeCodex { sys: &sys };
+    fake.running(&[("aaa", 10, Path::new("/w/daemon-started-here"))]);
+    fake.daemon(10);
+    fake.rollout(
+        "2026/11/26",
+        "aaa",
+        Path::new("/w/r"),
+        "2026-11-27T03:53:30.908Z",
+        "cli",
+        "Plucky Gary",
+    );
+    let l = Codex.live(&sys).remove(0);
+    assert_eq!(l.cwd, PathBuf::from("/w/r"));
+    assert!(l.shared.is_some_and(|how| how.contains("codex agents")));
+}
+
+#[test]
+fn a_tui_is_not_shared_whatever_its_command_line_says() {
+    let t = TempDir::new().unwrap();
+    let sys = FakeSys::new(t.path());
+    FakeCodex { sys: &sys }.running(&[("aaa", 10, Path::new("/w/a"))]);
+    sys.set_command(10, "codex --no-daemon look at the app-server");
+    assert_eq!(Codex.live(&sys)[0].shared, None);
 }

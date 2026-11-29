@@ -184,6 +184,9 @@ Usage:
                        (asked and answered yes, it's ended as before).
                        Its tab is closed only if it still shows the session's
                        title or terminal: an old record's tab may be another's.
+                       A Codex started by hand runs in a shared background
+                       server: yo never ends that, says the session is left
+                       running, and --yes refuses it.
   yo down --children [--dry-run] [--yes [--discard]]
                        Tear down the sessions this one started (with --from
                        naming it: its Claude name, yo name or id) that are

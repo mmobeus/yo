@@ -629,6 +629,7 @@ fn session(d: &Value) -> Option<LiveSession> {
     }
     let id = d["sessionId"].as_str().filter(|s| valid_session_id(s))?;
     Some(LiveSession {
+        shared: None,
         harness: "claude".to_string(),
         id: id.to_string(),
         pid,

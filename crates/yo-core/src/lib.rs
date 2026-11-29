@@ -82,7 +82,6 @@ impl Ctx {
             .collect()
     }
 
-    /// The id of the harness session yo is running inside, if any.
     /// The harness named `name`.
     pub fn harness(&self, name: &str) -> Result<&dyn Harness> {
         harness::find(&self.harnesses, name)
@@ -139,17 +138,60 @@ impl Ctx {
         self.harnesses.iter().any(|h| h.inside(&*self.sys))
     }
 
-    /// The session yo runs inside, and its harness.
-    pub fn own_session_of(&self) -> Option<(&dyn Harness, String)> {
-        self.harnesses
-            .iter()
-            .find_map(|h| h.own_session(&*self.sys).map(|id| (&**h, id)))
+    /// Whether yo runs inside a session in a shared server
+    /// ([`harness::LiveSession::shared`]).
+    pub fn inside_shared(&self) -> bool {
+        self.own_session_of()
+            .is_some_and(|(h, id)| self.is_shared(h, &id))
     }
 
-    pub fn own_session(&self) -> Option<String> {
-        self.harnesses
+    /// Whether `h`'s session `id` runs in a shared server.
+    fn is_shared(&self, h: &dyn Harness, id: &str) -> bool {
+        h.live(&*self.sys)
             .iter()
-            .find_map(|h| h.own_session(&*self.sys))
+            .any(|l| l.id == id && l.shared.is_some())
+    }
+
+    /// `var`, when it's this session's own: inside a shared server, the
+    /// environment is the server's, so its tab and record are another's.
+    fn own_env(&self, var: &str) -> Option<String> {
+        self.sys.env_nonempty(var).filter(|_| !self.inside_shared())
+    }
+
+    /// iTerm's id for the session yo runs in (`ITERM_SESSION_ID`).
+    pub fn own_tab_env(&self) -> Option<String> {
+        self.own_env("ITERM_SESSION_ID")
+    }
+
+    /// The ledger record yo launched this session for (`YO_SESSION_KEY`).
+    pub fn own_key_env(&self) -> Option<String> {
+        self.own_env("YO_SESSION_KEY")
+    }
+
+    /// The session yo runs inside, and its harness. The environment can
+    /// name more than one: a shared server hands its commands the one it
+    /// was started with, another session's id included. So one that runs in
+    /// a shared server wins; else the first.
+    pub fn own_session_of(&self) -> Option<(&dyn Harness, String)> {
+        let mut all: Vec<(&dyn Harness, String)> = self
+            .harnesses
+            .iter()
+            .filter_map(|h| h.own_session(&*self.sys).map(|id| (&**h, id)))
+            .collect();
+        let pick = match all.len() {
+            0 => return None,
+            1 => 0,
+            _ => all
+                .iter()
+                .position(|(h, id)| self.is_shared(*h, id))
+                .unwrap_or(0),
+        };
+        Some(all.swap_remove(pick))
+    }
+
+    /// The id of [`Ctx::own_session_of`].
+    pub fn own_session(&self) -> Option<String> {
+        self.own_session_of().map(|(_, id)| id)
     }
 
     /// The registered clones, for [`Ledger::sync`].

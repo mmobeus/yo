@@ -110,10 +110,17 @@ pub fn sessions(
         );
     }
     let now = ctx.sys.unix_now();
+    let shared = |pid: u32| {
+        live.iter()
+            .find(|l| l.pid == pid)
+            .and_then(|l| l.shared.as_deref())
+    };
     let status = |r: &Record| {
         let state = state_of(r, live);
         if tabless(ctx, r, live, shown).is_some() {
             (state, "running (no tab)")
+        } else if matches!(state, State::Running { pid } if shared(pid).is_some()) {
+            (state, "running (daemon)")
         } else if waiting(r, state, now) {
             (state, "waiting?")
         } else {
@@ -194,6 +201,16 @@ pub fn sessions(
         s.push_str(
             "waiting? = no session id yet, a while after launch: Codex records a session once its first\n\
              message goes in, so its tab is likely stopped at a prompt (trust, hook review, login)\n",
+        );
+    }
+    let daemon = rows.iter().find_map(|(_, st, _)| match st {
+        State::Running { pid } => shared(*pid),
+        _ => None,
+    });
+    if let Some(how) = daemon {
+        let _ = writeln!(
+            s,
+            "running (daemon) = in a background server shared with other sessions, which yo leaves alone:\n{how}"
         );
     }
     if rows.iter().any(|(_, _, w)| *w == "running (no tab)") {

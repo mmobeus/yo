@@ -7,7 +7,8 @@
 //!
 //! Before each signal it checks that the harness still lists the session
 //! with that pid, so a pid that was reused, or a session that already
-//! ended, is never signalled.
+//! ended, is never signalled. Nor is a server shared by other sessions
+//! ([`crate::harness::LiveSession::shared`]).
 
 use std::time::Duration;
 
@@ -70,7 +71,10 @@ pub fn end_session(ctx: &Ctx, id: &str, pid: u32, wait: Duration) -> Ended {
 }
 
 fn is_running(ctx: &Ctx, id: &str, pid: u32) -> bool {
-    ctx.live().iter().any(|l| l.id == id && l.pid == pid)
+    // Never a shared server's: signalling it would end every session there.
+    ctx.live()
+        .iter()
+        .any(|l| l.id == id && l.pid == pid && l.shared.is_none())
 }
 
 /// How long a session typed a quit into ([`crate::harness::QuitKeys`])
@@ -186,6 +190,18 @@ mod tests {
         // The pid now runs something that isn't claude.
         sys.add_child(30, "vim", Some("ttys009"), 20);
         assert_eq!(end_session(&c, ID, 30, Duration::ZERO), Ended::NotRunning);
+        assert!(sys.signals().is_empty());
+    }
+
+    #[test]
+    fn a_shared_daemon_is_never_signalled() {
+        let t = TempDir::new().unwrap();
+        let (_, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        fake.running(&[("c1", 40, t.path())]);
+        fake.daemon(40);
+        let c = Ctx::load(sys.clone(), t.path()).unwrap();
+        assert_eq!(end_session(&c, "c1", 40, Duration::ZERO), Ended::NotRunning);
         assert!(sys.signals().is_empty());
     }
 

@@ -370,6 +370,11 @@ pub struct LiveSession {
     /// Whether it's waiting for a prompt rather than working (Claude: its
     /// `status`). `None`: the harness doesn't say.
     pub idle: Option<bool>,
+    /// Set when `pid` is a background server that runs other sessions too
+    /// (Codex's shared daemon), with how a person deals with this one there.
+    /// yo never signals or types into such a process, and what's in its
+    /// environment (a tab, a record) isn't this session's.
+    pub shared: Option<String>,
 }
 
 /// Whether `id` looks like a session id yo can pass on: letters, digits,

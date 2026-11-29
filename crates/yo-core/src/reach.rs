@@ -36,6 +36,28 @@ pub fn plan_focus(
     rc: Option<&str>,
     message: Option<&str>,
 ) -> Plan {
+    // A session in a shared server has no tab of its own to find.
+    if let Some(how) = ctx
+        .live()
+        .into_iter()
+        .find(|l| l.pid == pid && l.shared.is_some())
+        .and_then(|l| l.shared)
+    {
+        let lost = if message.is_some_and(|m| !m.is_empty()) {
+            " (your message was not delivered)"
+        } else {
+            ""
+        };
+        return Plan {
+            notes: vec![
+                Note::Info(format!(
+                    "{label} is running in a background server shared with other sessions, which yo can't reach{lost};"
+                )),
+                Note::Detail(how),
+            ],
+            actions: Vec::new(),
+        };
+    }
     let reach = ctx.harness(harness).ok().and_then(|h| h.reach_hint(rc));
     let tty = ctx.sys.procs().tty(pid).map(|t| {
         if t.starts_with("/dev/") {
@@ -81,6 +103,8 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
 /// the runner shows, `shown`, holds neither its terminal nor its tab).
 pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: Option<&Tabs>) -> Option<u32> {
     match state_of(rec, live) {
+        // A shared server never had a tab, and isn't one to end.
+        State::Running { pid } if live.iter().any(|l| l.pid == pid && l.shared.is_some()) => None,
         State::Running { pid } if tab_of(&*ctx.sys, rec.tab(), pid, shown) == Tab::Gone => {
             Some(pid)
         }
@@ -300,6 +324,26 @@ mod tests {
                 _ => None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn a_session_in_a_shared_daemon_is_never_tabless() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        fake.running(&[("c1", 40, t.path())]);
+        // Its record holds a tab (yo launched it once) that isn't open.
+        let rec = Record {
+            session_id: Some("c1".into()),
+            harness: Some("codex".into()),
+            tab: Some("pty-A/1".into()),
+            ..entry(&t).record
+        };
+        let shown = Tabs::default();
+        // In a TUI of its own, that's a session whose tab is gone.
+        assert_eq!(tabless(&c, &rec, &c.live(), Some(&shown)), Some(40));
+        fake.daemon(40);
+        assert_eq!(tabless(&c, &rec, &c.live(), Some(&shown)), None);
     }
 
     #[test]

@@ -888,8 +888,8 @@ fn a_codex_session() {
     )));
     let l = launch(&p);
     assert_eq!(l.argv.command, "codex --search");
-    assert_eq!(l.argv.args[0], "-c");
-    assert!(l.argv.args[1].contains("Plucky Gary"));
+    assert_eq!(l.argv.args[..2], ["--no-daemon", "-c"]);
+    assert!(l.argv.args[2].contains("Plucky Gary"));
     // The brief as it is, with a report-back it can do: yo types it.
     let brief = l.argv.args.last().unwrap();
     assert!(brief.starts_with("do it When you finish"), "{brief}");

@@ -132,6 +132,8 @@ pub trait ProcessTable: Send + Sync {
     fn comm(&self, pid: u32) -> Option<String>;
     /// Its controlling terminal (`ttys003`), if it has one.
     fn tty(&self, pid: u32) -> Option<String>;
+    /// Its command line, while it's running.
+    fn command(&self, pid: u32) -> Option<String>;
     /// Its parent's pid, while it's running.
     fn ppid(&self, pid: u32) -> Option<u32>;
     /// Sends it `sig`; `false` when it couldn't (no such process, or not
@@ -295,6 +297,10 @@ impl CommandRunner for RealSys {
 impl ProcessTable for RealSys {
     fn comm(&self, pid: u32) -> Option<String> {
         ps_field(pid, "comm=")
+    }
+
+    fn command(&self, pid: u32) -> Option<String> {
+        ps_field(pid, "command=")
     }
 
     fn tty(&self, pid: u32) -> Option<String> {

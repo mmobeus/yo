@@ -673,6 +673,7 @@ mod tests {
             name: None,
             updated_at: updated,
             idle: None,
+            shared: None,
         }
     }
 

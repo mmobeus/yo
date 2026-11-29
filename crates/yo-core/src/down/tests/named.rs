@@ -860,3 +860,46 @@ fn nothing_is_typed_once_the_session_has_left_its_terminal() {
     );
     assert!(runner.typed.lock().unwrap().is_empty());
 }
+
+/// The Codex session `c1`, held by the shared daemon instead of a TUI.
+fn in_daemon(t: &T) -> Entry {
+    let e = codex(t);
+    let fake = crate::fake::FakeCodex { sys: &t.sys };
+    fake.daemon(40);
+    fake.rollout(
+        "2026/11/26",
+        "c1",
+        &t.wt(),
+        "2026-11-27T03:53:30.908Z",
+        "cli",
+        "Plucky Gary",
+    );
+    e
+}
+
+#[test]
+fn a_session_in_a_shared_daemon_is_left_running() {
+    let t = T::new();
+    let e = in_daemon(&t);
+    let shows = Shows::new(&[]);
+    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    assert!(other.shared);
+    assert_eq!(other.activity, Activity::Unknown);
+    assert!(
+        !plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { .. } | Action::QuitSession { .. })),
+        "{:?}",
+        plan.actions
+    );
+    assert!(
+        matches!(&plan.notes[..], [Note::Warn(w)] if w.contains("leaves it running")),
+        "{:?}",
+        plan.notes
+    );
+    match plan_down_named(&t.ctx(), &shows, &e, yes()) {
+        Err(Error::Refused(m)) => assert!(m.contains("shared with other sessions"), "{m}"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}

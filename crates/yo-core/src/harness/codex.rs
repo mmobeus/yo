@@ -14,6 +14,12 @@
 //!   `~/.codex/thread-writer-locks/<id>.lock`, removed when it exits (and
 //!   left, unlocked, by a crash). `lsof` names the process holding it, and
 //!   that process's directory. Codex has no status command or pid files.
+//! - **The shared daemon:** a plain `codex` runs its turns in a background
+//!   `codex app-server` that every such TUI shares. That process holds their
+//!   locks, `/quit` only disconnects (the turn goes on), and its commands get
+//!   the environment it was started with. yo passes `--no-daemon`
+//!   ([`own_server`]), and marks a session found in a daemon as
+//!   [`LiveSession::shared`].
 //! - **Inside a session:** Codex sets `CODEX_THREAD_ID` for the commands it
 //!   runs.
 //! - **The codename** goes in as developer instructions
@@ -32,9 +38,8 @@
 //!   screen before it runs. `yo setup` adds one, `SessionEnd` running
 //!   `yo _session-hook codex`, when asked. Codex fires it on `/quit` and
 //!   ctrl-d, not on a closed tab or a crash, so any `SessionEnd` is a
-//!   deliberate end. It fires only in a TUI that runs its own threads: a
-//!   `-c` override (yo always passes one) keeps the TUI off Codex's shared
-//!   daemon, where `/quit` only disconnects.
+//!   deliberate end. It fires only in a TUI that runs its own threads, as
+//!   yo's do (`--no-daemon`).
 //! - **Skills:** Codex finds a person's own in `$CODEX_HOME/skills/<name>`
 //!   (`SKILL.md`, the same frontmatter as Claude's), run as `$name`.
 //!   `yo setup` installs yo's there, rewritten for Codex: its commands run
@@ -76,6 +81,9 @@ const STATUS_LINE: &str =
 
 /// How many lines of a draft [`Harness::quit_keys`] empties.
 const CLEAR_LINES: usize = 256;
+
+/// What a person does about a session in Codex's shared daemon.
+const IN_DAEMON: &str = "`codex agents` lists it (select it, then x stops its turn)";
 
 #[derive(Debug, Default)]
 pub struct Codex;
@@ -134,7 +142,8 @@ impl Harness for Codex {
     }
 
     /// Every thread lock a `codex` process holds, with that process's
-    /// directory (else its rollout's `cwd`).
+    /// directory (else its rollout's `cwd`). One held by a daemon is marked
+    /// shared, and only its rollout says where it is.
     fn live(&self, sys: &dyn Sys) -> Vec<LiveSession> {
         let dir = codex_home(sys).join("thread-writer-locks");
         let Ok(rd) = fs::read_dir(&dir) else {
@@ -175,6 +184,7 @@ impl Harness for Codex {
                 updated_at: 0,
                 // Codex doesn't say.
                 idle: None,
+                shared: is_daemon(sys, *pid).then(|| IN_DAEMON.to_string()),
             });
         }
         if out.is_empty() {
@@ -189,9 +199,10 @@ impl Harness for Codex {
             CommandSpec::new("lsof").args(["-a", "-d", "cwd", "-F", "pn", "-p", &pids.join(",")]),
         );
         for l in &mut out {
+            // A daemon's directory is wherever it was started.
             l.cwd = cwds
                 .iter()
-                .find(|(p, _)| *p == l.pid)
+                .find(|(p, _)| *p == l.pid && l.shared.is_none())
                 .map(|(_, c)| PathBuf::from(c))
                 .or_else(|| rollout_meta(sys, &l.id).map(|m| m.cwd))
                 .unwrap_or_default();
@@ -353,11 +364,13 @@ impl Harness for Codex {
         })
     }
 
-    /// `<command> -c developer_instructions=<codename> [-m M] MESSAGE`. With
+    /// `<command> --no-daemon -c developer_instructions=<codename> [-m M]
+    /// MESSAGE`. With
     /// no brief, the message asks it to introduce itself: Codex records a
     /// session only once it has a first message.
     fn tui_command(&self, s: &SessionSpec) -> Argv {
-        let mut args = flags(s);
+        let mut args: Vec<String> = own_server(&s.command).into_iter().collect();
+        args.extend(flags(s));
         args.push(
             s.first_message
                 .clone()
@@ -373,10 +386,11 @@ impl Harness for Codex {
         }
     }
 
-    /// `<command> resume -c developer_instructions=<codename> [-m M] ID
-    /// [MESSAGE]`.
+    /// `<command> resume --no-daemon -c developer_instructions=<codename>
+    /// [-m M] ID [MESSAGE]`.
     fn resume_command(&self, id: &str, s: &SessionSpec) -> Argv {
         let mut args = vec!["resume".to_string()];
+        args.extend(own_server(&s.command));
         args.extend(flags(s));
         args.push(id.to_string());
         args.extend(s.first_message.clone().filter(|m| !m.is_empty()));
@@ -499,6 +513,27 @@ fn mentions(path: &Path, text: &str) -> bool {
         .take(32)
         .map_while(|l| l.ok())
         .any(|l| l.contains(needle))
+}
+
+/// `--no-daemon`, so the session runs in its own TUI, which yo can find,
+/// quit and end. Left out when the configured command has it already, or
+/// picks a server itself (`--remote`).
+fn own_server(command: &str) -> Option<String> {
+    let chosen = command
+        .split_whitespace()
+        .any(|w| w == "--no-daemon" || w == "--remote" || w.starts_with("--remote="));
+    (!chosen).then(|| "--no-daemon".to_string())
+}
+
+/// Whether `pid` is a Codex app server, not a TUI: it has no terminal, and
+/// runs `app-server`. (A TUI's command line can say anything, its first
+/// message included, but it has a terminal.)
+fn is_daemon(sys: &dyn Sys, pid: u32) -> bool {
+    let procs = sys.procs();
+    procs.tty(pid).is_none()
+        && procs
+            .command(pid)
+            .is_some_and(|c| c.split_whitespace().any(|w| w == "app-server"))
 }
 
 /// The flags new and resumed sessions share.

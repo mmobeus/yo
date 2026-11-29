@@ -1149,7 +1149,8 @@ fn a_codex_session_learns_its_id_and_resumes_by_it() {
     let out = yo(&sys, &api, &["--harness=codex", "--here", "-", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
-        out.out.contains(" codex -c 'developer_instructions="),
+        out.out
+            .contains(" codex --no-daemon -c 'developer_instructions="),
         "{}",
         out.out
     );
@@ -1200,7 +1201,7 @@ fn a_codex_session_learns_its_id_and_resumes_by_it() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
         out.out
-            .contains(" codex resume -c 'developer_instructions="),
+            .contains(" codex resume --no-daemon -c 'developer_instructions="),
         "{}",
         out.out
     );
@@ -1286,6 +1287,84 @@ fn adopt_inside_codex() {
     )
     .unwrap();
     assert!(rec.contains(r#""harness": "codex""#), "{rec}");
+}
+
+#[test]
+fn a_codex_session_in_the_shared_daemon_is_listed_and_not_reached_or_retitled() {
+    let (t, sys, api) = with_clone();
+    let id = "01a21b23-09e9-7f73-a7b7-d687bad4ff87";
+    let fake = yo_core::fake::FakeCodex { sys: &sys };
+    fake.running(&[(id, 40, &api)]);
+    fake.daemon(40);
+    fake.rollout(
+        "2026/11/26",
+        id,
+        &api,
+        "2026-11-27T03:53:30.908Z",
+        "cli",
+        "Plucky Gary",
+    );
+    sys.set_env("CODEX_THREAD_ID", id);
+    sys.set_env("ITERM_SESSION_ID", "w0t0p0:STARTER");
+    let out = yo(&sys, &api, &["adopt"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains("so yo can't reach or end it"),
+        "{}",
+        out.out
+    );
+    let rec = fs::read_to_string(
+        t.path()
+            .join(format!(".local/state/yo/sessions/id-{id}.json")),
+    )
+    .unwrap();
+    assert!(!rec.contains(r#""tab""#), "{rec}");
+    let out = yo(&sys, &api, &["title", "new"]);
+    assert_eq!(out.code, 1);
+    assert!(out.err.contains("which tab is its own"), "{}", out.err);
+    // Nothing above asked iTerm about the starter's tab.
+    assert!(
+        !sys.calls().iter().any(|c| c.program == "osascript"),
+        "{:?}",
+        sys.calls()
+    );
+
+    let out = yo(&sys, &api, &["sessions"]);
+    assert!(out.out.contains("\nrunning (daemon) 40 "), "{}", out.out);
+    assert!(
+        out.out
+            .contains("running (daemon) = in a background server"),
+        "{}",
+        out.out
+    );
+    let out = yo(&sys, &api, &[id, "hello"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains("your message was not delivered") && !out.out.contains("kill"),
+        "{}",
+        out.out
+    );
+    // From inside it: no tab of the environment's is closed, and nothing
+    // is ended.
+    let out = yo(&sys, &api, &["down", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains("  close no tab\n") && out.out.contains("yo leaves it running"),
+        "{}",
+        out.out
+    );
+    // From outside it, by name.
+    sys.set_env("CODEX_THREAD_ID", "");
+    let out = yo(&sys, &api, &["down", id, "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains("yo leaves it running")
+            && !out.out.contains("end its")
+            && !out.out.contains("no session id recorded"),
+        "{}",
+        out.out
+    );
+    assert!(sys.signals().is_empty());
 }
 
 /// `with_session`'s worktree, as `down` asks git about it.
