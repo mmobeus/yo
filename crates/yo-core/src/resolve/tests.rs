@@ -73,6 +73,7 @@ fn live(id: &str, pid: u32, name: Option<&str>, cwd: PathBuf) -> LiveSession {
         status: None,
         status_since: None,
         shared: None,
+        context_pct: None,
     }
 }
 

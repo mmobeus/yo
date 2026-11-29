@@ -34,7 +34,7 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
     if asking && !s.dry_run {
         for o in &offers {
             writeln!(out, "{}", o.what)?;
-            opts.hooks |= crate::run::ask_yes(&format!("Add yo's {} hook?", o.harness), false);
+            opts.hooks |= crate::run::ask_yes(&format!("Add yo's {} hooks?", o.harness), false);
         }
     }
     let p = plan(&*sys, &paths, &opts)?;
@@ -63,14 +63,14 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
         for a in &p.approve {
             writeln!(
                 out,
-                "  then    offer to open {} to approve yo's {} hook",
+                "  then    offer to open {} to approve yo's {} hooks",
                 a.command, a.harness
             )?;
         }
         for o in offers.iter().filter(|_| !opts.hooks) {
             writeln!(
                 out,
-                "    not added: yo's {} hook (setup asks at a terminal; --hooks adds it)",
+                "    not added: yo's {} hooks (setup asks at a terminal; --hooks adds them)",
                 o.harness
             )?;
         }
@@ -97,12 +97,12 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
             }
         }
         if hook_approved(&*sys, &a.harness) {
-            writeln!(out, "  ok      yo's {} hook is approved", a.harness)?;
+            writeln!(out, "  ok      yo's {} hooks are approved", a.harness)?;
         } else {
             writeln!(
                 out,
-                "yo: yo's {} hook isn't approved yet, so {} stops at its hook review until it is: \
-                 run {} and approve it there (or run yo setup again)",
+                "yo: yo's {} hooks aren't approved yet, so {} stops at its hook review until they are: \
+                 run {} and approve them there (or run yo setup again)",
                 a.harness, a.harness, a.command
             )?;
         }
@@ -167,7 +167,7 @@ fn line(t: &Tilde<'_>, step: &Step) -> String {
                 Kept::Linked => row("ok", format!("{p} (linked)")),
                 Kept::Config => row("ok", format!("{p} (your config, left alone)")),
                 Kept::Merged => row("ok", format!("{p} (already merged)")),
-                Kept::Hooked => row("ok", format!("{p} (has yo's hook)")),
+                Kept::Hooked => row("ok", format!("{p} (has yo's hooks)")),
                 Kept::Edited => row("kept", format!("{p} (changed since yo installed it)")),
                 Kept::Foreign { to } => row(
                     "kept",
@@ -212,10 +212,10 @@ fn line(t: &Tilde<'_>, step: &Step) -> String {
                     row("unmerge", format!("{p} (dropping {})", keys.join(", ")))
                 }
                 Wrote::Hook { harness } => {
-                    row("hook", format!("{p} (yo's {harness} hook; the rest kept)"))
+                    row("hook", format!("{p} (yo's {harness} hooks; the rest kept)"))
                 }
                 Wrote::Unhook { harness } => {
-                    row("unhook", format!("{p} (dropping yo's {harness} hook)"))
+                    row("unhook", format!("{p} (dropping yo's {harness} hooks)"))
                 }
             }
         }

@@ -675,6 +675,7 @@ mod tests {
             status: None,
             status_since: None,
             shared: None,
+            context_pct: None,
         }
     }
 

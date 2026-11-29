@@ -238,7 +238,7 @@ Usage:
                        List the sessions yo knows about and what each is
                        doing (alias: ls), those that need you first: needs you
                        (blocked on a question in its tab), idle, working,
-                       running (Codex doesn't say), ready to resume, ended or
+                       running (its harness doesn't say), ready to resume, ended or
                        gone. "(no tab)": still running though its tab was
                        closed; end it (kill -HUP <pid>), then yo resume it.
                        -o wide adds columns (pid, session id, branch, ...),
@@ -300,7 +300,7 @@ Usage:
                        (copies built into yo; --link links them into a yo
                        checkout instead), a starting config if there's none,
                        and yo's iTerm2 workgroup; and, when asked (or with
-                       --hooks), yo's hook in ~/.codex/hooks.json. Run it
+                       --hooks), yo's hooks in ~/.codex/hooks.json. Run it
                        again after upgrading yo. --uninstall takes them out.
   yo help              Show this help, plus the configured repos and profiles.
 

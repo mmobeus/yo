@@ -1042,9 +1042,9 @@ fn an_unapproved_codex_hook_is_warned_about() {
         r.harness = Some("codex".into());
     };
     let unapproved = |p: &Plan| {
-        p.notes
-            .iter()
-            .any(|n| matches!(n, Note::Warn(s) if s.starts_with("yo's Codex hook isn't approved")))
+        p.notes.iter().any(
+            |n| matches!(n, Note::Warn(s) if s.starts_with("yo's Codex hooks aren't approved")),
+        )
     };
     assert!(
         !unapproved(&t.plan(codex).unwrap()),

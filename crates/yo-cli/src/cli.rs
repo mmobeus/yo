@@ -327,7 +327,7 @@ pub struct Setup {
     /// Replace links that point somewhere unexpected.
     #[arg(long)]
     pub force: bool,
-    /// Add yo's ledger hook to Codex's hooks file without asking (at a
+    /// Add yo's hooks to Codex's hooks file without asking (at a
     /// terminal, setup asks).
     #[arg(long, conflicts_with = "uninstall")]
     pub hooks: bool,

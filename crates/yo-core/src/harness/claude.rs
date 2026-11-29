@@ -132,6 +132,7 @@ impl Harness for Claude {
             ledger_hooks: true,
             remote_control: true,
             models: true,
+            says_waiting: true,
         }
     }
 
@@ -737,6 +738,7 @@ fn session(d: &Value) -> Option<LiveSession> {
     let id = d["sessionId"].as_str().filter(|s| valid_session_id(s))?;
     Some(LiveSession {
         shared: None,
+        context_pct: None,
         harness: "claude".to_string(),
         id: id.to_string(),
         pid,

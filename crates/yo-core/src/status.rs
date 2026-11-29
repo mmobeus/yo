@@ -144,6 +144,7 @@ pub fn statuses(
         .iter()
         .map(|e| status(ctx, e, live, shown, now))
         .collect();
+    add_needs(ctx, &mut all, live);
     all.sort_by_key(|s| {
         let waited_since = if s.state.needs_me() {
             s.since.unwrap_or(i64::MAX)
@@ -153,6 +154,45 @@ pub fn statuses(
         (s.state.rank(), waited_since)
     });
     all
+}
+
+/// For a working session whose harness doesn't say when it waits on a
+/// person (Codex): needs you, when its hook logged that it asked for one
+/// after the session last wrote anything. An answer either way has the
+/// harness write again, which clears it. The log is read only when there's
+/// such a session.
+fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
+    let harnesses = harness::all();
+    let says = |name: &str| {
+        harnesses
+            .iter()
+            .find(|h| h.name() == name)
+            .is_none_or(|h| h.capabilities().says_waiting)
+    };
+    let ask: Vec<(&str, &str)> = all
+        .iter()
+        .filter(|s| s.state == Status::Working && !says(&s.harness))
+        .filter_map(|s| Some((s.harness.as_str(), s.session_id.as_deref()?)))
+        .collect();
+    if ask.is_empty() {
+        return;
+    }
+    let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&ask);
+    for s in all {
+        let Some(id) = &s.session_id else { continue };
+        let Some((ts, why)) = needs.get(&(s.harness.clone(), id.clone())) else {
+            continue;
+        };
+        let wrote = live
+            .iter()
+            .find(|l| l.harness == s.harness && &l.id == id)
+            .map_or(i64::MAX, |l| l.updated_at);
+        if s.state == Status::Working && *ts > wrote {
+            s.state = Status::NeedsYou;
+            s.waiting_for = Some(why.replace('_', " ")).filter(|w| !w.is_empty());
+            s.since = Some(ts.div_euclid(1000));
+        }
+    }
 }
 
 /// Asks git for each session's branch.
@@ -180,7 +220,8 @@ pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
             s.last_tool_summary = f.tool_summary.clone();
             s.last_activity = f.activity;
             s.cost_usd = f.cost_usd;
-            s.context_pct = f.context_pct;
+            // The harness's own report, where it has one, is the latest.
+            s.context_pct = s.context_pct.or(f.context_pct);
         }
     }
 }
@@ -262,7 +303,7 @@ fn status(
         last_tool_summary: None,
         last_activity: None,
         cost_usd: None,
-        context_pct: None,
+        context_pct: running.and_then(|l| l.context_pct),
     }
 }
 
@@ -300,6 +341,7 @@ mod tests {
             status,
             status_since: since,
             shared: None,
+            context_pct: None,
         }
     }
 
@@ -355,6 +397,77 @@ mod tests {
         );
         assert_eq!(got[2].waiting_for, why());
         assert_eq!(got[1].waiting_for, None);
+    }
+
+    #[test]
+    fn a_harness_that_cant_say_needs_you_from_its_hook_until_it_writes_again() {
+        use crate::events::{Event, EventKind, EventLog};
+        let (t, ctx) = ctx();
+        let codex = |name: &str| {
+            let mut e = entry(name, t.path());
+            e.record.harness = Some("codex".into());
+            e
+        };
+        let working = |name: &str, harness: &str, wrote_ms: i64| LiveSession {
+            harness: harness.into(),
+            updated_at: wrote_ms,
+            context_pct: Some(25.0),
+            ..live(name, Some(LiveStatus::Working), Some(10))
+        };
+        let log = EventLog::new(&*ctx.sys, &ctx.paths);
+        for (session, harness, ts) in [
+            ("s-asked", "codex", 5000),
+            ("s-answered", "codex", 5000),
+            ("s-claude", "claude", 5000),
+        ] {
+            log.append(&Event {
+                v: 1,
+                ts,
+                machine: MachineId("m".into()),
+                harness: Some(harness.into()),
+                session: Some(session.into()),
+                key: None,
+                kind: EventKind::NeedsInput {
+                    why: "permission_prompt".into(),
+                },
+            })
+            .unwrap();
+        }
+        let entries = [codex("asked"), codex("answered"), entry("claude", t.path())];
+        let live = [
+            working("asked", "codex", 4000),
+            // Wrote again after the prompt: answered.
+            working("answered", "codex", 6000),
+            // Claude says for itself.
+            working("claude", "claude", 4000),
+        ];
+        let got = statuses(&ctx, &entries, &live, None);
+        let rows: Vec<(&str, Status, Option<i64>, Option<&str>)> = got
+            .iter()
+            .map(|s| {
+                (
+                    s.name.as_deref().unwrap(),
+                    s.state,
+                    s.since,
+                    s.waiting_for.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "asked",
+                    Status::NeedsYou,
+                    Some(5),
+                    Some("permission prompt")
+                ),
+                ("answered", Status::Working, Some(10), None),
+                ("claude", Status::Working, Some(10), None),
+            ]
+        );
+        // Its context, from its own report.
+        assert_eq!(got[0].context_pct, Some(25.0));
     }
 
     #[test]

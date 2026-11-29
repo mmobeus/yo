@@ -200,13 +200,16 @@ opens. For a repo yo trusts, it offers to answer for you: at a terminal, yo
 asks, and on a yes it adds the repo's main clone to `~/.codex/config.toml`
 (one entry at the end; nothing else there changes).
 
-To tell `/quit` from a closed tab, Codex needs yo's hook, which only `yo setup`
-adds, and only when asked (it runs for every Codex session, yo's or not). Codex
-runs a hook only once you've approved it, so setup then offers to open Codex
-for that. With the hook, a session you quit shows as `ended`, like a Claude
-one. Without it, a quit session stays resumable, and `yo down` or `yo forget`
-removes it. Until the hook is approved, yo warns that the new tab will stop
-at Codex's hook review.
+To tell `/quit` from a closed tab, and to see when a session waits on a
+permission prompt, Codex needs yo's hooks, which only `yo setup` adds, and
+only when asked (they run for every Codex session, yo's or not, though they
+act only on yo's). Codex runs a hook only once you've approved it, so setup
+then offers to open Codex for that. With the hooks, a session you quit shows
+as `ended`, and one at a permission prompt as `needs you`, with a
+notification, like a Claude one. Without them, a quit session stays
+resumable, and `yo down` or `yo forget` removes it; `yo sessions` still shows
+whether it's working or idle. Until the hooks are approved, yo warns that the
+new tab will stop at Codex's hook review.
 
 ## 3. Coming back to sessions
 

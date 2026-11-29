@@ -43,7 +43,7 @@ pub struct SetupOpts {
     pub force: bool,
     /// Link the files into this yo checkout instead of copying them.
     pub link: Option<PathBuf>,
-    /// Add yo's ledger hook to the harnesses' own hooks files (Codex's).
+    /// Add yo's hooks to the harnesses' own hooks files (Codex's).
     /// One that's there already is kept current either way.
     pub hooks: bool,
 }
@@ -184,7 +184,7 @@ pub enum Wrote {
     Unmerged {
         keys: Vec<String>,
     },
-    /// A harness's hooks file, with yo's ledger hook (or without it).
+    /// A harness's hooks file, with yo's hooks (or without them).
     Hook {
         harness: String,
     },
@@ -328,7 +328,7 @@ pub fn hook_approved(sys: &dyn Sys, name: &str) -> bool {
         .iter()
         .filter(|h| h.name() == name)
         .filter_map(|h| h.global_hook(sys))
-        .any(|g| g.installed.as_deref() == Some(g.command.as_str()) && g.approved)
+        .any(|g| g.current && g.approved)
 }
 
 /// Whether `program --version` runs.
@@ -664,7 +664,7 @@ impl Plan<'_> {
         if g.installed.is_none() && !self.opts.hooks {
             return;
         }
-        let current = g.installed.as_deref() == Some(g.command.as_str());
+        let current = g.current;
         if current {
             p.steps.push(Step::Keep {
                 path: g.path.clone(),

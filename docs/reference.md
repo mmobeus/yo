@@ -21,7 +21,7 @@ as `--flag=value` or `--flag value`.
 | `yo [flags] [INPUT] [message]` | start a session (see [flags](#flags-for-starting-a-session)) |
 | `yo NAME ['message']` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
 | `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. Aliases `rm`, `teardown` |
-| `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. One whose harness can't say (Codex) is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it; one yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
+| `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); bare, list them |
@@ -72,11 +72,11 @@ installed has to be current (`yo setup` after upgrading).
 
 | state | meaning |
 | --- | --- |
-| `needs you` | blocked until you answer it, in its tab. Followed by what it waits for, where Claude says: `permission`, `input`, or Claude's own words (such as `dialog open`) |
+| `needs you` | blocked until you answer it, in its tab. Followed by what it waits for, where Claude says: `permission`, `input`, or Claude's own words (such as `dialog open`). A Codex session shows it at a permission prompt, with yo's hooks (see [setup](#yo-setup)) |
 | `waiting?` | a Codex session with no id yet, a while after launch: likely stopped at a prompt in its tab |
 | `idle` | done with its turn, waiting for your next prompt |
 | `working` | in a turn |
-| `running` | running, and its harness doesn't say what it's doing (Codex), or says it in a way yo doesn't know |
+| `running` | running, and its harness doesn't say what it's doing, or says it in a way yo doesn't know |
 | `ready` | not running; `resume-all` brings it back |
 | `ended` | quit with `/exit`; `yo resume` still reopens it, `resume-all` skips it |
 | `gone` | its directory is gone |
@@ -87,15 +87,21 @@ A running session's state can end in `(no tab)` (its tab was closed) or
 
 They're listed in that order, `needs you` and `waiting?` together, the
 longest waiting first. `since` is how long a session has been in its state
-(`30s`, `5m`, `2h`, `3d`), and `-` where yo doesn't know: Codex, `ready`,
-`gone` and `no-id`. `created` is how long ago it was recorded as started.
+(`30s`, `5m`, `2h`, `3d`), and `-` where yo doesn't know: `running`,
+`ready`, `gone` and `no-id`. `created` is how long ago it was recorded as started.
 
 Claude's state comes from its session files
 (`~/.claude/sessions/<pid>.json`, which it doesn't document): if they change,
-sessions show as `running`.
+sessions show as `running`. Codex's comes from the end of its rollout
+(`~/.codex/sessions/.../rollout-*.jsonl`, not documented either): a turn
+started is `working`, one done or interrupted is `idle`, and its context
+comes from there too (Codex reports no cost). A rollout yo can't make out
+leaves it `running`. Codex doesn't write a permission prompt there, so a
+Codex session shows `needs you` only with yo's `PermissionRequest` hook,
+from when the hook ran until Codex writes anything again.
 
 In JSON, `state` is `needs-you`, `waiting?`, `idle`, `working`, `running`,
-`ready`, `ended`, `gone` or `no-id`; `waitingFor` is Claude's own text;
+`ready`, `ended`, `gone` or `no-id`; `waitingFor` is Claude's own text (Codex's is `permission prompt`);
 `noTab` and `daemon` are the suffixes above; and `since`, `createdAt`,
 `updatedAt`, `endedAt` and `lastActivity` are unix seconds. `lastPrompt`,
 `lastTool` and `lastToolSummary` are as the event log keeps them, as are
@@ -185,15 +191,20 @@ again:
 - `~/.local/bin/yo`, if it's a link to a checkout's build (an old
   `install.sh`), is removed, unless it's the yo running.
 
-If Codex is installed, setup offers to add yo's ledger hook to
-`~/.codex/hooks.json`: a `SessionEnd` hook running `yo _session-hook codex`,
-beside any hooks already there (the file is backed up first). It runs for
-every Codex session, so at a terminal setup asks, and `--hooks` adds it
-without asking; otherwise it's left out. A hook that's there is kept current
-on every run, and `--uninstall` takes it out. Codex runs a hook only after
-it's approved in Codex's hook review, so setup then offers to open `codex` for
-that (`codex` itself, not `harnesses.codex.command`): at "Hooks need review", choose "Trust all and continue" (or "Review
-hooks" to trust only yo's), then `/quit`.
+If Codex is installed, setup offers to add yo's hooks to
+`~/.codex/hooks.json`, each running `yo _session-hook codex`, beside any hooks
+already there (the file is backed up first): `SessionEnd`, so a session quit
+with `/quit` shows as `ended`, and `PermissionRequest`, so one stopped at a
+permission prompt shows as `needs you` and raises a notification (unless
+`notify` is off). They run for every Codex session, but log and notify only
+for sessions in yo's ledger. So at a terminal setup asks, and `--hooks` adds
+them without asking; otherwise they're left out. Hooks that are there are
+kept current on every run (an older setup's `SessionEnd` alone gets
+`PermissionRequest` beside it), and `--uninstall` takes them out. Codex runs
+a hook only after it's approved in Codex's hook review, so setup then offers
+to open `codex` for that (`codex` itself, not `harnesses.codex.command`): at
+"Hooks need review", choose "Trust all and continue" (or "Review hooks" to
+trust only yo's two), then `/quit`.
 
 What it installed is recorded in `~/.local/state/yo/setup.json`. When a newer
 yo has different copies, every other command says to run `yo setup` again.
@@ -206,7 +217,7 @@ yo has different copies, every other command says to run `yo setup` again.
 | `--merge-settings` | also merge yo's Claude settings into `~/.claude/settings.json`, for every claude session: yo's keys win, objects merge key by key, the rest of the file stays (backed up first). With `--uninstall`, its top-level keys are taken back out |
 | `--no-iterm` | leave iTerm2's workgroups alone. Otherwise iTerm2 sees yo's workgroup (or, uninstalling, its going) after it restarts (the old workgroups are saved to `~/.config/yo/iterm-workgroups.bak-<time>.json`) |
 | `--force` | replace links that point somewhere unexpected |
-| `--hooks` | add yo's ledger hook to `~/.codex/hooks.json` without asking |
+| `--hooks` | add yo's hooks to `~/.codex/hooks.json` without asking |
 
 ### INPUT
 
@@ -415,7 +426,9 @@ What each harness gets:
 | process | the session's own `claude` | the session's own `codex`: yo passes `--no-daemon`, unless `harnesses.codex` has it or `--remote`. See "Codex's shared daemon" below |
 | trust | a worktree of a trusted repo is pre-trusted | Codex asks once per repo (its main clone), and its worktrees inherit that. For a worktree of a trusted repo it hasn't trusted, yo asks at a terminal and on a yes adds the clone to `~/.codex/config.toml`; otherwise it warns that Codex will ask in the tab |
 | running or not | `~/.claude/sessions` | the thread lock a running `codex` holds (`~/.codex/thread-writer-locks`), found with `lsof` |
-| quit deliberately | `/exit` marks it ended | with yo's hook (`yo setup` adds it, when asked, and Codex approves it), `/quit` and ctrl-d mark it ended. Without it, a quit session stays ready, so `resume-all` brings it back |
+| quit deliberately | `/exit` marks it ended | with yo's hooks (`yo setup` adds them, when asked, and Codex approves them), `/quit` and ctrl-d mark it ended. Without them, a quit session stays ready, so `resume-all` brings it back |
+| working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook |
+| usage | cost and context, from yo's status line | context, from its rollout; no cost |
 | messages | typed into its tab; a stopped one is resumed with it | the same (`codex resume ID MESSAGE`) |
 | status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden |
 | `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in |
