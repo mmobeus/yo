@@ -10,7 +10,7 @@ use yo_core::plan::{Action, BranchSpec, Note, Plan, Report};
 use yo_core::registry::Mode;
 use yo_core::runner::Tabs;
 use yo_core::runner::{LaunchSpec, Launched};
-use yo_core::status::{Filter, SessionStatus, Status, add_branches, add_focus, statuses};
+use yo_core::status::{Filter, Listing, SessionStatus, Status, Want, statuses};
 
 use crate::cli::{Column, Output, Sessions};
 
@@ -98,33 +98,21 @@ pub fn config_show(ctx: &Ctx) -> String {
     s
 }
 
-/// `yo sessions`: one row per record, those needing you first, then what
-/// the states shown mean. Or every field, as JSON.
-pub fn sessions(
-    ctx: &Ctx,
-    entries: &[Entry],
-    live: &[LiveSession],
-    shown: Option<&Tabs>,
-    args: &Sessions,
-) -> serde_json::Result<String> {
-    let filter = Filter {
-        needs_me: args.needs_me,
-        repo: args.repo.clone(),
-        harness: args.harness.clone(),
-    };
-    let mut rows = statuses(ctx, entries, live, shown);
-    rows.retain(|s| filter.keeps(s));
-    let columns: &[Column] = match args.output {
+/// The columns `yo sessions` shows for `args`.
+fn columns(args: &Sessions) -> &[Column] {
+    match args.output {
         _ if !args.columns.is_empty() => &args.columns,
         Some(Output::Wide) => WIDE,
         _ if args.watch => WATCH,
         _ => DEFAULT,
-    };
-    // git is asked only when a branch is wanted.
-    if args.output == Some(Output::Json) || columns.contains(&Column::Branch) {
-        add_branches(ctx, &mut rows);
     }
-    // Nor is the event log read unless something from it is.
+}
+
+/// What `yo sessions` asks the core for, given `args`: git only when a
+/// branch is shown, the event log only when something from it is.
+pub fn want(args: &Sessions) -> Want {
+    let json = args.output == Some(Output::Json);
+    let columns = columns(args);
     let focus = [
         Column::Activity,
         Column::Cost,
@@ -132,13 +120,26 @@ pub fn sessions(
         Column::Tool,
         Column::Prompt,
     ];
-    if args.output == Some(Output::Json) || columns.iter().any(|c| focus.contains(c)) {
-        add_focus(ctx, &mut rows);
+    Want {
+        from: args.from.clone(),
+        filter: Filter {
+            needs_me: args.needs_me,
+            repo: args.repo.clone(),
+            harness: args.harness.clone(),
+        },
+        branches: json || columns.contains(&Column::Branch),
+        focus: json || columns.iter().any(|c| focus.contains(c)),
     }
+}
+
+/// `yo sessions`: one row per record, those needing you first, then what
+/// the states shown mean. Or every field, as JSON.
+pub fn sessions(ctx: &Ctx, listing: &Listing, args: &Sessions) -> serde_json::Result<String> {
+    let rows = &listing.rows;
     if args.output == Some(Output::Json) {
-        return Ok(serde_json::to_string_pretty(&rows)? + "\n");
+        return Ok(serde_json::to_string_pretty(rows)? + "\n");
     }
-    if entries.is_empty() {
+    if listing.records == 0 {
         return Ok(format!(
             "no sessions in the ledger ({})\n",
             ctx.ledger().dir().display()
@@ -151,10 +152,10 @@ pub fn sessions(
             "no sessions match\n".to_string()
         });
     }
-    let mut s = table(&rows, columns, ctx.sys.unix_now());
+    let mut s = table(rows, columns(args), ctx.sys.unix_now());
     // Asked for by column, or redrawn: just the table.
     if args.columns.is_empty() && !args.watch {
-        legend(&mut s, &rows);
+        legend(&mut s, rows);
     }
     Ok(s)
 }

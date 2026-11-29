@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use yo_core::Ctx;
 use yo_core::create::{CreateRequest, plan_create, unplaced};
-use yo_core::events::EventLog;
 use yo_core::ledger::State;
 use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
@@ -18,6 +17,7 @@ use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
 use yo_core::runner::iterm::{Iterm, Retype};
 use yo_core::runner::terminal_rows;
 use yo_core::runner::{DryLaunch, Runner, Tabs, WindowChoice};
+use yo_core::status::Lister;
 use yo_core::sys::Sys;
 
 use crate::cli::{Cli, Command, ConfigCmd, Output, Sessions, Up, Window};
@@ -114,7 +114,8 @@ fn go(
             return Ok(i32::from(!typed));
         }
         Some(Command::Sessions(s)) if s.watch => {
-            return watch(&loaded(sys, cwd, false)?, s, out);
+            // Each look learns the ids itself.
+            return watch(&Ctx::load(sys, cwd)?, s, out);
         }
         Some(Command::Sweep(s)) => {
             return teardown::sweep(&loaded(sys, cwd, !s.apply)?, s, cwd, out, err);
@@ -125,7 +126,12 @@ fn go(
     let Some(name) = read_only(cli.command.as_ref()) else {
         return Ok(0);
     };
-    let ctx = loaded(sys, cwd, false)?;
+    // A listing learns the ids itself.
+    let ctx = if matches!(name, ReadOnly::Sessions(_)) {
+        Ctx::load(sys, cwd)?
+    } else {
+        loaded(sys, cwd, false)?
+    };
     let text = match name {
         ReadOnly::Help => render::help(&ctx),
         ReadOnly::ConfigShow => render::config_show(&ctx),
@@ -134,21 +140,12 @@ fn go(
             if let Some(h) = &args.harness {
                 ctx.harness(h)?;
             }
-            let live = ctx.live();
-            // Adopt live sessions first, as bash does; a ledger problem
-            // doesn't stop the listing.
-            if let Ok(adopted) = ctx.ledger().sync(&ctx.sync_clones(), &live) {
-                for a in adopted {
-                    writeln!(err, "adopted {} ({}) from a live session", a.name, a.id)?;
-                }
+            // Adopts live sessions first, as bash does.
+            let listing = Lister::new().look(&ctx, &*runner(&ctx), &render::want(args));
+            for a in &listing.adopted {
+                writeln!(err, "adopted {} ({}) from a live session", a.name, a.id)?;
             }
-            // Old days go even when no hook has run since.
-            EventLog::new(&*ctx.sys, &ctx.paths).prune();
-            let all = match &args.from {
-                Some(f) => yo_core::session::started_from(&ctx, f),
-                None => ctx.ledger().all(),
-            };
-            render::sessions(&ctx, &all, &live, shown(&ctx, &live).as_ref(), args)?
+            render::sessions(&ctx, &listing, args)?
         }
     };
     out.write_all(text.as_bytes())?;
@@ -157,9 +154,6 @@ fn go(
 
 /// How often `sessions --watch` looks again.
 const EVERY: Duration = Duration::from_secs(2);
-/// Every how many looks it asks the runner for its tabs again, which takes
-/// longer than the rest; also asked when what's running changes.
-const TABS_EVERY: u32 = 5;
 
 /// `yo sessions --watch`: the list, redrawn in place until ctrl-c (or until
 /// it can't be written).
@@ -177,25 +171,14 @@ fn watch(
     if let Some(h) = &args.harness {
         ctx.harness(h)?;
     }
-    EventLog::new(&*ctx.sys, &ctx.paths).prune();
     out.write_all(render::CLEAR.as_bytes())?;
-    let mut tabs = None;
-    let mut pids = Vec::new();
-    for tick in 0u32.. {
-        ctx.learn_ids();
-        let live = ctx.live();
+    let runner = runner(ctx);
+    let want = render::want(args);
+    let mut lister = Lister::new();
+    loop {
         // Adopted without saying so: a note would be drawn over.
-        let _ = ctx.ledger().sync(&ctx.sync_clones(), &live);
-        let now: Vec<u32> = live.iter().map(|l| l.pid).collect();
-        if tick % TABS_EVERY == 0 || now != pids {
-            tabs = shown(ctx, &live);
-            pids = now;
-        }
-        let all = match &args.from {
-            Some(f) => yo_core::session::started_from(ctx, f),
-            None => ctx.ledger().all(),
-        };
-        let text = render::sessions(ctx, &all, &live, tabs.as_ref(), args)?;
+        let listing = lister.look(ctx, &*runner, &want);
+        let text = render::sessions(ctx, &listing, args)?;
         let frame = render::frame(&text, terminal_rows(&*ctx.sys));
         if out
             .write_all(frame.as_bytes())

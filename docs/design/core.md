@@ -1145,6 +1145,16 @@ don't set Claude's state: its session files already say. Step 3 has
 `needs_input` set it for a harness that can't say it's waiting (Codex); see
 below.
 
+The rows are gathered in one place (#96): `status::Lister`, a small
+synchronous refresher. Each `look` learns reported ids, adopts live sessions
+(returning what it adopted, for the caller to say or not), reads the records
+(or `--from`'s), and builds, filters and fills the rows, asking git and the
+event log only when its `Want` says to. It keeps the runner's tabs between
+looks, asking again every fifth look or when the live pids change, and
+prunes old event days on its first look. `yo sessions` is one look;
+`--watch` (and the TUI, in phase 4) look again in a loop, and `yo-cli` keeps
+only the columns, the drawing and the sleep.
+
 ```rust
 pub struct SessionStatus {
     pub r#ref: SessionRef,
