@@ -7,11 +7,12 @@ use crate::Ctx;
 use crate::events::EventLog;
 use crate::git::current_branch;
 use crate::harness::{self, LiveSession, LiveStatus};
-use crate::ledger::{Entry, State, state_of, waiting};
+use crate::ledger::{Adopted, Entry, State, state_of, waiting};
 use crate::machine::MachineId;
 use crate::reach::tabless;
 use crate::registry::Mode;
-use crate::runner::{RunnerKind, Tabs};
+use crate::runner::{Runner, RunnerKind, Tabs};
+use crate::session::started_from;
 
 /// A session's state, as `yo sessions` lists it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -127,6 +128,94 @@ impl Filter {
                 .as_ref()
                 .is_none_or(|r| s.repo.as_ref() == Some(r))
             && self.harness.as_ref().is_none_or(|h| &s.harness == h)
+    }
+}
+
+/// What a listing reads: which records, which rows of them, and whether
+/// to ask git and the event log (each only when what's shown needs it).
+#[derive(Clone, Debug, Default)]
+pub struct Want {
+    /// Only the sessions this one started (`--from`).
+    pub from: Option<String>,
+    pub filter: Filter,
+    /// Each row's branch, from git.
+    pub branches: bool,
+    /// Each row's last prompt, tool, activity and usage, from the event log.
+    pub focus: bool,
+}
+
+/// One look at the sessions.
+#[derive(Debug, Default)]
+pub struct Listing {
+    /// The rows [`Want`] keeps, ordered as [`statuses`] orders them.
+    pub rows: Vec<SessionStatus>,
+    /// How many records there were before the filter: none, and the
+    /// ledger (or `--from`) has nothing to list.
+    pub records: usize,
+    /// The live sessions this look recorded, for the caller to say so or not.
+    pub adopted: Vec<Adopted>,
+}
+
+/// Every how many looks the runner is asked for its tabs again, which takes
+/// longer than the rest; also asked when what's running changes.
+const TABS_EVERY: u32 = 5;
+
+/// Gathers the sessions' rows, look after look, for `yo sessions` (one
+/// look), `--watch` and the TUI (many): learns the ids harnesses have
+/// reported, records live sessions the ledger hasn't, and keeps the
+/// runner's tabs between looks.
+#[derive(Debug, Default)]
+pub struct Lister {
+    looks: u32,
+    tabs: Option<Tabs>,
+    pids: Vec<u32>,
+}
+
+impl Lister {
+    pub fn new() -> Lister {
+        Lister::default()
+    }
+
+    /// Looks again. A ledger that can't be written doesn't stop it.
+    pub fn look(&mut self, ctx: &Ctx, runner: &dyn Runner, want: &Want) -> Listing {
+        ctx.learn_ids();
+        let live = ctx.live();
+        let adopted = ctx
+            .ledger()
+            .sync(&ctx.sync_clones(), &live)
+            .unwrap_or_default();
+        if self.looks == 0 {
+            // Old days go even when no hook has run since.
+            EventLog::new(&*ctx.sys, &ctx.paths).prune();
+        }
+        let pids: Vec<u32> = live.iter().map(|l| l.pid).collect();
+        if self.looks.is_multiple_of(TABS_EVERY) || pids != self.pids {
+            // Not asked when nothing runs.
+            self.tabs = if live.is_empty() {
+                None
+            } else {
+                runner.tabs(&*ctx.sys)
+            };
+            self.pids = pids;
+        }
+        self.looks = self.looks.wrapping_add(1);
+        let entries = match &want.from {
+            Some(f) => started_from(ctx, f),
+            None => ctx.ledger().all(),
+        };
+        let mut rows = statuses(ctx, &entries, &live, self.tabs.as_ref());
+        rows.retain(|s| want.filter.keeps(s));
+        if want.branches {
+            add_branches(ctx, &mut rows);
+        }
+        if want.focus {
+            add_focus(ctx, &mut rows);
+        }
+        Listing {
+            rows,
+            records: entries.len(),
+            adopted,
+        }
     }
 }
 
@@ -512,5 +601,108 @@ mod tests {
             ..Filter::default()
         };
         assert_eq!(names(claude), ["a"]);
+    }
+
+    /// Counts how often it's asked for its tabs.
+    #[derive(Default)]
+    struct Counting(std::cell::Cell<u32>);
+
+    impl Runner for Counting {
+        fn kind(&self) -> RunnerKind {
+            RunnerKind::Iterm
+        }
+        fn launch(
+            &self,
+            _: &dyn crate::sys::Sys,
+            _: &crate::runner::LaunchSpec,
+        ) -> crate::Result<crate::runner::Launched> {
+            unreachable!()
+        }
+        fn focus(
+            &self,
+            _: &dyn crate::sys::Sys,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> crate::Result<crate::runner::Focused> {
+            unreachable!()
+        }
+        fn close_own_tab(&self, _: &dyn crate::sys::Sys, _: &str, _: Option<&str>) -> bool {
+            unreachable!()
+        }
+        fn close_tab(&self, _: &dyn crate::sys::Sys, _: &str) -> bool {
+            unreachable!()
+        }
+        fn tabs(&self, _: &dyn crate::sys::Sys) -> Option<Tabs> {
+            self.0.set(self.0.get() + 1);
+            Some(Tabs::default())
+        }
+    }
+
+    /// A Claude session running as `pid`, recorded or not.
+    fn run_claude(t: &TempDir, sys: &FakeSys, pid: u32, name: &str) {
+        let sessions = t.path().join(".claude/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join(format!("{pid}.json")),
+            format!(r#"{{"pid": {pid}, "sessionId": "s-{name}", "cwd": "/w/{name}"}}"#),
+        )
+        .unwrap();
+        sys.add_process(pid, "claude", None);
+    }
+
+    #[test]
+    fn a_lister_asks_for_tabs_every_fifth_look_or_when_what_runs_changes() {
+        let t = TempDir::new().unwrap();
+        fs::create_dir_all(t.path().join(".config/yo")).unwrap();
+        fs::write(t.path().join(".config/yo/config.json"), "{}").unwrap();
+        let sys = Arc::new(FakeSys::new(t.path()));
+        let ctx = Ctx::load(sys.clone(), t.path()).unwrap();
+        let runner = Counting::default();
+        let mut lister = Lister::new();
+        let want = Want::default();
+        // Nothing runs: not asked, and nothing to list.
+        let got = lister.look(&ctx, &runner, &want);
+        assert_eq!((runner.0.get(), got.records, got.rows.len()), (0, 0, 0));
+        run_claude(&t, &sys, 41, "a");
+        // What runs changed.
+        lister.look(&ctx, &runner, &want);
+        assert_eq!(runner.0.get(), 1);
+        for _ in 2..5 {
+            lister.look(&ctx, &runner, &want);
+        }
+        assert_eq!(runner.0.get(), 1);
+        // The fifth look after the first.
+        lister.look(&ctx, &runner, &want);
+        assert_eq!(runner.0.get(), 2);
+        lister.look(&ctx, &runner, &want);
+        assert_eq!(runner.0.get(), 2);
+        run_claude(&t, &sys, 42, "b");
+        lister.look(&ctx, &runner, &want);
+        assert_eq!(runner.0.get(), 3);
+    }
+
+    #[test]
+    fn a_listing_keeps_what_its_filter_keeps_and_counts_every_record() {
+        let (t, ctx) = ctx();
+        let ledger = t.path().join(".local/state/yo/sessions");
+        fs::create_dir_all(&ledger).unwrap();
+        for (name, repo) in [("a", "api"), ("b", "web")] {
+            fs::write(
+                ledger.join(format!("{name}.json")),
+                format!(r#"{{"worktree": "/w/{name}", "sessionId": "s-{name}", "name": "{name}", "repo": "{repo}"}}"#),
+            )
+            .unwrap();
+        }
+        let want = Want {
+            filter: Filter {
+                repo: Some("web".into()),
+                ..Filter::default()
+            },
+            ..Want::default()
+        };
+        let got = Lister::new().look(&ctx, &Counting::default(), &want);
+        let names: Vec<_> = got.rows.iter().filter_map(|s| s.name.as_deref()).collect();
+        assert_eq!((names, got.records), (vec!["b"], 2));
     }
 }

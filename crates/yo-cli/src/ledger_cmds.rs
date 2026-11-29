@@ -10,8 +10,9 @@ use yo_core::plan::execute;
 use yo_core::reach::{ResumeOpts, await_tabless, ensure_guest, plan_resume, tabless};
 use yo_core::runner::iterm::Iterm;
 use yo_core::session::{self, Found, classify};
+use yo_core::status::Lister;
 
-use crate::cli::{Adopt, Resume, ResumeAll};
+use crate::cli::{Adopt, Resume, ResumeAll, Sessions};
 use crate::render;
 use crate::run::{runner, say, shown, window};
 
@@ -54,11 +55,13 @@ fn sync(ctx: &Ctx, out: &mut dyn Write) {
 /// directory; with no query, lists them.
 pub fn resume(ctx: &mut Ctx, r: &Resume, cwd: &Path, out: &mut dyn Write) -> Res {
     let Some(q) = &r.query else {
-        sync(ctx, out);
-        let live = ctx.live();
-        let all = ctx.ledger().all();
-        let shown = shown(ctx, &live);
-        let table = render::sessions(ctx, &all, &live, shown.as_ref(), &Default::default())?;
+        // The same listing as `yo sessions` (so it prunes old event days too).
+        let args = Sessions::default();
+        let listing = Lister::new().look(ctx, &*runner(ctx), &render::want(&args));
+        for a in &listing.adopted {
+            writeln!(out, "adopted {} ({}) from a live session", a.name, a.id)?;
+        }
+        let table = render::sessions(ctx, &listing, &args)?;
         out.write_all(table.as_bytes())?;
         return Ok(0);
     };
