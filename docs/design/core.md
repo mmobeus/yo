@@ -482,8 +482,13 @@ Neither `sync` nor `adopt` replaces a record whose own session is still
 running: `sync` skips the newcomer, and `adopt` refuses, naming the session
 that holds it. A record whose session isn't running is replaced as before.
 Launches can't collide: a worktree launch refuses a worktree path that
-exists, and one in place is keyed by an id yo made up (#66). The ledger hook
-started without `YO_SESSION_KEY` still matches by directory (#72).
+exists, and one in place is keyed by an id yo made up (#66).
+
+The ledger hook has no such check. Claude's is only in the settings layer of
+sessions yo launches, which also get `YO_SESSION_KEY`, so a `claude` started by
+hand runs no hook (`yo setup --merge-settings` doesn't add one), and Codex gets
+no start hook. A `claude` that does run it without the key, say one handed that
+layer by hand, still matches by directory and takes the record (#72).
 
 **Session ids known late.** yo picks a Claude session's id before launching it
 (`--session-id`), which is how the ledger knows a session before it has
