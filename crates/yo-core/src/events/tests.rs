@@ -456,3 +456,63 @@ fn codex_s_hooks_act_only_on_yo_s_sessions() {
         (&json!("c1"), &json!("session_end"), &json!("other"))
     );
 }
+
+#[test]
+fn a_codex_end_gives_a_record_its_id_only_from_its_launch() {
+    let (t, sys, paths) = sandbox();
+    let dir = t.path().join("w");
+    fs::create_dir_all(&dir).unwrap();
+    let ledger = Ledger::new(sys.clone(), paths.clone());
+    let put = |key: &str, codename: Option<&str>| {
+        let mut e = crate::ledger::Entry {
+            key: Key(key.into()),
+            record: Record {
+                worktree: dir.clone(),
+                harness: Some("codex".into()),
+                codename: codename.map(str::to_string),
+                created_at: Some(NOW as i64 - 60),
+                ..Record::default()
+            },
+        };
+        ledger.write(&mut e).unwrap();
+    };
+    put("k", Some("Plucky Gary"));
+    put("old", None);
+    let fake = crate::fake::FakeCodex { sys: &sys };
+    let at = "2026-11-29T11:59:30.000Z";
+    fake.rollout("2026/11/29", "nested", &dir, at, "exec", "");
+    fake.rollout("2026/11/29", "c1", &dir, at, "cli", "Plucky Gary");
+    let end = |id: &str| {
+        hook(
+            sys.clone(),
+            Some("codex"),
+            &format!(r#"{{"hook_event_name":"SessionEnd","session_id":"{id}","reason":"exit"}}"#),
+        );
+    };
+    let get = |key: &str| {
+        let r = ledger
+            .all()
+            .into_iter()
+            .find(|e| e.key.0 == key)
+            .unwrap()
+            .record;
+        (r.session_id, r.ended_at.is_some())
+    };
+
+    // A `codex exec` run inside the session has its key, but isn't the
+    // launch's session: the record keeps waiting for its own.
+    sys.set_env("YO_SESSION_KEY", "k");
+    end("nested");
+    assert_eq!(get("k"), (None, false));
+    // Nor is a session Codex has no rollout of.
+    end("c9");
+    assert_eq!(get("k"), (None, false));
+    // Its own end: it takes the id, and has ended.
+    end("c1");
+    assert_eq!(get("k"), (Some("c1".into()), true));
+
+    // A record with no codename has nothing to tie an end to.
+    sys.set_env("YO_SESSION_KEY", "old");
+    end("c1");
+    assert_eq!(get("old"), (None, false));
+}
