@@ -2165,6 +2165,38 @@ fn down_name_quits_a_codex_session_through_its_tab() {
     assert!(!out.out.contains("end its"), "{}", out.out);
     assert!(!typed());
 
+    // Its rollout says what it's doing: still quit by typing, saying so.
+    let rollout = yo_core::fake::FakeCodex { sys: &sys }.rollout(
+        "2026/11/28",
+        "01a222b8-402c-7bf3-9011-65c9a371cf98",
+        &wt,
+        "2026-11-28T15:13:50.000Z",
+        "cli",
+        "Plucky Gary",
+    );
+    let out = yo(&sys, &api, &["down", "feat", "--dry-run"]);
+    assert!(
+        out.out.contains(
+            "  quit its codex session (pid 40) with /quit, typed into its tab (STILL WORKING)\n"
+        ),
+        "{}",
+        out.out
+    );
+    let mut text = fs::read_to_string(&rollout).unwrap();
+    text.push_str(
+        r#"{"timestamp":"2026-11-28T15:14:00Z","type":"event_msg","payload":{"type":"task_complete"}}"#,
+    );
+    text.push('\n');
+    fs::write(&rollout, text).unwrap();
+    let out = yo(&sys, &api, &["down", "feat", "--dry-run"]);
+    assert!(
+        out.out
+            .contains("  quit its codex session (pid 40) with /quit, typed into its tab (idle)\n"),
+        "{}",
+        out.out
+    );
+    fs::remove_file(&rollout).unwrap();
+
     // Typed, but this fake Codex never exits: refused, nothing torn down.
     let keys = yo_core::harness::codex::Codex.quit_keys().unwrap();
     sys.answer_ok(

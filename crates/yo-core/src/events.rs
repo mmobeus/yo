@@ -212,7 +212,7 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         // Looked up before the ledger changes, for the notification.
         let rec = logged
             .as_ref()
-            .and_then(|(session, _)| yo_record(&sys, &paths, session));
+            .and_then(|(session, _)| yo_record(&sys, &paths, session, h.hooks_every_session()));
         if let Some(ev) = ledger {
             Ledger::new(sys.clone(), paths.clone()).hook(&ev);
         }
@@ -233,14 +233,22 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
 }
 
 /// The ledger record of the session the hook runs for: the one
-/// `YO_SESSION_KEY` names, else the one with id `session`.
-fn yo_record(sys: &Arc<dyn Sys>, paths: &Paths, session: &str) -> Option<crate::ledger::Record> {
+/// `YO_SESSION_KEY` names, else the one with id `session`. With `strict`,
+/// for a harness whose hooks run for every session, the record the key
+/// names counts only while it has no other session's id: another session
+/// started inside a yo session (a `codex exec`) inherits its key.
+fn yo_record(
+    sys: &Arc<dyn Sys>,
+    paths: &Paths,
+    session: &str,
+    strict: bool,
+) -> Option<crate::ledger::Record> {
     let key = sys.env_nonempty("YO_SESSION_KEY");
     Ledger::new(sys.clone(), paths.clone())
         .all()
         .into_iter()
         .find(|e| match &key {
-            Some(k) => &e.key.0 == k,
+            Some(k) => &e.key.0 == k && (!strict || e.record.id().is_none_or(|id| id == session)),
             None => e.record.id() == Some(session),
         })
         .map(|e| e.record)

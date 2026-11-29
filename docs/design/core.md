@@ -707,8 +707,9 @@ pub struct SessionSpec {
   - **Hooks:** Codex has them (`SessionStart`, `SessionEnd` and a dozen
     more, in `hooks.json` or `config.toml`), but each must be approved
     before it runs. An approval is kept in `config.toml` as
-    `hooks.state."<file>:session_end:<group>:<index>".trusted_hash`, keyed
-    by the hook's place in its file. The hash isn't one yo can reproduce,
+    `hooks.state."<file>:<event>:<group>:<index>".trusted_hash` (the event
+    in snake case, `session_end`, `permission_request`), keyed by the hook's
+    place in its file. The hash isn't one yo can reproduce,
     so yo never writes an approval. A hook given with `-c` still needs one.
     `--dangerously-bypass-hook-trust` runs hooks without approval, but it
     does that for every hook in the session, a repo's own included, so yo
@@ -719,16 +720,18 @@ pub struct SessionSpec {
     deliberate end. The rollouts and thread locks don't show the
     difference. It fires only in a TUI that runs its own threads, not
     through the shared daemon (below).
-    So yo's hook is opt-in: `yo setup` asks at a terminal (or takes
-    `--hooks`), adds a `SessionEnd` hook running `yo _session-hook codex` to
-    `~/.codex/hooks.json` (yo's entry keeps its place, so its approval
-    holds), then offers to open `codex` to approve it. With the hook in
-    but not approved, a launch warns that the tab will stop at the review.
-    The hook runs for every Codex session, yo's or not, so it's only an
-    end: it matches a record by id, or the record `YO_SESSION_KEY` names
-    (where it also records the id, for a session quit before yo learned
-    it). There's no `SessionStart` hook, which would match records by
-    directory.
+    So yo's hooks are opt-in: `yo setup` asks at a terminal (or takes
+    `--hooks`), adds a `SessionEnd` hook and (from phase 3, step 3) a
+    `PermissionRequest` one, both running `yo _session-hook codex`, to
+    `~/.codex/hooks.json` (yo's entries keep their places, so their
+    approvals hold), then offers to open `codex` to approve them. With a
+    hook in but not approved, a launch warns that the tab will stop at the
+    review. The hooks run for every Codex session, yo's or not, so the end
+    matches a record by id, or the record `YO_SESSION_KEY` names (where it
+    also records the id, for a session quit before yo learned it), and
+    events are logged only for a session in the ledger (see "Session
+    status", step 3). There's no `SessionStart` hook, which would match
+    records by directory.
   - **Names:** no `--name`; `/rename` only. **The codename** goes in as
     `-c developer_instructions=...`, leaving the first message as it is.
   - **The status line:** Codex doesn't run Claude's `statusline.sh`, but
@@ -788,9 +791,10 @@ pub struct SessionSpec {
   needed`, `dialog open`, ...) and `statusUpdatedAt`, which `claude agents
   --json` passes through for interactive sessions (2.1.332), so yo reads the
   files it already reads rather than running it. The format is undocumented:
-  anything missing or new reads as not saying. A harness with nothing
-  (Codex) leaves a running session plain `running`, which the status model
-  treats as normal.
+  anything missing or new reads as not saying, which leaves a running
+  session plain `running`, which the status model treats as normal. Codex's
+  is the end of its rollout (`Working`, `Idle`), from phase 3, step 3; it
+  has no `Waiting`, which comes from its hook (see "Session status").
 
 ## Runners
 
@@ -883,16 +887,20 @@ pub struct LaunchSpec {
   terminal shown nowhere and the tab has a pane that could be its hidden
   peer (no yo title, as a workgroup's CLI has none, or its own). Whether a
   session is still working comes from its harness (Claude's session files
-  say `idle` or `busy`; Codex says nothing). One whose harness can't say
-  is quit first the way a person would (#75): the harness gives the keys
+  say `idle` or `busy`; Codex's rollout says working or idle, from phase 3,
+  step 3, and one yo can't make out says nothing). A Codex session is quit
+  first the way a person would (#75), idle or working, and so is one whose
+  harness can't say: the harness gives the keys
   (`Harness::quit_keys`: Codex's empty its input box with ctrl-k and
   ctrl-u, never ctrl-c, then type `/quit`), and the runner types them into
   its terminal without bringing the tab forward (`Runner::type_line`), but
   only where its confirmed tab shows that terminal. Then yo waits for it
   to exit. Signals kill Codex without restoring the terminal; `/quit`
   restores it. The quit is planned first, so if it can't be reached or
-  doesn't exit, nothing has been torn down: `--yes` refuses, saying why;
-  asked, yo ends it as before. A session in Codex's shared daemon is
+  doesn't exit, nothing has been torn down: for one that can't say, `--yes`
+  refuses, saying why, and asked, yo ends it as before; one known to be idle
+  is ended instead, and one known to be working is refused with `--yes`, as
+  a Claude one is. A session in Codex's shared daemon is
   neither quit nor ended (see "Harnesses"). A worktree is
   held by any session running in it, even one whose id the record doesn't
   have (as sweep keeps it). A worktree yo's own session runs in is
@@ -1121,8 +1129,9 @@ fuller shape below (what events add to state) isn't built.
 Step 2 added the focus from the event log, flat like the rest: `lastPrompt`,
 `lastTool`, `lastToolSummary` and `lastActivity`, then `costUsd` and
 `contextPct`, read by `add_focus`. Events
-don't set Claude's state: its session files already say. `needs_input` and
-`idle` are logged for a harness that can't say (Codex, in step 3).
+don't set Claude's state: its session files already say. Step 3 has
+`needs_input` set it for a harness that can't say it's waiting (Codex); see
+below.
 
 ```rust
 pub struct SessionStatus {

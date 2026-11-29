@@ -436,4 +436,23 @@ fn codex_s_hooks_act_only_on_yo_s_sessions() {
         r#"{"hook_event_name":"Stop","session_id":"c1"}"#,
     );
     assert_eq!(lines(&paths).len(), 1);
+
+    // Another Codex session started inside this one (a `codex exec`) has
+    // its key, but not its id: not yo's.
+    sys.set_env("YO_SESSION_KEY", "k");
+    hook(sys.clone(), Some("codex"), &CODEX_ASKS.replace("c1", "c2"));
+    assert_eq!(lines(&paths).len(), 1);
+    assert_eq!(notifications(&sys).len(), 1);
+
+    // Its own end is logged.
+    hook(
+        sys.clone(),
+        Some("codex"),
+        r#"{"hook_event_name":"SessionEnd","session_id":"c1","reason":"other"}"#,
+    );
+    let got = lines(&paths);
+    assert_eq!(
+        (&got[1]["session"], &got[1]["kind"], &got[1]["reason"]),
+        (&json!("c1"), &json!("session_end"), &json!("other"))
+    );
 }
