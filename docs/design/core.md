@@ -480,8 +480,9 @@ path, so a second session running in the same worktree (a test session
 started there, a `yo adopt` from another tab) would otherwise take it over.
 Neither `sync` nor `adopt` replaces a record whose own session is still
 running: `sync` skips the newcomer, and `adopt` refuses, naming the session
-that holds it. A record whose session isn't running is replaced as before.
-Launches can't collide: a worktree launch refuses a worktree path that
+that holds it. A record whose session isn't running is replaced as before, and
+takes the new session's `harness` with its id, so `resume` runs the tool the id
+belongs to (#81). Launches can't collide: a worktree launch refuses a worktree path that
 exists, and one in place is keyed by an id yo made up (#66).
 
 The ledger hook has no such check. Claude's is only in the settings layer of

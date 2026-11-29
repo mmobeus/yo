@@ -426,6 +426,8 @@ impl Ledger {
                 if rec.id() != Some(l.id.as_str()) || rec.ended_at.is_some_and(|t| t != 0) {
                     let mut e = Entry { key, record: rec };
                     e.record.session_id = Some(l.id.clone());
+                    // The id is only the session's own harness's (#81).
+                    e.record.harness = Some(l.harness.clone());
                     e.record.ended_at = None;
                     self.write(&mut e)?;
                     recs.insert(e.key, e.record);
@@ -1030,6 +1032,35 @@ mod tests {
         );
         let rx = t.get("dev__a-worktrees__x");
         assert_eq!(rx.session_id.as_deref(), Some("sb"));
+    }
+
+    #[test]
+    fn sync_takeover_records_the_new_sessions_harness() {
+        let t = setup();
+        let x = t.worktree("dev/a-worktrees/x");
+        let clones = [SyncClone {
+            path: t.home.join("dev/a"),
+            repo: "a".into(),
+            title_prefix: String::new(),
+            profile: None,
+        }];
+        // A record without a harness is Claude's.
+        t.put(
+            "dev__a-worktrees__x",
+            Record {
+                worktree: x.clone(),
+                session_id: Some("sa".into()),
+                ..Record::default()
+            },
+        );
+        for (harness, id) in [("codex", "sb"), ("claude", "sc")] {
+            let mut other = live(id, 2, &x, 9);
+            other.harness = harness.into();
+            t.ledger.sync(&clones, &[other]).unwrap();
+            let rx = t.get("dev__a-worktrees__x");
+            assert_eq!(rx.session_id.as_deref(), Some(id));
+            assert_eq!(rx.harness.as_deref(), Some(harness));
+        }
     }
 
     #[test]
