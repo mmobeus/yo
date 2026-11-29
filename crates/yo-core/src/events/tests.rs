@@ -177,6 +177,28 @@ fn every_status_line_run_is_logged_and_the_latest_shown() {
     assert_eq!(f.activity, None);
 }
 
+#[test]
+fn usage_written_out_of_order_keeps_the_latest() {
+    let (_t, sys, paths) = sandbox();
+    sys.set_env("YO_SESSION_KEY", "k");
+    let run = |cost: &str, pct: &str| {
+        usage(
+            &*sys,
+            &format!(
+                r#"{{"session_id":"s","cost":{{"total_cost_usd":{cost}}},"context_window":{{"used_percentage":{pct}}}}}"#
+            ),
+        );
+    };
+    // The later run is written first, then an earlier one lands after it.
+    sys.set_now(NOW + 5);
+    run("0.5", "20");
+    sys.set_now(NOW);
+    run("0.25", "10");
+    let focus = EventLog::new(&*sys, &paths).focus(&[("claude", "s")]);
+    let f = &focus[&("claude".to_string(), "s".to_string())];
+    assert_eq!((f.cost_usd, f.context_pct), (Some(0.5), Some(20.0)));
+}
+
 fn notifications(sys: &FakeSys) -> Vec<Vec<String>> {
     sys.calls()
         .into_iter()
@@ -482,6 +504,7 @@ fn a_codex_end_gives_a_record_its_id_only_from_its_launch() {
     let at = "2026-11-29T11:59:30.000Z";
     fake.rollout("2026/11/29", "nested", &dir, at, "exec", "");
     fake.rollout("2026/11/29", "c1", &dir, at, "cli", "Plucky Gary");
+    fake.rollout("2026/11/29", "other", &dir, at, "cli", "Jolly Hen");
     let end = |id: &str| {
         hook(
             sys.clone(),
@@ -503,6 +526,9 @@ fn a_codex_end_gives_a_record_its_id_only_from_its_launch() {
     // launch's session: the record keeps waiting for its own.
     sys.set_env("YO_SESSION_KEY", "k");
     end("nested");
+    assert_eq!(get("k"), (None, false));
+    // Nor is a launch's session under another codename.
+    end("other");
     assert_eq!(get("k"), (None, false));
     // Nor is a session Codex has no rollout of.
     end("c9");

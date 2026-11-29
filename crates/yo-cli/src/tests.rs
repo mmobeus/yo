@@ -378,6 +378,10 @@ fn sessions_as_json() {
     let (_t, sys, home) = live_states();
     let wt = home.join("src/api-worktrees/ask").display().to_string();
     sys.answer_ok("git", &["-C", &wt, "branch", "--show-current"], "feat/ask");
+    yo_core::events::usage(
+        &*sys,
+        r#"{"session_id": "s-ask", "cost": {"total_cost_usd": 1.234}, "context_window": {"used_percentage": 37}}"#,
+    );
     let out = yo(&sys, &home, &["sessions", "-o", "json"]);
     assert_eq!(out.code, 0, "{}", out.err);
     let all: serde_json::Value = serde_json::from_str(&out.out).unwrap();
@@ -399,6 +403,8 @@ fn sessions_as_json() {
     assert_eq!(ask["branch"], "feat/ask");
     assert_eq!(ask["mode"], "worktree");
     assert_eq!(ask["noTab"], false);
+    assert_eq!(ask["costUsd"], 1.234);
+    assert_eq!(ask["contextPct"], 37.0);
     // Every field is there, known or not.
     assert!(ask.as_object().unwrap().contains_key("codename"));
 
