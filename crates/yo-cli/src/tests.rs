@@ -347,6 +347,8 @@ fn sessions_columns_and_filters() {
             "STARTED-BY",
             "CREATED",
             "ACTIVITY",
+            "COST",
+            "CONTEXT",
             "TOOL",
             "PROMPT"
         ]
@@ -464,6 +466,89 @@ fn sessions_deletes_old_event_days_with_no_hook_running() {
     assert_eq!(yo(&sys, t.path(), &["sessions"]).code, 0);
     assert!(!events.join("2026-11-15.jsonl").exists());
     assert!(events.join("2026-11-16.jsonl").exists());
+}
+
+/// Takes `frames` writes after the screen is cleared, then fails, which is
+/// what ends `--watch`.
+struct Screen {
+    frames: usize,
+    seen: Vec<u8>,
+}
+
+impl std::io::Write for Screen {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if b.starts_with(b"\x1b[H\x1b[?7l") {
+            if self.frames == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.frames -= 1;
+        }
+        self.seen.extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn watch(sys: &Arc<FakeSys>, cwd: &Path, args: &[&str], frames: usize) -> (i32, String, String) {
+    let cli = Cli::try_parse_from(std::iter::once("yo").chain(args.iter().copied())).unwrap();
+    let mut out = Screen {
+        frames,
+        seen: Vec::new(),
+    };
+    let mut err = Vec::new();
+    let code = run(&cli, sys.clone(), cwd, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out.seen).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+#[test]
+fn watch_redraws_with_focus_and_usage_until_it_cant_write() {
+    let (_t, sys, home) = live_states();
+    sys.set_interactive();
+    yo_core::events::usage(
+        &*sys,
+        r#"{"session_id": "s-ask", "cost": {"total_cost_usd": 1.234}, "context_window": {"used_percentage": 37}}"#,
+    );
+    yo_core::events::hook(
+        sys.clone(),
+        None,
+        r#"{"hook_event_name": "PostToolUse", "session_id": "s-ask", "tool_name": "Bash", "tool_input": {"command": "ls"}}"#,
+    );
+    let (code, seen, err) = watch(&sys, &home, &["sessions", "--watch", "--needs-me"], 2);
+    assert_eq!(code, 0, "{err}");
+    let frame = "\x1b[H\x1b[?7l\
+        STATE                  NAME  REPO  HARNESS  SINCE  COST   CONTEXT  TOOL      TITLE\x1b[K\n\
+        needs you: permission  ask   api   claude   2m     $1.23  37%      Bash: ls  T ask\x1b[K\n\
+        \x1b[J\x1b[?7h";
+    assert_eq!(seen, format!("\x1b[H\x1b[2J{frame}{frame}"));
+    assert_eq!(sys.slept(), [std::time::Duration::from_secs(2); 2]);
+}
+
+#[test]
+fn watch_fits_the_terminal_and_needs_one() {
+    let (_t, sys, home) = live_states();
+    let (code, seen, err) = watch(&sys, &home, &["sessions", "--watch"], 1);
+    assert_eq!((code, seen.as_str()), (1, ""));
+    assert_eq!(err, "yo: --watch needs a terminal\n");
+
+    sys.set_interactive();
+    let (code, _, err) = watch(&sys, &home, &["sessions", "--watch", "-ojson"], 1);
+    assert_eq!(code, 1);
+    assert!(err.contains("-o json"), "{err}");
+
+    // Five lines (a header and four sessions) on a four-row terminal.
+    sys.answer_ok("stty", &["-f", "/dev/tty", "size"], "4 80\n");
+    let (_, seen, _) = watch(&sys, &home, &["sessions", "--watch", "--columns=name"], 1);
+    assert_eq!(
+        seen,
+        "\x1b[H\x1b[2J\x1b[H\x1b[?7lNAME\x1b[K\nask\x1b[K\n… 3 more lines\x1b[K\n\x1b[J\x1b[?7h"
+    );
 }
 
 #[test]

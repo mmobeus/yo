@@ -1,6 +1,13 @@
 #!/bin/bash
 input=$(cat)
 
+# Hand the input to yo for its event log (cost and context), beside the line
+# rather than holding it up. yo's settings layer sets YO_BIN, so only in
+# sessions yo launched.
+if [ -n "${YO_BIN:-}" ] && [ -x "$YO_BIN" ]; then
+  printf '%s' "$input" | "$YO_BIN" _usage >/dev/null 2>&1 &
+fi
+
 MODEL=$(echo "$input" | jq -r '.model.display_name')
 DIR=$(echo "$input" | jq -r '.workspace.current_dir')
 SESSION_ID=$(echo "$input" | jq -r '.session_id // empty')

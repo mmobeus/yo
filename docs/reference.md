@@ -50,17 +50,25 @@ as `--flag=value` or `--flag value`.
 | `-o wide` | more columns |
 | `-o json` | every field of every session listed, as a JSON array (`[]` when there are none) |
 | `--columns=a,b,c` | exactly these columns, in this order, with no notes under the table. Not with `-o` |
+| `--watch` | keep showing them, redrawn in place every 2 seconds, until ctrl-c ([watching](#watching)) |
 
 The columns are `state`, `name`, `repo`, `harness`, `since` and `title`;
 `-o wide` adds `pid`, `session-id`, `codename`, `agent`, `branch`,
-`started-by` (`--from`), `created`, `activity`, `tool` and `prompt`. Under
-the table, yo says what the states shown mean.
+`started-by` (`--from`), `created`, `activity`, `cost`, `context`, `tool`
+and `prompt`. Under the table, yo says what the states shown mean.
 
 `activity` is how long ago the session last did something, `tool` the last
 tool it used and what for, and `prompt` the last prompt it was given; the
-table cuts the last two to 50 characters. They come from the
-[event log](#the-event-log), so only Claude sessions that yo launched or
-resumed since it began keeping one have them; the rest show `-`.
+table cuts the last two to 50 characters. `cost` is what the session has
+spent so far, in US dollars, and `context` how full its context is: Claude
+Code's own figures, the cost an estimate at list price and not your bill.
+Resuming a session carries its total on.
+
+All five come from the [event log](#the-event-log), so only Claude sessions
+that yo launched or resumed since it began keeping one have them; the rest
+show `-`. `cost` and `context` also need yo's status line: a profile's or
+your own `statusLine` in the settings layer replaces it, and the one
+installed has to be current (`yo setup` after upgrading).
 
 | state | meaning |
 | --- | --- |
@@ -90,12 +98,25 @@ In JSON, `state` is `needs-you`, `waiting?`, `idle`, `working`, `running`,
 `ready`, `ended`, `gone` or `no-id`; `waitingFor` is Claude's own text;
 `noTab` and `daemon` are the suffixes above; and `since`, `createdAt`,
 `updatedAt`, `endedAt` and `lastActivity` are unix seconds. `lastPrompt`,
-`lastTool` and `lastToolSummary` are as the event log keeps them. A field yo
-doesn't know is `null`.
+`lastTool` and `lastToolSummary` are as the event log keeps them, as are
+`costUsd` and `contextPct`. A field yo doesn't know is `null`.
 
 Only sessions in the ledger are listed. A running session in a worktree of a
 registered clone is recorded when you list; one started by hand elsewhere
 appears after `yo adopt`.
+
+#### Watching
+
+`yo sessions --watch` redraws the list every 2 seconds until ctrl-c. It needs
+a terminal, and can't be used with `-o json`. Unless `-o wide` or `--columns`
+says otherwise, it shows `state`, `name`, `repo`, `harness`, `since`, `cost`,
+`context`, `tool` and `title`, with no notes underneath. Lines are cut at the
+terminal's edge, and a list taller than the terminal ends in how many more
+lines there are; those needing you are at the top. The filters work as usual.
+It asks iTerm which tabs are open every 10 seconds, or when what's running
+changes, so `(no tab)` can lag by that much. Like `yo sessions`, it records
+running sessions it finds in a registered clone's worktrees, without saying
+so.
 
 ### The event log
 
@@ -107,6 +128,12 @@ JSON-lines file per day (UTC): a start or end, a prompt, a tool used, a
 request for you (a permission prompt or a question) or a turn done. Tool
 calls by subagents, and Claude Code's own background-task notices, are left
 out.
+
+yo's status line (`statusline.sh`) also hands its input to `yo _usage`, which
+adds the session's cost and context use: a line each time Claude Code runs the
+status line, about one or two per response. It finds yo through `YO_BIN`,
+which the settings layer sets, so a Claude session yo didn't launch logs
+nothing.
 
 **What it holds.** Prompt text and a summary of each tool call (its
 description, else its command, file, pattern or address), each cut to 200
@@ -395,6 +422,7 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | `YO_DRY_LAUNCH=1` | print the tab title, directory and harness command instead of opening iTerm (the ledger is still written) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | move yo's config and state |
 | `YO_SESSION_KEY` | set by yo on the harness it launches: the session's ledger record |
+| `YO_BIN` | set by yo's settings layer in a Claude session: the yo its status line hands usage to |
 
 ## Files and locations
 

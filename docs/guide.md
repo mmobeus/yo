@@ -115,15 +115,16 @@ working                cleanup  app   claude   20s    cleanup
 forward), and `idle` has finished its turn. `-o wide` shows more, `-o json`
 everything; see [`yo sessions`](reference.md#yo-sessions).
 
-To see what each was last doing:
+To keep an eye on them, leave this running in a tab:
 
 ```sh
-yo sessions --columns=state,name,activity,tool,prompt
+yo sessions --watch       # state, cost, context and last tool, until ctrl-c
 ```
 
-That comes from an event log yo keeps for Claude sessions, which holds the
-start of your prompts and tool calls for 14 days; to keep the text out of it,
-see [the event log](reference.md#the-event-log).
+What each was last doing and has used comes from an event log yo keeps for
+Claude sessions (`--columns=state,name,activity,cost,prompt` picks among it).
+It holds the start of your prompts and tool calls for 14 days; to keep the
+text out of it, see [the event log](reference.md#the-event-log).
 
 That's the whole basic loop: `yo <name> '<what to do>'`, work, `yo down`.
 
@@ -482,7 +483,8 @@ commands that start that way (it keeps the answer in `~/.codex/rules`);
 `yo down` asks every time, because it removes a worktree.
 
 The statusline shows the model, the session's Claude name (📡, what you'd
-give `--from` or `yo NAME`), the branch, context used, cost and time.
+give `--from` or `yo NAME`), the branch, context used, cost and time. In a session yo
+launched, it also hands the cost and context to yo, for `yo sessions`.
 
 A Codex session gets Codex's own status line, set to something close: the
 model and its reasoning effort, the directory, the branch, context used and

@@ -104,6 +104,10 @@ pub struct SessionStatus {
     pub last_tool_summary: Option<String>,
     /// Its latest event (unix seconds).
     pub last_activity: Option<i64>,
+    /// Spent so far (US dollars, the harness's estimate).
+    pub cost_usd: Option<f64>,
+    /// How full its context is.
+    pub context_pct: Option<f32>,
 }
 
 /// Which sessions to list.
@@ -160,8 +164,8 @@ pub fn add_branches(ctx: &Ctx, all: &mut [SessionStatus]) {
     }
 }
 
-/// Reads each session's last prompt, last tool and latest activity from
-/// the event log.
+/// Reads each session's last prompt, last tool, latest activity and usage
+/// from the event log.
 pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
     let ids: Vec<(&str, &str)> = all
         .iter()
@@ -175,6 +179,8 @@ pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
             s.last_tool = f.tool.clone();
             s.last_tool_summary = f.tool_summary.clone();
             s.last_activity = f.activity;
+            s.cost_usd = f.cost_usd;
+            s.context_pct = f.context_pct;
         }
     }
 }
@@ -255,6 +261,8 @@ fn status(
         last_tool: None,
         last_tool_summary: None,
         last_activity: None,
+        cost_usd: None,
+        context_pct: None,
     }
 }
 

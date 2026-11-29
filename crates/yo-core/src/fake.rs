@@ -30,6 +30,7 @@ pub struct FakeSys {
     commands: FakeCommands,
     procs: FakeProcs,
     slept: Mutex<Vec<Duration>>,
+    interactive: Mutex<bool>,
 }
 
 impl FakeSys {
@@ -42,10 +43,16 @@ impl FakeSys {
             env: Mutex::new(BTreeMap::new()),
             home: home.into(),
             hostname: "fakehost".to_string(),
+            interactive: Mutex::new(false),
             commands: FakeCommands::default(),
             procs: FakeProcs::default(),
             slept: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Puts yo at a terminal (it isn't by default).
+    pub fn set_interactive(&self) {
+        *lock(&self.interactive) = true;
     }
 
     pub fn set_now(&self, secs: u64) {
@@ -190,6 +197,10 @@ impl Sys for FakeSys {
 
     fn hostname(&self) -> String {
         self.hostname.clone()
+    }
+
+    fn interactive(&self) -> bool {
+        *lock(&self.interactive)
     }
 
     fn exe(&self) -> PathBuf {

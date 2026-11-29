@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::harness::Argv;
 use crate::ledger::Key;
-use crate::sys::Sys;
+use crate::sys::{CommandSpec, Sys};
 
 pub mod iterm;
 
@@ -255,6 +255,18 @@ impl Runner for DryLaunch {
     fn ends_sessions(&self) -> bool {
         false
     }
+}
+
+/// How many lines the terminal yo is on shows, if it can be asked.
+pub fn terminal_rows(sys: &dyn Sys) -> Option<usize> {
+    let spec = CommandSpec::new("stty").args(["-f", "/dev/tty", "size"]);
+    let out = sys.cmd().run(&spec).ok().filter(|o| o.success())?;
+    out.text()
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
 }
 
 #[cfg(test)]

@@ -146,6 +146,38 @@ fn text_can_be_turned_off_and_is_off_when_the_config_cant_be_read() {
 }
 
 #[test]
+fn every_status_line_run_is_logged_and_the_latest_shown() {
+    let (_t, sys, paths) = sandbox();
+    sys.set_env("YO_SESSION_KEY", "k");
+    let run = |cost: &str, pct: &str| {
+        usage(
+            &*sys,
+            &format!(
+                r#"{{"session_id":"s","cost":{{"total_cost_usd":{cost}}},"context_window":{{"used_percentage":{pct}}}}}"#
+            ),
+        );
+    };
+    run("0.25", "10");
+    run("0.25", "10");
+    sys.set_now(NOW + 5);
+    run("0.5", "null");
+    usage(&*sys, "{broken");
+    let got = lines(&paths);
+    assert_eq!(got.len(), 3);
+    assert_eq!(got[0]["kind"], "usage");
+    assert_eq!(got[0]["cost_usd"], 0.25);
+    assert_eq!(got[0]["context_pct"], 10.0);
+    assert_eq!(got[0]["key"], "k");
+    assert_eq!(got[2]["context_pct"], Value::Null);
+    let focus = EventLog::new(&*sys, &paths).focus(&[("claude", "s")]);
+    let f = &focus[&("claude".to_string(), "s".to_string())];
+    // A context it didn't say this time keeps the last one, and usage
+    // alone isn't activity.
+    assert_eq!((f.cost_usd, f.context_pct), (Some(0.5), Some(10.0)));
+    assert_eq!(f.activity, None);
+}
+
+#[test]
 fn bad_payloads_log_nothing() {
     let (_t, sys, paths) = sandbox();
     for p in [

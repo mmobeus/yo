@@ -15,19 +15,32 @@ mod teardown;
 #[cfg(test)]
 mod tests;
 
+/// Stdin, as far as a payload goes: a tool's whole output comes with its
+/// hook, hence the size.
+fn payload() -> String {
+    let mut payload = String::new();
+    let _ = std::io::Read::read_to_string(
+        &mut std::io::Read::take(std::io::stdin().lock(), 64 << 20),
+        &mut payload,
+    );
+    payload
+}
+
 fn main() {
     let cli = cli::Cli::parse();
-    if let Some(cli::Command::Hook { harness }) = &cli.command {
-        // The payload is on stdin. Never fails, and prints nothing (Claude
-        // would hand it to the model): a hook must not get in a session's
-        // way. A tool's whole output comes with its hook, hence the size.
-        let mut payload = String::new();
-        let _ = std::io::Read::read_to_string(
-            &mut std::io::Read::take(std::io::stdin().lock(), 64 << 20),
-            &mut payload,
-        );
-        yo_core::events::hook(Arc::new(RealSys), harness.as_deref(), &payload);
-        return;
+    // A hook's or a status line's payload is on stdin. Neither ever fails,
+    // or prints anything (Claude would hand a hook's output to the model):
+    // they must not get in a session's way.
+    match &cli.command {
+        Some(cli::Command::Hook { harness }) => {
+            yo_core::events::hook(Arc::new(RealSys), harness.as_deref(), &payload());
+            return;
+        }
+        Some(cli::Command::Usage) => {
+            yo_core::events::usage(&RealSys, &payload());
+            return;
+        }
+        _ => {}
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
     let code = run::run(
