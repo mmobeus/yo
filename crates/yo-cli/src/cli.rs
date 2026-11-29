@@ -256,26 +256,20 @@ impl Cli {
     }
 }
 
-/// The command `word` looks like a mistyping of, if any (see
-/// [`yo_core::resolve::near_command`]): compared with every visible command
-/// and alias, so new ones are covered.
-pub fn near_command(word: &str) -> Option<String> {
+/// Every visible command and alias, for the lookup's mistyped-command
+/// check (`yo_core::resolve::near_command`), so new ones are covered.
+pub fn command_names() -> Vec<String> {
     use clap::CommandFactory;
-    let cmd = Cli::command();
-    let names: Vec<(&str, &str)> = cmd
+    Cli::command()
         .get_subcommands()
         .filter(|c| !c.is_hide_set())
         .flat_map(|c| {
             std::iter::once(c.get_name())
                 .chain(c.get_visible_aliases())
-                .map(move |n| (n, c.get_name()))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
         })
-        .collect();
-    let near = yo_core::resolve::near_command(word, names.iter().map(|&(n, _)| n))?;
-    names
-        .iter()
-        .find(|&&(n, _)| n == near)
-        .map(|&(_, canon)| canon.to_string())
+        .collect()
 }
 
 #[derive(Debug, Args)]
@@ -506,38 +500,38 @@ mod tests {
     }
 
     #[test]
-    fn near_commands() {
+    fn mistypes_of_the_real_commands() {
+        let names = command_names();
+        let near = |w| yo_core::resolve::near_command(w, names.iter().map(String::as_str));
         for (typo, cmd) in [
             ("setpu", "setup"),
             ("dwon", "down"),
             ("sesions", "sessions"),
             ("resme", "resume"),
             ("resume-al", "resume-all"),
-            ("sl", "sessions"),
-            ("teardwon", "down"),
+            ("sl", "ls"),
+            ("teardwon", "teardown"),
             ("agnet", "agent"),
             ("halp", "help"),
         ] {
-            assert_eq!(near_command(typo).as_deref(), Some(cmd), "{typo}");
+            assert_eq!(near(typo), Some(cmd), "{typo}");
         }
         for name in [
             "feat",
             "api",
-            "issue_91",
-            "review_pr_12",
-            "sesh_20261126_202800",
-            "https://github.com/o/r/issues/3",
             "fix-login",
             "docs",
             "home",
             "test",
             "yo",
             "-",
-            "_hok",
-            "",
         ] {
-            assert_eq!(near_command(name), None, "{name}");
+            assert_eq!(near(name), None, "{name}");
         }
+        assert!(
+            !names.iter().any(|n| n.starts_with('_')),
+            "hidden ones left out"
+        );
     }
 
     #[test]

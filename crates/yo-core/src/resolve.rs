@@ -24,6 +24,10 @@ pub enum Resolved {
     Ledger(Box<Entry>, State),
     /// NAME's home: a repo keyed `NAME-home`, or whose clone is named that.
     Home { repo: String, target: HomeTarget },
+    /// Nothing matched and there's no flag, but NAME looks like a mistyping
+    /// of `command` (see [`near_command`]): refuse rather than start a
+    /// session named that. `yo -- NAME` counts as a flag.
+    NearCommand { name: String, command: String },
 }
 
 /// The session `yo NAME` reaches in a home repo's clone.
@@ -47,13 +51,15 @@ pub struct Ambiguous {
 }
 
 /// `args` are the positional arguments; `has_flags` whether any flag was
-/// given (which always means create).
+/// given (which always means create); `commands` the CLI's command names
+/// and aliases, for [`Resolved::NearCommand`].
 pub fn resolve(
     reg: &Registry,
     entries: &[Entry],
     live: &[LiveSession],
     args: &[String],
     has_flags: bool,
+    commands: &[&str],
 ) -> Result<Resolved, Ambiguous> {
     let (Some(name), 1..=2) = (args.first(), args.len()) else {
         return Ok(Resolved::New);
@@ -123,6 +129,12 @@ pub fn resolve(
         return Ok(Resolved::Home {
             target: home_target(&dir, entries, live),
             repo,
+        });
+    }
+    if let Some(command) = near_command(name, commands.iter().copied()) {
+        return Ok(Resolved::NearCommand {
+            name: name.clone(),
+            command: command.to_string(),
         });
     }
     Ok(Resolved::New)

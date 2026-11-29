@@ -566,21 +566,22 @@ pub enum Resolved {
     Live(LiveSession),                      // by the harness's own name for it
     Ledger(Box<Entry>, State),              // by yo name, id, 8+ prefix; running, ready or ended
     Home { repo: String, target: HomeTarget }, // NAME-home: running, else live there, else latest ready, else new in place
+    NearCommand { name: String, command: String }, // nothing matched, no flag, and NAME looks like a mistyped command
 }
 
 pub fn resolve(reg: &Registry, entries: &[Entry], live: &[LiveSession],
-               args: &[String], has_flags: bool) -> Result<Resolved, Ambiguous>;
+               args: &[String], has_flags: bool, commands: &[&str]) -> Result<Resolved, Ambiguous>;
 ```
 
 Today this order is spread over `main`, `cmd_reach` and `cmd_home_reach`.
 Having it in one function, tested case by case, is one of the main things the
 port buys.
 
-A `New` with no flags whose NAME looks like a mistyped command (`yo setpu`)
-is refused before anything is created. The rule is `resolve::near_command`,
-pure over a list of commands; the CLI hands it clap's visible commands and
-aliases, since only it knows them. `yo -- NAME` counts as a flag, so it
-always creates.
+Where the lookup would end in `New` with no flags and NAME looks like a
+mistyped command (`yo setpu`, by `near_command`), it returns `NearCommand`
+instead, and the CLI refuses with the command it looks like. The CLI passes
+clap's visible commands and aliases as `commands`, since only it knows
+them. `yo -- NAME` counts as a flag, so it always creates.
 
 ## Harnesses
 

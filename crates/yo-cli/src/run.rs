@@ -274,12 +274,23 @@ fn up(
         message: message.clone(),
         ..ResumeOpts::default()
     };
-    let found = resolve(&ctx.registry, &entries, &live, &up.args, has_flags(up))
-        .map_err(|a| ambiguous(&ctx, &a))?;
+    let commands = crate::cli::command_names();
+    let found = resolve(
+        &ctx.registry,
+        &entries,
+        &live,
+        &up.args,
+        has_flags(up),
+        &commands.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+    .map_err(|a| ambiguous(&ctx, &a))?;
     let (plan, ready) = match found {
-        Resolved::New => {
-            refuse_near_command(&ctx, up)?;
-            return create(up, &mut ctx, cwd, out);
+        Resolved::New => return create(up, &mut ctx, cwd, out),
+        Resolved::NearCommand { name, command } => {
+            return Err(format!(
+                "'{name}' looks like `yo {command}`. To start a session named {name}, use `yo -- {name}`"
+            )
+            .into());
         }
         Resolved::Agent(n) => {
             let a = crate::cli::Agent {
@@ -371,25 +382,6 @@ fn up(
         }
     };
     run_plan(&ctx, &plan, up.dry_run, ready, out)
-}
-
-/// `yo NAME` where NAME is nothing yo knows and looks like a mistyped
-/// command (`yo setpu`) refuses rather than start a session named that. It
-/// doesn't ask: agents and scripts run yo. `yo -- NAME`, or any flag, still
-/// starts one.
-fn refuse_near_command(ctx: &Ctx, up: &Up) -> Result<(), String> {
-    let Some(name) = up.args.first() else {
-        return Ok(());
-    };
-    if has_flags(up) || ctx.registry.repo(name).is_some() || ctx.registry.profile(name).is_some() {
-        return Ok(());
-    }
-    match crate::cli::near_command(name) {
-        Some(cmd) => Err(format!(
-            "'{name}' looks like `yo {cmd}`. To start a session named {name}, use `yo -- {name}`"
-        )),
-        None => Ok(()),
-    }
 }
 
 /// `yo agent [NAME] [MESSAGE]`: lists the agents, or starts or reaches one's

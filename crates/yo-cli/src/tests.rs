@@ -688,6 +688,23 @@ fn a_mistyped_command_starts_nothing_and_dashes_start_it_anyway() {
 }
 
 #[test]
+fn a_repo_keyed_near_a_command_is_still_a_repo() {
+    let (t, sys, api) = with_clone();
+    fs::write(
+        t.path().join(".config/yo/config.json"),
+        format!(
+            r#"{{"repos": {{"dwon": {{"path": "{}"}}}}}}"#,
+            api.display()
+        ),
+    )
+    .unwrap();
+    let out = yo(&sys, t.path(), &["--dry-run", "dwon", "feat"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(!out.err.contains("looks like"), "{}", out.err);
+    assert!(out.out.contains("--name feat "), "{}", out.out);
+}
+
+#[test]
 fn create_with_a_dry_launch() {
     let (_t, sys, api) = with_clone();
     sys.set_env("YO_DRY_LAUNCH", "1");
