@@ -196,6 +196,49 @@ fn a_live_session_without_a_cwd_from_lsof_takes_its_rollouts() {
 }
 
 #[test]
+fn a_live_sessions_focus_is_the_end_of_its_rollout() {
+    let t = TempDir::new().unwrap();
+    let sys = FakeSys::new(t.path());
+    let fake = FakeCodex { sys: &sys };
+    fake.running(&[("aaa", 10, Path::new("/w/a"))]);
+    let r = fake.rollout(
+        "2026/11/29",
+        "aaa",
+        Path::new("/w/a"),
+        "2026-11-29T17:01:00.000Z",
+        "cli",
+        "Plucky Gary",
+    );
+    let done = |ts: &str, item: &str| {
+        format!(
+            r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"item_completed","thread_id":"t","turn_id":"u","item":{item}}}}}"#
+        )
+    };
+    let more = [
+        done(
+            "2026-11-29T17:01:30Z",
+            r#"{"type":"UserMessage","id":"1","content":[{"type":"text","text":"fix the bug","text_elements":[]}]}"#,
+        ),
+        done(
+            "2026-11-29T17:02:01.5Z",
+            r#"{"type":"FileChange","id":"2","changes":{"/w/a/src/lib.rs":{"type":"update","unified_diff":"@@"}},"status":"completed"}"#,
+        ),
+    ];
+    let mut f = std::fs::OpenOptions::new().append(true).open(&r).unwrap();
+    std::io::Write::write_all(&mut f, (more.join("\n") + "\n").as_bytes()).unwrap();
+
+    let l = Codex.live(&sys).remove(0);
+    assert_eq!(l.cwd, PathBuf::from("/w/a"));
+    assert_eq!(l.focus.prompt.as_deref(), Some("fix the bug"));
+    assert_eq!(l.focus.tool.as_deref(), Some("apply_patch"));
+    // Relative to where the session runs, not the rollout's own paths.
+    assert_eq!(l.focus.tool_summary.as_deref(), Some("src/lib.rs"));
+    // Unix seconds, from the rollout's last write (in milliseconds).
+    assert_eq!(l.focus.activity, Some(1_795_971_721));
+    assert_eq!(l.updated_at, 1_795_971_721_500);
+}
+
+#[test]
 fn where_a_session_ran_is_in_its_rollout() {
     let t = TempDir::new().unwrap();
     let sys = FakeSys::new(t.path());
