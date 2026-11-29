@@ -691,7 +691,9 @@ pub struct SessionSpec {
     adopted) is marked shared (`LiveSession::shared`: its lock's holder has
     no terminal and runs `app-server`). yo never signals that process or
     types into it, takes its directory from the rollout, ignores the
-    inherited `ITERM_SESSION_ID` and `YO_SESSION_KEY` inside it, lists it as
+    inherited `ITERM_SESSION_ID` and `YO_SESSION_KEY` inside it (and takes
+    the daemon thread as its own session even when the environment names
+    another, like the Claude session the daemon was started from), lists it as
     `running (daemon)`, and on `down` says the session is left running
     (`codex agents` stops its turn). `down NAME --yes` and `--children`
     leave it alone. Interrupting it over the daemon's protocol

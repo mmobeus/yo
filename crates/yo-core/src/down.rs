@@ -28,7 +28,8 @@
 //! `yo down --children`.
 //!
 //! A session in a server shared with others ([`LiveSession::shared`]) is
-//! never ended: `down` says it's left running, and `--yes` refuses it.
+//! never ended: `down` says it's left running and goes on. `down NAME
+//! --yes` refuses it, and `--children` skips it.
 
 use std::path::{Path, PathBuf};
 

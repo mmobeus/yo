@@ -327,6 +327,26 @@ mod tests {
     }
 
     #[test]
+    fn a_session_in_a_shared_daemon_is_never_tabless() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        fake.running(&[("c1", 40, t.path())]);
+        // Its record holds a tab (yo launched it once) that isn't open.
+        let rec = Record {
+            session_id: Some("c1".into()),
+            harness: Some("codex".into()),
+            tab: Some("pty-A/1".into()),
+            ..entry(&t).record
+        };
+        let shown = Tabs::default();
+        // In a TUI of its own, that's a session whose tab is gone.
+        assert_eq!(tabless(&c, &rec, &c.live(), Some(&shown)), Some(40));
+        fake.daemon(40);
+        assert_eq!(tabless(&c, &rec, &c.live(), Some(&shown)), None);
+    }
+
+    #[test]
     fn a_session_resumes_on_the_harness_it_started_on() {
         let t = TempDir::new().unwrap();
         let (c, _) = ctx(&t);

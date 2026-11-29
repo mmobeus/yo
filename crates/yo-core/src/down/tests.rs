@@ -747,6 +747,17 @@ fn from_inside_a_shared_daemon_nothing_of_the_environments_is_touched() {
     t.sys.set_env("ITERM_SESSION_ID", "w0t0p0:STARTER");
     t.sys.set_env("YO_SESSION_KEY", "id-other");
     t.sys.set_env("CODEX_THREAD_ID", "c1");
+    // A daemon started from inside a Claude session hands that on too.
+    t.record(
+        "id-starter",
+        Record {
+            harness: None,
+            ..rec("starter")
+        },
+    );
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "starter");
+    assert_eq!(t.ctx().own_session().as_deref(), Some("c1"));
+    assert_eq!(t.ctx().own_tab_env(), None);
 
     let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()).unwrap();
     assert!(
