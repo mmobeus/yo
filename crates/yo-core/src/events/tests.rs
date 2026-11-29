@@ -516,3 +516,53 @@ fn a_codex_end_gives_a_record_its_id_only_from_its_launch() {
     end("c1");
     assert_eq!(get("old"), (None, false));
 }
+
+#[test]
+fn a_codex_prompt_is_yo_s_before_the_id_only_from_its_launch() {
+    let (t, sys, paths) = sandbox();
+    let dir = t.path().join("w");
+    fs::create_dir_all(&dir).unwrap();
+    let mut e = crate::ledger::Entry {
+        key: Key("k".into()),
+        record: Record {
+            worktree: dir.clone(),
+            harness: Some("codex".into()),
+            name: Some("feat".into()),
+            codename: Some("Plucky Gary".into()),
+            created_at: Some(NOW as i64 - 60),
+            ..Record::default()
+        },
+    };
+    Ledger::new(sys.clone(), paths.clone())
+        .write(&mut e)
+        .unwrap();
+    let fake = crate::fake::FakeCodex { sys: &sys };
+    let at = "2026-11-29T11:59:30.000Z";
+    fake.rollout("2026/11/29", "nested", &dir, at, "exec", "");
+    fake.rollout("2026/11/29", "c1", &dir, at, "cli", "Plucky Gary");
+    sys.set_env("YO_SESSION_KEY", "k");
+
+    // A `codex exec` run inside the session, before the record has its id,
+    // has its key but isn't the launch's: not logged, nobody notified.
+    hook(
+        sys.clone(),
+        Some("codex"),
+        &CODEX_ASKS.replace("c1", "nested"),
+    );
+    // Nor is a session Codex has no rollout of.
+    hook(sys.clone(), Some("codex"), &CODEX_ASKS.replace("c1", "c9"));
+    assert!(lines(&paths).is_empty());
+    assert!(notifications(&sys).is_empty());
+
+    // The launch's own session is yo's, though the record has no id yet.
+    hook(sys.clone(), Some("codex"), CODEX_ASKS);
+    let got = lines(&paths);
+    assert_eq!(
+        (got.len(), &got[0]["session"], &got[0]["kind"]),
+        (1, &json!("c1"), &json!("needs_input"))
+    );
+    assert_eq!(
+        notifications(&sys),
+        [["-", "yo: feat needs you", "permission prompt"]]
+    );
+}

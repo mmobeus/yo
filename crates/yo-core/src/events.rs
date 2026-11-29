@@ -213,7 +213,7 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         // Looked up before the ledger changes, for the notification.
         let rec = logged
             .as_ref()
-            .and_then(|(session, _)| yo_record(&sys, &paths, session, h.hooks_every_session()));
+            .and_then(|(session, _)| yo_record(&sys, &paths, &*h, session));
         if let Some(ev) = ledger
             && ends_its_launch(&sys, &paths, &*h, &ev)
         {
@@ -237,10 +237,7 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
 
 /// Whether the ledger hears of `ev`. A deliberate end gives the record
 /// `YO_SESSION_KEY` names its id when it has none yet ([`Ledger::hook`]),
-/// but another session started inside a yo session (a `codex exec`)
-/// inherits its key. So, for a harness that reports its ids, such an end
-/// counts only when it's the launch's own session: the one
-/// [`Harness::reported_id`] finds, by the codename yo told it.
+/// so an end counts only when [`its_launch`] says it's that launch's own.
 fn ends_its_launch(sys: &Arc<dyn Sys>, paths: &Paths, h: &dyn Harness, ev: &HookEvent) -> bool {
     let HookEvent::End { id, .. } = ev else {
         return true;
@@ -248,14 +245,27 @@ fn ends_its_launch(sys: &Arc<dyn Sys>, paths: &Paths, h: &dyn Harness, ev: &Hook
     let Some(key) = sys.env_nonempty("YO_SESSION_KEY") else {
         return true;
     };
-    if h.ids() != IdPolicy::Reported {
-        return true;
-    }
     let all = Ledger::new(sys.clone(), paths.clone()).all();
-    let Some(rec) = all.iter().find(|e| e.key.0 == key).map(|e| &e.record) else {
+    let Some(rec) = all.iter().find(|e| e.key.0 == key) else {
         return true;
     };
-    if rec.id().is_some() {
+    its_launch(sys, h, &all, &rec.record, id)
+}
+
+/// Whether session `id`, with the key of the record `rec`, may be that
+/// launch's own. Another session started inside a yo session (a `codex
+/// exec`) inherits its key. Once `rec` has an id, that tells them apart;
+/// before, for a harness that reports its ids, only the session
+/// [`Harness::reported_id`] finds, by the codename yo told it, is the
+/// launch's. A record with no codename has nothing to tie a session to.
+fn its_launch(
+    sys: &Arc<dyn Sys>,
+    h: &dyn Harness,
+    all: &[crate::ledger::Entry],
+    rec: &crate::ledger::Record,
+    id: &str,
+) -> bool {
+    if h.ids() != IdPolicy::Reported || rec.id().is_some() {
         return true;
     }
     let (Some(since), Some(codename)) = (rec.created_at, rec.codename.as_deref()) else {
@@ -270,29 +280,35 @@ fn ends_its_launch(sys: &Arc<dyn Sys>, paths: &Paths, h: &dyn Harness, ev: &Hook
         since,
         codename,
     };
-    h.reported_id(&**sys, &launch, &taken).as_deref() == Some(id.as_str())
+    h.reported_id(&**sys, &launch, &taken).as_deref() == Some(id)
 }
 
 /// The ledger record of the session the hook runs for: the one
-/// `YO_SESSION_KEY` names, else the one with id `session`. With `strict`,
-/// for a harness whose hooks run for every session, the record the key
-/// names counts only while it has no other session's id: another session
-/// started inside a yo session (a `codex exec`) inherits its key.
+/// `YO_SESSION_KEY` names, else the one with id `session`. For a harness
+/// whose hooks run for every session, the record the key names counts only
+/// when `session` is its launch's own: its id, or, before it has one, the
+/// session [`its_launch`] finds.
 fn yo_record(
     sys: &Arc<dyn Sys>,
     paths: &Paths,
+    h: &dyn Harness,
     session: &str,
-    strict: bool,
 ) -> Option<crate::ledger::Record> {
-    let key = sys.env_nonempty("YO_SESSION_KEY");
-    Ledger::new(sys.clone(), paths.clone())
-        .all()
-        .into_iter()
-        .find(|e| match &key {
-            Some(k) => &e.key.0 == k && (!strict || e.record.id().is_none_or(|id| id == session)),
-            None => e.record.id() == Some(session),
-        })
-        .map(|e| e.record)
+    let all = Ledger::new(sys.clone(), paths.clone()).all();
+    let Some(key) = sys.env_nonempty("YO_SESSION_KEY") else {
+        return all
+            .into_iter()
+            .find(|e| e.record.id() == Some(session))
+            .map(|e| e.record);
+    };
+    let rec = &all.iter().find(|e| e.key.0 == key)?.record;
+    let strict = h.hooks_every_session();
+    let yours = !strict
+        || match rec.id() {
+            Some(id) => id == session,
+            None => its_launch(sys, h, &all, rec, session),
+        };
+    yours.then(|| rec.clone())
 }
 
 /// `yo _usage`: a harness's status line input, logged as what the session
