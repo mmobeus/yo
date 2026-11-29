@@ -24,7 +24,7 @@ as `--flag=value` or `--flag value`.
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. One whose harness can't say (Codex) is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it; one yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [--from=SESSION]` | list the ledger: running, running (no tab), running (daemon), ready, ended, gone, no-id, waiting? (a Codex session with no id yet, a while after launch: likely stopped at a prompt in its tab). `--from`: only those started with `--from=SESSION`. Alias `ls` |
-| `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session; bare, list them |
+| `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
 | `yo adopt [--title=T] [--session-id=ID]` | record the session this runs in. In a worktree whose record holds another session that is still running, it refuses and names that session |
@@ -148,6 +148,23 @@ in, then Enter. If its tab is showing the workgroup's CLI, the tab comes
 forward but nothing is typed. If it has no tab, yo says how else to reach it,
 or to end it and resume it. Reaching a stopped one resumes it with the message as its first
 prompt. Any flag skips steps 2–5, except `--dry-run`.
+
+### Reopening in the same tab
+
+A session quit in its tab leaves a shell there. Resuming it (`yo resume`,
+`resume-all`, `yo NAME`, an agent's home) types the command into that pane
+instead of opening another tab, when all of these hold:
+
+- the pane is still open and shown: yo marks the session's pane at launch and
+  at `yo adopt` (iTerm's `user.yoSession` variable). A tab opened by an older
+  yo has no mark;
+- its login shell is in the foreground, so nothing else is running in it,
+  `ssh`, `su` and a second shell included. Or the resume is run from that very
+  shell: then the command is typed once yo exits;
+- neither `--tab` nor `--new-window` was given.
+
+Otherwise the session gets a new tab, as before. Anything half typed at the
+prompt is cleared (ctrl-u) before the command.
 
 ## Config file
 

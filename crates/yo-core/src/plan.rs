@@ -467,7 +467,11 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
             }
             Action::Launch(spec) => {
                 let l = runner.launch(sys, spec)?;
-                if let (Launched::Opened { tab: Some(t), .. }, Some(k)) = (&l, &spec.record) {
+                if let (
+                    Launched::Opened { tab: Some(t), .. } | Launched::Reused { tab: Some(t), .. },
+                    Some(k),
+                ) = (&l, &spec.record)
+                {
                     // Best effort: without it, only its terminal tells
                     // whether it still has a tab.
                     let _ = ctx.ledger().set_tab(k, t);

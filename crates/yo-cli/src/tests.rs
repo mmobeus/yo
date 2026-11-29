@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 use yo_core::fake::{FakeSys, TempDir};
+use yo_core::sys::Sys;
 
 use crate::cli::Cli;
 use crate::run::run;
@@ -588,6 +589,60 @@ fn adopt_forget_and_title() {
     assert_eq!(out.err, "yo: couldn't find this session's iTerm tab\n");
     let c = sys.calls().into_iter().last().unwrap();
     assert_eq!(c.args, ["-", "UUID", "x"]);
+}
+
+/// A resume run from the pane the session ran in: yo says so, and the
+/// detached `yo` it starts types the command there once it has exited.
+#[test]
+fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
+    let (_t, sys, api, _wt) = with_session();
+    sys.set_env("YO_DRY_LAUNCH", "");
+    let key = "src__api-worktrees__feat";
+    sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
+    sys.answer_ok("osascript", &["-", key], "A\t/dev/ttys001\tpty-W/40\n");
+    let tty = Some("ttys001");
+    sys.add_process(10, "login", tty);
+    sys.set_command(10, "/usr/bin/login -fpl me");
+    sys.add_child(11, "-zsh", tty, 10);
+    sys.add_child(yo_core::fake::FAKE_PID, "yo", tty, 11);
+    sys.set_foreground("ttys001", yo_core::fake::FAKE_PID);
+    let out = yo(&sys, &api, &["resume", "feat"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains("==> reopening 'feat' here, once yo is done\n"),
+        "{}",
+        out.out
+    );
+
+    // What it started, run: that yo has exited, and the shell is back.
+    let spawned = sys.spawned().pop().unwrap();
+    sys.procs()
+        .signal(yo_core::fake::FAKE_PID, yo_core::sys::Signal::Term);
+    sys.set_foreground("ttys001", 11);
+    let args: Vec<&str> = spawned.args.iter().map(String::as_str).collect();
+    let typed = [&["-"], &args[4..]].concat();
+    sys.answer_ok("osascript", &typed, "ok\n");
+    let out = yo(&sys, &api, &args);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(sys.calls().iter().any(|c| c.args == typed));
+    assert!(typed.last().unwrap().contains("--resume abcdef12-"));
+}
+
+#[test]
+fn adopt_marks_its_pane_with_the_record() {
+    let (_t, sys, api, _wt) = with_session();
+    sys.set_env("ITERM_SESSION_ID", "w0t1p0:UUID");
+    let id = "11111111-2222-4333-8444-555555555555";
+    sys.set_env("CLAUDE_CODE_SESSION_ID", id);
+    let out = yo(&sys, &api, &["adopt"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    let key = format!("id-{id}");
+    assert!(
+        sys.calls()
+            .iter()
+            .any(|c| c.program == "osascript" && c.args == ["-", "UUID", &key])
+    );
 }
 
 /// Every file under `dir`, with its contents.

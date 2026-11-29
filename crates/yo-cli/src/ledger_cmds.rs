@@ -217,9 +217,13 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
         title.as_deref(),
         a.title.is_some(),
     )?;
-    // Its tab, so yo can tell later whether it still has one.
-    if let Some(tab) = ctx.own_tab_env().and_then(|s| Iterm::own_tab(sys, &s)) {
-        let _ = ctx.ledger().set_tab(&e.key, &tab);
+    // Its tab, so yo can tell later whether it still has one, and a mark on
+    // its pane, so a resume can reuse it.
+    if let Some(s) = ctx.own_tab_env() {
+        if let Some(tab) = Iterm::own_tab(sys, &s) {
+            let _ = ctx.ledger().set_tab(&e.key, &tab);
+        }
+        Iterm::mark_own(sys, &s, &e.key.0);
     }
     let shown = e
         .record

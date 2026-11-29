@@ -14,7 +14,7 @@ use yo_core::plan::{Note, Plan, Report, execute};
 use yo_core::reach::{ResumeOpts, ensure_guest, plan_focus, plan_reach};
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
-use yo_core::runner::iterm::Iterm;
+use yo_core::runner::iterm::{Iterm, Retype};
 use yo_core::runner::{DryLaunch, Runner, Tabs, WindowChoice};
 use yo_core::sys::Sys;
 
@@ -93,6 +93,23 @@ fn go(
             let ctx = Ctx::load(sys, cwd)?;
             yo_core::end::end_session(&ctx, id, *pid, yo_core::end::AFTER_CLOSE);
             return Ok(0);
+        }
+        Some(Command::TypeInPane {
+            pid,
+            tty,
+            pane,
+            title,
+            marker,
+            line,
+        }) => {
+            let retype = Retype {
+                pane: pane.clone(),
+                title: title.clone(),
+                marker: marker.clone(),
+                line: line.clone(),
+            };
+            let typed = Iterm::type_when_free(&*sys, *pid, tty, &retype);
+            return Ok(i32::from(!typed));
         }
         Some(Command::Sweep(s)) => {
             return teardown::sweep(&loaded(sys, cwd, !s.apply)?, s, cwd, out, err);

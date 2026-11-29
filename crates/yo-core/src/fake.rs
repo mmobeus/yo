@@ -15,6 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::sys::{CommandRunner, CommandSpec, Output, ProcessTable, Signal, Sys};
 
+/// The pid of the yo under test.
+pub const FAKE_PID: u32 = 4242;
+
 /// A fake system. Everything starts empty: no variables, no processes, and
 /// every command fails (exit 127) until it's given an answer.
 pub struct FakeSys {
@@ -117,6 +120,11 @@ impl FakeSys {
         );
     }
 
+    /// `pid` leads `tty`'s (`ttys003`) foreground group.
+    pub fn set_foreground(&self, tty: &str, pid: u32) {
+        lock(&self.procs.foreground).insert(tty.to_string(), pid);
+    }
+
     /// `pid` shrugs off `sig` (by default a signal ends the process, and its
     /// children with it, as a shell passes a hangup on).
     pub fn ignore_signal(&self, pid: u32, sig: Signal) {
@@ -189,6 +197,10 @@ impl Sys for FakeSys {
     }
 
     /// Doesn't wait; records how long it was asked to.
+    fn pid(&self) -> u32 {
+        FAKE_PID
+    }
+
     fn sleep(&self, d: Duration) {
         lock(&self.slept).push(d);
     }
@@ -243,6 +255,7 @@ struct Proc {
 #[derive(Default)]
 struct FakeProcs {
     table: Mutex<BTreeMap<u32, Proc>>,
+    foreground: Mutex<BTreeMap<String, u32>>,
     ignored: Mutex<Vec<(u32, Signal)>>,
     sent: Mutex<Vec<(u32, Signal)>>,
 }
@@ -264,6 +277,11 @@ impl ProcessTable for FakeProcs {
 
     fn ppid(&self, pid: u32) -> Option<u32> {
         lock(&self.table).get(&pid).map(|p| p.ppid)
+    }
+
+    fn foreground(&self, tty: &str) -> Option<u32> {
+        let name = tty.strip_prefix("/dev/").unwrap_or(tty);
+        lock(&self.foreground).get(name).copied()
     }
 
     fn signal(&self, pid: u32, sig: Signal) -> bool {

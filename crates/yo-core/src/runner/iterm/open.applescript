@@ -17,6 +17,9 @@ on run argv
   set marker to item 9 of argv
   set forceNew to (item 10 of argv) as integer
   set doSplit to (item 11 of argv) as integer
+  -- The session's ledger key ("" without one), marked on its pane so a
+  -- resume can find it again (find_pane.applescript).
+  set sessionKey to item 12 of argv
 
   tell application "iTerm2"
     activate
@@ -85,6 +88,7 @@ on run argv
       set name to winTitle
       set variable named "user.yoWindow" to marker
       set variable named "user.yoTitle" to winTitle
+      if sessionKey is not "" then set variable named "user.yoSession" to sessionKey
     end tell
 
     if doSplit is 1 then

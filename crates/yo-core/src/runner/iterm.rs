@@ -88,6 +88,110 @@ const CLOSE: &str = include_str!("iterm/close.applescript");
 const TABS: &str = include_str!("iterm/tabs.applescript");
 const OWN_TAB: &str = include_str!("iterm/own_tab.applescript");
 const TYPE: &str = include_str!("iterm/type.applescript");
+const FIND_PANE: &str = include_str!("iterm/find_pane.applescript");
+const REUSE: &str = include_str!("iterm/reuse.applescript");
+const MARK: &str = include_str!("iterm/mark.applescript");
+
+/// How often, and how long, [`Iterm::type_when_free`] waits for the yo
+/// that asked for it to exit (`resume-all` may sit at a question).
+const OWN_POLL: Duration = Duration::from_millis(200);
+const OWN_WAIT: Duration = Duration::from_secs(600);
+/// How long its shell then gets to be back at its prompt.
+const PROMPT_WAIT: Duration = Duration::from_secs(5);
+
+/// A pane yo marked as a session's.
+struct Marked {
+    /// iTerm's unique id for it.
+    id: String,
+    /// `/dev/ttys003`.
+    tty: String,
+    tab: Option<String>,
+}
+
+/// What a pane is doing, as far as typing a command into it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaneState {
+    /// Its login shell is in the foreground.
+    Idle,
+    /// yo itself is, run from that shell: free once yo exits.
+    Own,
+    Busy,
+}
+
+/// Whether `pid` is a login shell: named as one (`-zsh`), under `login`.
+/// A shell under `su`, `ssh` or another shell is none.
+fn login_shell(sys: &dyn Sys, pid: u32) -> bool {
+    let procs = sys.procs();
+    procs.command(pid).is_some_and(|c| c.starts_with('-'))
+        && procs
+            .ppid(pid)
+            .and_then(|p| procs.command(p))
+            .and_then(|c| c.split_whitespace().next().map(str::to_string))
+            .is_some_and(|c| c.rsplit('/').next() == Some("login"))
+}
+
+fn pane_state(sys: &dyn Sys, tty: &str) -> PaneState {
+    let procs = sys.procs();
+    match procs.foreground(tty) {
+        Some(p) if login_shell(sys, p) => PaneState::Idle,
+        Some(p) if p == sys.pid() && procs.ppid(p).is_some_and(|s| login_shell(sys, s)) => {
+            PaneState::Own
+        }
+        _ => PaneState::Busy,
+    }
+}
+
+/// The panes marked as `key`'s. Only while iTerm runs (asking would start
+/// it).
+fn marked(sys: &dyn Sys, key: &str) -> Vec<Marked> {
+    if !running(sys) {
+        return Vec::new();
+    }
+    let Ok(out) = sys.cmd().run(&script(FIND_PANE, &[key])) else {
+        return Vec::new();
+    };
+    if !out.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split('\t');
+            let id = cols.next()?;
+            let tty = cols.next()?;
+            let tab = cols.next().unwrap_or("");
+            (!id.is_empty() && tty.starts_with("/dev/")).then(|| Marked {
+                id: id.to_string(),
+                tty: tty.to_string(),
+                tab: Some(tab.to_string()).filter(|t| valid_tab(t)),
+            })
+        })
+        .collect()
+}
+
+/// A command for a pane that has run a session before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retype {
+    /// iTerm's unique id for the pane.
+    pub pane: String,
+    pub title: String,
+    /// The window group's marker (`user.yoWindow`).
+    pub marker: String,
+    /// The `cd` and the command, as one line.
+    pub line: String,
+}
+
+/// Types `r` into its pane, and keeps its title there.
+fn retype(sys: &dyn Sys, r: &Retype) -> bool {
+    let typed = sys
+        .cmd()
+        .run(&script(REUSE, &[&r.pane, &r.title, &r.marker, &r.line]))
+        .is_ok_and(|o| o.success() && o.text() == "ok");
+    if typed {
+        Iterm::hold_title(sys, &r.title);
+    }
+    typed
+}
 
 /// `osascript -` with `script` on stdin and `args` after it.
 fn script(script: &str, args: &[&str]) -> CommandSpec {
@@ -135,6 +239,80 @@ impl Iterm {
     pub fn own_tab(sys: &dyn Sys, id: &str) -> Option<String> {
         let out = sys.cmd().run(&script(OWN_TAB, &[own_session(id)])).ok()?;
         out.success().then(|| out.text()).filter(|t| valid_tab(t))
+    }
+
+    /// Marks session `id` (`ITERM_SESSION_ID`) as running the session
+    /// with ledger key `key`, so a resume can reuse it.
+    pub fn mark_own(sys: &dyn Sys, id: &str, key: &str) {
+        let _ = sys.cmd().run(&script(MARK, &[own_session(id), key]));
+    }
+
+    /// For a resume run from the very pane it reuses (`yo _type-in-pane`,
+    /// detached): waits for that yo (`pid`) to exit, then types `r` once
+    /// the shell on `tty` is back. Typed while yo ran, the line would sit
+    /// in the terminal's input, which cuts long lines off and which yo's
+    /// own questions read. `false`: nothing was typed.
+    pub fn type_when_free(sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
+        let mut waited = Duration::ZERO;
+        while sys.procs().comm(pid).is_some() {
+            if waited >= OWN_WAIT {
+                return false;
+            }
+            sys.sleep(OWN_POLL);
+            waited += OWN_POLL;
+        }
+        let mut waited = Duration::ZERO;
+        loop {
+            // The shell may still be running its prompt's hooks.
+            sys.sleep(OWN_POLL);
+            waited += OWN_POLL;
+            if pane_state(sys, tty) == PaneState::Idle {
+                return retype(sys, r);
+            }
+            if waited >= PROMPT_WAIT {
+                return false;
+            }
+        }
+    }
+
+    /// Reopens `spec`'s session in a pane it ran in before, if one is
+    /// still open and free. `None`: there's none, so it gets a new tab.
+    fn reuse(&self, sys: &dyn Sys, spec: &LaunchSpec, line: &str) -> Option<Launched> {
+        let key = spec.record.as_ref()?;
+        let (pane, state) = marked(sys, &key.0)
+            .into_iter()
+            .map(|m| {
+                let state = pane_state(sys, &m.tty);
+                (m, state)
+            })
+            .find(|(_, state)| *state != PaneState::Busy)?;
+        let r = Retype {
+            pane: pane.id,
+            title: spec.title.clone(),
+            marker: format!("yo:{}", spec.group),
+            line: line.to_string(),
+        };
+        let here = state == PaneState::Own;
+        if here {
+            let cmd = CommandSpec::new(sys.exe().to_string_lossy()).args([
+                "_type-in-pane".to_string(),
+                // A title may start with a dash.
+                "--".to_string(),
+                sys.pid().to_string(),
+                pane.tty,
+                r.pane,
+                r.title,
+                r.marker,
+                r.line,
+            ]);
+            sys.cmd().spawn(&cmd).ok()?;
+        } else if !retype(sys, &r) {
+            return None;
+        }
+        Some(Launched::Reused {
+            here,
+            tab: pane.tab,
+        })
     }
 
     /// Every session yo titled gets its title back as its name.
@@ -515,6 +693,11 @@ impl Runner for Iterm {
         // pane is only a shell, so it gets the cd alone.
         let cd = format!("cd {}", shell_word(&spec.dir.to_string_lossy()));
         let run = format!("{cd} && {}", spec.argv.line());
+        if spec.reuse
+            && let Some(l) = self.reuse(sys, spec, &run)
+        {
+            return Ok(l);
+        }
         let marker = format!("yo:{}", spec.group);
         let args = [
             "-".to_string(),
@@ -529,6 +712,10 @@ impl Runner for Iterm {
             marker,
             u8::from(new_window).to_string(),
             u8::from(split).to_string(),
+            spec.record
+                .as_ref()
+                .map(|k| k.0.clone())
+                .unwrap_or_default(),
         ];
         let open = CommandSpec {
             stdin: Some(OPEN.as_bytes().to_vec()),
@@ -685,6 +872,7 @@ mod tests {
             window,
             group: "yo".into(),
             record: None,
+            reuse: false,
         }
     }
 
@@ -725,6 +913,7 @@ mod tests {
             "yo:yo",
             "0",
             "1",
+            "",
         ]
         .iter()
         .map(|a| a.to_string())
@@ -985,6 +1174,7 @@ mod tests {
                     "yo:yo",
                     "0",
                     split,
+                    "",
                 ];
                 sys.answer("osascript", &open, ok("pty-W1/40\n"));
             }
@@ -999,6 +1189,181 @@ mod tests {
             assert_eq!(open_args(&sys)[11], u8::from(split).to_string(), "{case}");
             let about = warnings.iter().any(|w| w.contains("no yo workgroup"));
             assert_eq!(about, warned, "{case}: {warnings:?}");
+        }
+    }
+
+    const KEY: &str = "src__api-worktrees__feat";
+    const RUN: &str = "cd '/w/a b' && claude --name n";
+
+    fn resuming() -> LaunchSpec {
+        LaunchSpec {
+            record: Some(crate::ledger::Key(KEY.into())),
+            reuse: true,
+            ..spec(WindowChoice::Config)
+        }
+    }
+
+    /// iTerm running, with these panes marked as the session's.
+    fn marked_panes(sys: &FakeSys, lines: &str) {
+        sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
+        sys.answer_ok("osascript", &["-", KEY], lines);
+    }
+
+    /// A login shell (`pid`, under `login`) on `tty`, in the foreground.
+    fn login_shell_on(sys: &FakeSys, tty: &str, pid: u32) {
+        sys.add_process(pid - 1, "login", Some(tty));
+        sys.set_command(pid - 1, "/usr/bin/login -fpl me /x/ShellLauncher");
+        sys.add_child(pid, "-zsh", Some(tty), pid - 1);
+        sys.set_foreground(tty, pid);
+    }
+
+    /// `program` (pid `pid`) run from `shell`, in the foreground.
+    fn running_from(sys: &FakeSys, tty: &str, shell: u32, pid: u32, program: &str) {
+        sys.add_child(pid, program, Some(tty), shell);
+        sys.set_foreground(tty, pid);
+    }
+
+    fn ran(sys: &FakeSys, script: &str) -> Vec<Vec<String>> {
+        sys.calls()
+            .into_iter()
+            .filter(|c| c.stdin.as_deref() == Some(script.as_bytes()))
+            .map(|c| c.args)
+            .collect()
+    }
+
+    #[test]
+    fn a_resume_reuses_the_idle_pane_it_ran_in() {
+        let sys = FakeSys::new("/nonexistent-home");
+        // The first marked pane is busy; the second is at its shell.
+        marked_panes(&sys, "A\t/dev/ttys001\tpty-W/1\nB\t/dev/ttys002\tpty-W/2\n");
+        login_shell_on(&sys, "ttys001", 11);
+        running_from(&sys, "ttys001", 11, 12, "vim");
+        login_shell_on(&sys, "ttys002", 21);
+        let s = resuming();
+        sys.answer_ok("osascript", &["-", "B", &s.title, "yo:yo", RUN], "ok\n");
+        assert_eq!(
+            iterm(Layout::Split).launch(&sys, &s).unwrap(),
+            Launched::Reused {
+                here: false,
+                tab: Some("pty-W/2".into()),
+            }
+        );
+        assert_eq!(ran(&sys, REUSE), [["-", "B", &s.title, "yo:yo", RUN]]);
+        assert!(ran(&sys, OPEN).is_empty());
+        // The title is kept, as for a new tab.
+        assert_eq!(sys.spawned()[0].args, ["-", s.title.as_str()]);
+    }
+
+    #[test]
+    fn a_pane_that_is_not_free_gets_a_new_tab_instead() {
+        type Setup = fn(&FakeSys);
+        let cases: [(&str, Setup); 5] = [
+            ("something is running", |sys| {
+                login_shell_on(sys, "ttys001", 11);
+                running_from(sys, "ttys001", 11, 12, "ssh");
+            }),
+            ("a shell under su", |sys| {
+                login_shell_on(sys, "ttys001", 11);
+                running_from(sys, "ttys001", 11, 12, "su");
+                running_from(sys, "ttys001", 12, 13, "-sh");
+            }),
+            ("a shell under a shell", |sys| {
+                login_shell_on(sys, "ttys001", 11);
+                running_from(sys, "ttys001", 11, 12, "zsh");
+            }),
+            ("yo, run by a script", |sys| {
+                login_shell_on(sys, "ttys001", 11);
+                running_from(sys, "ttys001", 11, 12, "bash");
+                running_from(sys, "ttys001", 12, crate::fake::FAKE_PID, "yo");
+            }),
+            ("nothing to see", |_| {}),
+        ];
+        for (case, setup) in cases {
+            let sys = FakeSys::new("/nonexistent-home");
+            marked_panes(&sys, "A\t/dev/ttys001\tpty-W/1\n");
+            setup(&sys);
+            let _ = iterm(Layout::Split).launch(&sys, &resuming());
+            assert!(ran(&sys, REUSE).is_empty(), "{case}");
+            assert_eq!(ran(&sys, OPEN).len(), 1, "{case}");
+        }
+    }
+
+    #[test]
+    fn only_a_resume_looks_and_only_while_iterm_runs() {
+        let sys = FakeSys::new("/nonexistent-home");
+        marked_panes(&sys, "A\t/dev/ttys001\tpty-W/1\n");
+        login_shell_on(&sys, "ttys001", 11);
+        let mut s = resuming();
+        s.reuse = false;
+        let _ = iterm(Layout::Split).launch(&sys, &s);
+        assert!(ran(&sys, FIND_PANE).is_empty());
+        // A new tab is marked with the session's key, for next time.
+        assert_eq!(ran(&sys, OPEN)[0].last().unwrap(), KEY);
+
+        let sys = FakeSys::new("/nonexistent-home");
+        let _ = iterm(Layout::Split).launch(&sys, &resuming());
+        assert!(ran(&sys, FIND_PANE).is_empty());
+        assert_eq!(ran(&sys, OPEN).len(), 1);
+    }
+
+    #[test]
+    fn from_the_pane_itself_the_command_waits_for_yo_to_exit() {
+        let sys = FakeSys::new("/nonexistent-home");
+        marked_panes(&sys, "A\t/dev/ttys001\tpty-W/1\n");
+        login_shell_on(&sys, "ttys001", 11);
+        running_from(&sys, "ttys001", 11, crate::fake::FAKE_PID, "yo");
+        let s = resuming();
+        assert_eq!(
+            iterm(Layout::Split).launch(&sys, &s).unwrap(),
+            Launched::Reused {
+                here: true,
+                tab: Some("pty-W/1".into()),
+            }
+        );
+        assert!(ran(&sys, REUSE).is_empty() && ran(&sys, OPEN).is_empty());
+        let sp = sys.spawned();
+        assert_eq!(sp[0].program, "/opt/yo/bin/yo");
+        let pid = crate::fake::FAKE_PID.to_string();
+        assert_eq!(
+            sp[0].args,
+            [
+                "_type-in-pane",
+                "--",
+                &pid,
+                "/dev/ttys001",
+                "A",
+                &s.title,
+                "yo:yo",
+                RUN
+            ]
+        );
+    }
+
+    #[test]
+    fn typing_waits_for_the_shell_to_be_back() {
+        let r = Retype {
+            pane: "A".into(),
+            title: "t".into(),
+            marker: "yo:yo".into(),
+            line: RUN.into(),
+        };
+        let args = ["-", "A", "t", "yo:yo", RUN];
+        let sys = FakeSys::new("/h");
+        sys.answer_ok("osascript", &args, "ok\n");
+        login_shell_on(&sys, "ttys001", 11);
+        assert!(Iterm::type_when_free(&sys, 99, "/dev/ttys001", &r));
+        assert_eq!(ran(&sys, REUSE), [args]);
+
+        // The yo that asked never exits, or something else took the pane.
+        for (pid, busy) in [(12, false), (99, true)] {
+            let sys = FakeSys::new("/h");
+            login_shell_on(&sys, "ttys001", 11);
+            sys.add_child(12, "yo", Some("ttys001"), 11);
+            if busy {
+                running_from(&sys, "ttys001", 11, 13, "vim");
+            }
+            assert!(!Iterm::type_when_free(&sys, pid, "/dev/ttys001", &r));
+            assert!(ran(&sys, REUSE).is_empty(), "{pid} {busy}");
         }
     }
 }

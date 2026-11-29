@@ -336,9 +336,14 @@ fn action(a: &Action) -> String {
                 .unwrap_or_default()
         ),
         Action::Launch(l) => format!(
-            "open [{}] in {}\n      {}",
+            "open [{}] in {}{}\n      {}",
             l.title,
             l.dir.display(),
+            if l.reuse {
+                ", in the tab it ran in if that's still open and free"
+            } else {
+                ""
+            },
             l.argv.line()
         ),
     }
@@ -487,6 +492,12 @@ impl Report for Progress<'_> {
                     )
                 };
                 s
+            }
+            Launched::Reused { here: false, .. } => {
+                format!("==> reopened '{}' in the tab it ran in\n", spec.title)
+            }
+            Launched::Reused { here: true, .. } => {
+                format!("==> reopening '{}' here, once yo is done\n", spec.title)
             }
         };
         self.put(&s);

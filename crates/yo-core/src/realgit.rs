@@ -42,6 +42,9 @@ impl Sys for GitSys {
     fn exe(&self) -> PathBuf {
         self.0.exe()
     }
+    fn pid(&self) -> u32 {
+        self.0.pid()
+    }
     fn sleep(&self, d: Duration) {
         self.0.sleep(d);
     }

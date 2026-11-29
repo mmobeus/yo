@@ -34,6 +34,8 @@ pub trait Sys: Send + Sync {
     fn hostname(&self) -> String;
     /// The yo binary that's running, for hooks that call yo back.
     fn exe(&self) -> PathBuf;
+    /// The pid of the yo that's running.
+    fn pid(&self) -> u32;
     /// Waits (iTerm loading a profile yo just wrote).
     fn sleep(&self, d: Duration);
     /// Whether yo's stdin and stdout are a terminal, so a question can be
@@ -136,6 +138,9 @@ pub trait ProcessTable: Send + Sync {
     fn command(&self, pid: u32) -> Option<String>;
     /// Its parent's pid, while it's running.
     fn ppid(&self, pid: u32) -> Option<u32>;
+    /// The process leading terminal `tty`'s (`/dev/ttys003`) foreground
+    /// group: the one being typed to.
+    fn foreground(&self, tty: &str) -> Option<u32>;
     /// Sends it `sig`; `false` when it couldn't (no such process, or not
     /// ours).
     fn signal(&self, pid: u32, sig: Signal) -> bool;
@@ -227,6 +232,10 @@ impl Sys for RealSys {
         RealSys::current_exe()
     }
 
+    fn pid(&self) -> u32 {
+        std::process::id()
+    }
+
     fn sleep(&self, d: Duration) {
         std::thread::sleep(d);
     }
@@ -309,6 +318,24 @@ impl ProcessTable for RealSys {
 
     fn ppid(&self, pid: u32) -> Option<u32> {
         ps_field(pid, "ppid=").and_then(|p| p.parse().ok())
+    }
+
+    fn foreground(&self, tty: &str) -> Option<u32> {
+        let name = tty.strip_prefix("/dev/").unwrap_or(tty);
+        let out = Command::new("ps")
+            .args(["-t", name, "-o", "pid=,tpgid="])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
+            let mut cols = l.split_whitespace();
+            let pid = cols.next()?;
+            (cols.next() == Some(pid))
+                .then(|| pid.parse().ok())
+                .flatten()
+        })
     }
 
     fn signal(&self, pid: u32, sig: Signal) -> bool {

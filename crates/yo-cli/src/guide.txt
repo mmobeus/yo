@@ -242,9 +242,13 @@ Usage:
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,
-                       profile and settings layer it started with. Any
-                       session id works, even one yo didn't
-                       start: its directory is read from the transcript.
+                       profile and settings layer it started with. If the
+                       tab it ran in is still open with its shell idle
+                       (or you run this there), it comes back in that tab,
+                       unless --new-window or --tab says otherwise; so for
+                       resume-all and `yo NAME`. Any session id works, even
+                       one yo didn't start: its directory is read from the
+                       transcript.
   yo title ["T"]       Retitle the session this runs in (tab, Session Status
                        and the ledger; the /yo-title skill). Bare `yo title`
                        resets every yo tab's name to its title, undoing the

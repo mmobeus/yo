@@ -220,6 +220,7 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
             .window_group(Some(repo), None)
             .replace("{repo}", &repo.key),
         record: Some(key),
+        reuse: false,
     }));
     Ok(plan)
 }

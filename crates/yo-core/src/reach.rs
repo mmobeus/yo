@@ -260,6 +260,7 @@ pub fn plan_resume(ctx: &Ctx, e: &Entry, o: &ResumeOpts) -> Result<Plan> {
         window: o.window,
         group: reg.window_group(repo, picked).replace("{repo}", &label),
         record: Some(e.key.clone()),
+        reuse: o.window == WindowChoice::Config,
     }));
     Ok(plan)
 }
@@ -397,6 +398,10 @@ mod tests {
         assert_eq!(l.title, "[api] feat");
         assert_eq!(l.group, "g-api");
         assert_eq!(l.window, WindowChoice::Window);
+        // Told where to go, it goes there; else its old tab will do.
+        assert!(!l.reuse);
+        let anywhere = plan_reach(&c, &e, State::Ready, "feat", &ResumeOpts::default()).unwrap();
+        assert!(launch(&anywhere).reuse);
         assert_eq!(
             l.argv.env,
             [("YO_SESSION_KEY".into(), "src__api-worktrees__feat".into())]
