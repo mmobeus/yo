@@ -147,6 +147,8 @@ pub struct Defaults {
     pub clone_protocol: CloneProtocol,
     /// `YO_ADHOC_PROFILE` (`guestProfile` in the file)
     pub guest_profile: Option<String>,
+    /// `YO_EVENT_TEXT`: whether the event log keeps prompt and tool text.
+    pub event_text: bool,
 }
 
 /// `harnesses.<name>`: how to run one harness.
@@ -737,6 +739,15 @@ impl Defaults {
             Some(s) => Some(PathBuf::from(s)),
         };
 
+        let text = get("YO_EVENT_TEXT", &d.event_text);
+        let event_text = crate::events::event_text(text.as_deref()).ok_or_else(|| {
+            bad(
+                "YO_EVENT_TEXT",
+                "'true' or 'false'",
+                text.as_deref().unwrap_or(""),
+            )
+        })?;
+
         let harness = or(get("YO_HARNESS", &d.harness), crate::harness::DEFAULT);
         if !valid_key(&harness) {
             return Err(bad(
@@ -779,6 +790,7 @@ impl Defaults {
             clone_root,
             clone_protocol,
             guest_profile,
+            event_text,
         })
     }
 }
@@ -864,6 +876,7 @@ mod tests {
         assert_eq!(d.clone_root, PathBuf::from("/h/dev/src/github.com"));
         assert_eq!(d.clone_protocol, CloneProtocol::Ssh);
         assert_eq!(d.layout, Layout::Auto);
+        assert!(d.event_text);
     }
 
     #[test]
@@ -912,6 +925,29 @@ mod tests {
         assert_eq!(d.clone_root, PathBuf::from("/h/src"));
         assert_eq!(d.memories, Some(PathBuf::from("/h/mem")));
         assert_eq!(d.settings, Some(PathBuf::from("/h/s.json")));
+    }
+
+    #[test]
+    fn event_text_is_on_unless_turned_off() {
+        let sys = FakeSys::new("/h");
+        let off = r#"{"defaults": {"eventText": false}}"#;
+        assert!(!reg(&sys, off).defaults.event_text);
+        assert!(
+            reg(&sys, r#"{"defaults": {"eventText": true}}"#)
+                .defaults
+                .event_text
+        );
+        assert_eq!(
+            err(&sys, r#"{"defaults": {"eventText": "no"}}"#),
+            "YO_EVENT_TEXT must be 'true' or 'false' (got: 'no')"
+        );
+        sys.set_env("YO_EVENT_TEXT", "true");
+        assert!(reg(&sys, off).defaults.event_text);
+        sys.set_env("YO_EVENT_TEXT", "0");
+        assert_eq!(
+            err(&sys, "{}"),
+            "YO_EVENT_TEXT must be 'true' or 'false' (got: '0')"
+        );
     }
 
     #[test]

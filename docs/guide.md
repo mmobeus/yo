@@ -115,6 +115,16 @@ working                cleanup  app   claude   20s    cleanup
 forward), and `idle` has finished its turn. `-o wide` shows more, `-o json`
 everything; see [`yo sessions`](reference.md#yo-sessions).
 
+To see what each was last doing:
+
+```sh
+yo sessions --columns=state,name,activity,tool,prompt
+```
+
+That comes from an event log yo keeps for Claude sessions, which holds the
+start of your prompts and tool calls for 14 days; to keep the text out of it,
+see [the event log](reference.md#the-event-log).
+
 That's the whole basic loop: `yo <name> '<what to do>'`, work, `yo down`.
 
 ## 2. Everyday sessions

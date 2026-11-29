@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::events::EventKind;
 use crate::ledger::HookEvent;
 use crate::paths::Paths;
 use crate::plan::{Action, Note};
@@ -94,6 +95,12 @@ pub trait Harness: Send + Sync {
     /// Its ledger hook's payload as a start or an end, for a harness with
     /// `ledger_hooks`. `None` for anything it doesn't recognize.
     fn hook_event(&self, _payload: &str) -> Option<HookEvent> {
+        None
+    }
+    /// Its hook's payload as an event for the log, with the session's id,
+    /// for a harness with `ledger_hooks`. `None` for anything it doesn't
+    /// log.
+    fn log_event(&self, _payload: &str) -> Option<(String, EventKind)> {
         None
     }
     /// What `yo setup` installs for it, from copies built into yo: files
@@ -208,8 +215,9 @@ pub struct Capabilities {
     pub memory: bool,
     /// Personas: yo's `agents` (Claude: `--agent`).
     pub personas: bool,
-    /// Hooks that keep the ledger current (Claude: `SessionStart`,
-    /// `SessionEnd` calling `yo _session-hook`).
+    /// Hooks that call yo back: those that keep the ledger current
+    /// (Claude: `SessionStart`, `SessionEnd` calling `yo _hook`), and any
+    /// that feed the event log.
     pub ledger_hooks: bool,
     pub remote_control: bool,
     /// `--model`

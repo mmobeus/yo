@@ -9,6 +9,7 @@ use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalSettings, Harness, IdPolicy,
     LiveSession, LiveStatus, PrepareAsk, Prepared, SessionSpec, single_quote, valid_session_id,
 };
+use crate::events::EventKind;
 use crate::ledger::HookEvent;
 use crate::ojson::OValue;
 use crate::paths::Paths;
@@ -301,10 +302,7 @@ impl Harness for Claude {
                     .map(|d| d.join("claude-settings.json"))
             })
             .filter(|f| f.is_file());
-        let hook = format!(
-            "{} _session-hook",
-            single_quote(&ctx.sys.exe().to_string_lossy())
-        );
+        let hook = format!("{} _hook", single_quote(&ctx.sys.exe().to_string_lossy()));
         let contents = settings_layer(
             &[base.as_deref(), extra.as_deref()],
             &hook,
@@ -390,6 +388,77 @@ impl Harness for Claude {
             _ => None,
         }
     }
+
+    /// Every hook yo's settings layer adds. A subagent's tool calls aren't
+    /// the session's focus, and of the notifications only those asking for
+    /// a person count (not the "still idle" one).
+    fn log_event(&self, payload: &str) -> Option<(String, EventKind)> {
+        let d: Value = serde_json::from_str(payload).ok()?;
+        let s = |k: &str| d.get(k).and_then(Value::as_str);
+        let text = |k: &str| s(k).unwrap_or("").to_string();
+        let id = s("session_id").filter(|s| valid_session_id(s))?.to_string();
+        let kind = match s("hook_event_name")? {
+            "SessionStart" => EventKind::SessionStart {
+                cwd: PathBuf::from(text("cwd")),
+                source: text("source"),
+            },
+            "SessionEnd" => EventKind::SessionEnd {
+                reason: text("reason"),
+            },
+            // Claude Code puts its own news of a finished background task
+            // through this hook too: nobody's prompt.
+            "UserPromptSubmit" if !text("prompt").starts_with("<task-notification>") => {
+                EventKind::Prompt {
+                    text: text("prompt"),
+                }
+            }
+            "PostToolUse" if d.get("agent_id").is_none() => EventKind::ToolUsed {
+                tool: s("tool_name")?.to_string(),
+                summary: tool_summary(&d["tool_input"], s("cwd").unwrap_or("")),
+            },
+            "Notification" => match s("notification_type")? {
+                why @ ("permission_prompt"
+                | "elicitation_dialog"
+                | "elicitation_url_dialog"
+                | "agent_needs_input") => EventKind::NeedsInput {
+                    why: why.to_string(),
+                },
+                _ => return None,
+            },
+            "Stop" => EventKind::Idle,
+            _ => return None,
+        };
+        Some((id, kind))
+    }
+}
+
+/// What a tool call is about, from its input: its own description where it
+/// has one (it says more, and holds fewer secrets, than a command), else
+/// the command, file, pattern or address it was given. A path inside `cwd`
+/// is given from there, so what's cut to fit isn't the file's name.
+fn tool_summary(input: &Value, cwd: &str) -> String {
+    let what = [
+        "description",
+        "command",
+        "file_path",
+        "notebook_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+        "skill",
+    ]
+    .iter()
+    .find_map(|k| input.get(k).and_then(Value::as_str))
+    .unwrap_or("");
+    Path::new(what)
+        .strip_prefix(cwd)
+        .ok()
+        .filter(|rest| !cwd.is_empty() && !rest.as_os_str().is_empty())
+        .map_or_else(
+            || what.to_string(),
+            |rest| rest.to_string_lossy().into_owned(),
+        )
 }
 
 /// One session file, if it's an interactive session with an id and a pid.
@@ -533,8 +602,9 @@ fn local_settings(worktree: &Path, clone: &Path, mcp: &[String]) -> Result<()> {
 
 /// A session's settings layer: each of `layers` that's given, merged in
 /// order (objects key by key, lists appended to without repeats, anything
-/// else replaced), then the ledger hooks running `hook`, then the memory
-/// directory.
+/// else replaced), then yo's hooks running `hook`, then the memory
+/// directory. The ledger's hooks (`SessionStart`, `SessionEnd`) are waited
+/// for; those that only feed the event log run beside the session.
 pub fn settings_layer(
     layers: &[Option<&Path>],
     hook: &str,
@@ -546,22 +616,30 @@ pub fn settings_layer(
             .ok_or_else(|| Error::Failed(format!("{}: missing", path.display())))?;
         merge(&mut d, v);
     }
-    let h = OValue::Array(vec![OValue::Object(vec![(
-        "hooks".into(),
-        OValue::Array(vec![OValue::Object(vec![
-            ("type".into(), s("command")),
-            ("command".into(), s(hook)),
-        ])]),
-    )])]);
+    let entry = |beside: bool| {
+        let mut command = vec![("type".into(), s("command")), ("command".into(), s(hook))];
+        if beside {
+            command.push(("async".into(), OValue::Bool(true)));
+        }
+        OValue::Array(vec![OValue::Object(vec![(
+            "hooks".into(),
+            OValue::Array(vec![OValue::Object(command)]),
+        )])])
+    };
+    let hooks = [
+        ("SessionStart", false),
+        ("SessionEnd", false),
+        ("UserPromptSubmit", true),
+        ("PostToolUse", true),
+        ("Notification", true),
+        ("Stop", true),
+    ]
+    .into_iter()
+    .map(|(event, beside)| (event.into(), entry(beside)))
+    .collect();
     merge(
         &mut d,
-        OValue::Object(vec![(
-            "hooks".into(),
-            OValue::Object(vec![
-                ("SessionStart".into(), h.clone()),
-                ("SessionEnd".into(), h),
-            ]),
-        )]),
+        OValue::Object(vec![("hooks".into(), OValue::Object(hooks))]),
     );
     if let Some(m) = memory {
         d.insert("autoMemoryDirectory", s(&m.to_string_lossy()));
@@ -819,6 +897,94 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hook_payloads_as_events() {
+        let ev = |p: Value| Claude.log_event(&p.to_string()).map(|(_, kind)| kind);
+        let on = |name: &str, extra: Value| {
+            let mut p = json!({"hook_event_name": name, "session_id": "s"});
+            for (k, v) in extra.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            ev(p)
+        };
+        let used = |tool: &str, summary: &str| {
+            Some(EventKind::ToolUsed {
+                tool: tool.into(),
+                summary: summary.into(),
+            })
+        };
+        assert_eq!(
+            on(
+                "PostToolUse",
+                json!({"tool_name": "Read", "tool_input": {"file_path": "/w/a.rs"}})
+            ),
+            used("Read", "/w/a.rs")
+        );
+        assert_eq!(
+            on(
+                "PostToolUse",
+                json!({"tool_name": "X", "tool_input": {"n": 1}})
+            ),
+            used("X", "")
+        );
+        assert_eq!(
+            on(
+                "PostToolUse",
+                json!({"tool_name": "Read", "cwd": "/w", "tool_input": {"file_path": "/w/src/a.rs"}})
+            ),
+            used("Read", "src/a.rs")
+        );
+        assert_eq!(
+            on(
+                "PostToolUse",
+                json!({"tool_name": "Grep", "cwd": "/w", "tool_input": {"path": "/w"}})
+            ),
+            used("Grep", "/w")
+        );
+        assert_eq!(
+            on(
+                "UserPromptSubmit",
+                json!({"prompt": "<task-notification>\n<task-id>1</task-id>"})
+            ),
+            None
+        );
+        // A subagent's tool calls aren't the session's focus.
+        assert_eq!(
+            on(
+                "PostToolUse",
+                json!({"tool_name": "Read", "agent_id": "a1"})
+            ),
+            None
+        );
+        for why in [
+            "permission_prompt",
+            "elicitation_dialog",
+            "elicitation_url_dialog",
+            "agent_needs_input",
+        ] {
+            assert_eq!(
+                on(
+                    "Notification",
+                    json!({"notification_type": why, "message": "m"})
+                ),
+                Some(EventKind::NeedsInput { why: why.into() })
+            );
+        }
+        for other in ["idle_prompt", "auth_success", "new_kind"] {
+            assert_eq!(
+                on("Notification", json!({"notification_type": other})),
+                None
+            );
+        }
+        assert_eq!(
+            on("SessionEnd", json!({"reason": "clear"})),
+            Some(EventKind::SessionEnd {
+                reason: "clear".into()
+            })
+        );
+        assert_eq!(on("Stop", json!({})), Some(EventKind::Idle));
+    }
+
     fn spec(msg: Option<&str>) -> SessionSpec {
         SessionSpec {
             command: "claude --permission-mode auto".into(),
@@ -843,19 +1009,28 @@ mod tests {
         fs::write(&b, r#"{"permissions": {"allow": ["x", "y"]}, "model": "n", "hooks": {"SessionStart": [0]}}"#).unwrap();
         let text = settings_layer(
             &[Some(&a), None, Some(&b)],
-            "'/opt/yo' _session-hook",
+            "'/opt/yo' _hook",
             Some(Path::new("/m")),
         )
         .unwrap();
         assert!(text.ends_with("}\n"));
         let v: Value = serde_json::from_str(&text).unwrap();
-        let hook = json!({"hooks": [{"type": "command", "command": "'/opt/yo' _session-hook"}]});
+        let hook = json!({"hooks": [{"type": "command", "command": "'/opt/yo' _hook"}]});
+        let beside =
+            json!({"hooks": [{"type": "command", "command": "'/opt/yo' _hook", "async": true}]});
         assert_eq!(
             v,
             json!({
                 "permissions": {"allow": ["x", "y"], "deny": ["d"]},
                 "model": "n",
-                "hooks": {"Stop": [1], "SessionStart": [0, hook.clone()], "SessionEnd": [hook]},
+                "hooks": {
+                    "Stop": [1, beside.clone()],
+                    "SessionStart": [0, hook.clone()],
+                    "SessionEnd": [hook],
+                    "UserPromptSubmit": [beside.clone()],
+                    "PostToolUse": [beside.clone()],
+                    "Notification": [beside],
+                },
                 "autoMemoryDirectory": "/m",
             })
         );

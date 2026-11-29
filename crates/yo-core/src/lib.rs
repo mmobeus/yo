@@ -17,6 +17,7 @@ pub mod create;
 pub mod down;
 pub mod end;
 pub mod error;
+pub mod events;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod git;
