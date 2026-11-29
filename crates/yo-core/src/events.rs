@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::ledger::Ledger;
+use crate::harness::{Harness, IdPolicy, Launch};
+use crate::ledger::{HookEvent, Ledger};
 use crate::machine::MachineId;
 use crate::paths::Paths;
 use crate::sys::Sys;
@@ -213,7 +214,9 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         let rec = logged
             .as_ref()
             .and_then(|(session, _)| yo_record(&sys, &paths, session, h.hooks_every_session()));
-        if let Some(ev) = ledger {
+        if let Some(ev) = ledger
+            && ends_its_launch(&sys, &paths, &*h, &ev)
+        {
             Ledger::new(sys.clone(), paths.clone()).hook(&ev);
         }
         // A harness whose hooks run for every one of its sessions (Codex's)
@@ -230,6 +233,44 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         }
         return;
     }
+}
+
+/// Whether the ledger hears of `ev`. A deliberate end gives the record
+/// `YO_SESSION_KEY` names its id when it has none yet ([`Ledger::hook`]),
+/// but another session started inside a yo session (a `codex exec`)
+/// inherits its key. So, for a harness that reports its ids, such an end
+/// counts only when it's the launch's own session: the one
+/// [`Harness::reported_id`] finds, by the codename yo told it.
+fn ends_its_launch(sys: &Arc<dyn Sys>, paths: &Paths, h: &dyn Harness, ev: &HookEvent) -> bool {
+    let HookEvent::End { id, .. } = ev else {
+        return true;
+    };
+    let Some(key) = sys.env_nonempty("YO_SESSION_KEY") else {
+        return true;
+    };
+    if h.ids() != IdPolicy::Reported {
+        return true;
+    }
+    let all = Ledger::new(sys.clone(), paths.clone()).all();
+    let Some(rec) = all.iter().find(|e| e.key.0 == key).map(|e| &e.record) else {
+        return true;
+    };
+    if rec.id().is_some() {
+        return true;
+    }
+    let (Some(since), Some(codename)) = (rec.created_at, rec.codename.as_deref()) else {
+        return false;
+    };
+    let taken: Vec<String> = all
+        .iter()
+        .filter_map(|e| e.record.id().map(str::to_string))
+        .collect();
+    let launch = Launch {
+        dir: &rec.worktree,
+        since,
+        codename,
+    };
+    h.reported_id(&**sys, &launch, &taken).as_deref() == Some(id.as_str())
 }
 
 /// The ledger record of the session the hook runs for: the one

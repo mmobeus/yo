@@ -725,7 +725,10 @@ pub struct SessionSpec {
     `SessionEnd` fires on `/quit` and ctrl-d (`reason: "other"`), and not
     when the terminal closes or on SIGTERM, so any `SessionEnd` is a
     deliberate end. The rollouts and thread locks don't show the
-    difference. It fires only in a TUI that runs its own threads, not
+    difference. An end gives a record with no id yet its id only when
+    `reported_id` finds that same session for it: another Codex session
+    started inside a yo session (a `codex exec`) inherits its
+    `YO_SESSION_KEY`, and its end would otherwise take the record (#101). It fires only in a TUI that runs its own threads, not
     through the shared daemon (below).
     So yo's hooks are opt-in: `yo setup` asks at a terminal (or takes
     `--hooks`), adds a `SessionEnd` hook and (from phase 3, step 3) a
