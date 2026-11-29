@@ -64,7 +64,8 @@ pub struct Approve {
     /// The harness, and its command.
     pub harness: String,
     pub command: String,
-    /// What the person does there.
+    /// What the person does there, and how they get back: said before
+    /// the harness opens, since its screen covers the terminal.
     pub how: &'static str,
 }
 

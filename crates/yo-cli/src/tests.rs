@@ -2280,3 +2280,18 @@ fn down_children_says_why_it_skips_each() {
     );
     assert!(out.out.ends_with("nothing to tear down.\n"), "{}", out.out);
 }
+
+/// The question before opening Codex says what to do there and how to get
+/// back, since Codex's screen covers anything printed after it.
+#[test]
+fn setup_approve_question() {
+    let a = yo_core::setup::Approve {
+        harness: "codex".into(),
+        command: "codex".into(),
+        how: "choose Trust all, then /quit to come back to setup",
+    };
+    assert_eq!(
+        crate::setup::approve_question(&a),
+        "Open codex now to approve yo's hooks? choose Trust all, then /quit to come back to setup."
+    );
+}

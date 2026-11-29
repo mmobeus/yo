@@ -768,6 +768,10 @@ fn codex_hook_only_when_asked() {
     assert!(s.contains(&format!("write {HOOKS} hook")), "{s:?}");
     assert_eq!(p.approve.len(), 1);
     assert_eq!(p.approve[0].command, "codex");
+    // Said before Codex opens: what to choose, and how to get back.
+    for want in ["Trust all", "/quit to come back to setup"] {
+        assert!(p.approve[0].how.contains(want), "{}", p.approve[0].how);
+    }
     let cmd = format!("'{}' _session-hook codex", t.sys.exe().display());
     let v = OValue::parse(&t.read(HOOKS)).unwrap();
     let groups = v.get("hooks").and_then(|h| h.get("SessionEnd")).unwrap();
