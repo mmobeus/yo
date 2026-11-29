@@ -1,6 +1,6 @@
 //! `yo down` and `yo sweep`: what they found, the question, and the run.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::Path;
 
 use yo_core::Ctx;
@@ -28,12 +28,11 @@ fn say_notes(out: &mut dyn Write, notes: &[Note]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A yes from stdin.
-fn confirm(out: &mut dyn Write, q: &str) -> bool {
+/// A yes from stdin (through `Sys`, so tests answer it); end of input is a no.
+fn confirm(ctx: &Ctx, out: &mut dyn Write, q: &str) -> bool {
     let _ = write!(out, "{q} [y/N] ");
     let _ = out.flush();
-    let mut ans = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut ans);
+    let ans = ctx.sys.read_answer().unwrap_or_default();
     matches!(ans.trim(), "y" | "Y" | "yes" | "YES")
 }
 
@@ -179,7 +178,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
         }
         return Ok(0);
     }
-    if !d.yes && !confirm(out, question) {
+    if !d.yes && !confirm(ctx, out, question) {
         writeln!(out, "aborted.")?;
         return Ok(0);
     }
@@ -337,7 +336,7 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
     } else {
         format!("Tear down {name}?")
     };
-    if !d.yes && !confirm(out, &question) {
+    if !d.yes && !confirm(ctx, out, &question) {
         writeln!(out, "aborted.")?;
         return Ok(0);
     }
@@ -407,7 +406,7 @@ fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
         return Ok(0);
     }
     let names: Vec<&str> = go.iter().map(|(o, _)| o.name.as_str()).collect();
-    if !d.yes && !confirm(out, &format!("Tear down {}?", names.join(", "))) {
+    if !d.yes && !confirm(ctx, out, &format!("Tear down {}?", names.join(", "))) {
         writeln!(out, "aborted.")?;
         return Ok(0);
     }

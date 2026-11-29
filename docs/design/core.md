@@ -299,6 +299,8 @@ pub trait Sys: Send + Sync {
     fn hostname(&self) -> String;
     fn exe(&self) -> PathBuf;                        // this yo, for hooks that call it back
     fn sleep(&self, d: Duration);                    // iTerm loading a profile yo just wrote
+    fn interactive(&self) -> bool { false }          // stdin and stdout a terminal, so yo can ask
+    fn read_answer(&self) -> Option<String> { None } // a line of stdin: a [y/N] answer
 }
 
 pub trait CommandRunner: Send + Sync {
