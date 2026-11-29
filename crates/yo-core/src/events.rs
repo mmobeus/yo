@@ -32,9 +32,9 @@ const VERSION: u32 = 1;
 /// How many days of events are kept, today's included.
 const KEEP_DAYS: i64 = 14;
 /// The longest prompt or tool summary kept, in characters.
-const TEXT: usize = 200;
+pub(crate) const TEXT: usize = 200;
 /// The longest of the other words kept (a tool's name, a reason).
-const WORD: usize = 80;
+pub(crate) const WORD: usize = 80;
 
 /// One line of the log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

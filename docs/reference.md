@@ -94,9 +94,11 @@ Claude's state comes from its session files
 (`~/.claude/sessions/<pid>.json`, which it doesn't document): if they change,
 sessions show as `running`. Codex's comes from the end of its rollout
 (`~/.codex/sessions/.../rollout-*.jsonl`, not documented either): a turn
-started is `working`, one done or interrupted is `idle`, and its context
-comes from there too (Codex reports no cost). A rollout yo can't make out
-leaves it `running`. Codex doesn't write a permission prompt there, so a
+started is `working`, one done or interrupted is `idle`, and its context,
+last prompt, last tool and activity come from there too, while it runs
+(Codex reports no cost): the prompt is what you typed, and the tool is
+`shell` with its command or `apply_patch` with its files. A rollout yo can't
+make out leaves it `running`, with `-` for what it doesn't say. Codex doesn't write a permission prompt there, so a
 Codex session shows `needs you` only with yo's `PermissionRequest` hook,
 from when the hook ran until Codex writes anything again.
 
@@ -104,8 +106,9 @@ In JSON, `state` is `needs-you`, `waiting?`, `idle`, `working`, `running`,
 `ready`, `ended`, `gone` or `no-id`; `waitingFor` is Claude's own text (Codex's is `permission prompt`);
 `noTab` and `daemon` are the suffixes above; and `since`, `createdAt`,
 `updatedAt`, `endedAt` and `lastActivity` are unix seconds. `lastPrompt`,
-`lastTool` and `lastToolSummary` are as the event log keeps them, as are
-`costUsd` and `contextPct`. A field yo doesn't know is `null`.
+`lastTool` and `lastToolSummary` are as the event log keeps them (Codex's as
+its rollout says them, cut the same way, and with no text when `eventText`
+is off), as are `costUsd` and `contextPct`. A field yo doesn't know is `null`.
 
 Only sessions in the ledger are listed. A running session in a worktree of a
 registered clone is recorded when you list; one started by hand elsewhere

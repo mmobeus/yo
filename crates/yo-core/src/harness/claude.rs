@@ -739,6 +739,7 @@ fn session(d: &Value) -> Option<LiveSession> {
     Some(LiveSession {
         shared: None,
         context_pct: None,
+        focus: super::LiveFocus::default(),
         harness: "claude".to_string(),
         id: id.to_string(),
         pid,

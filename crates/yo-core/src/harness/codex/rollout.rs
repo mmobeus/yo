@@ -1,6 +1,8 @@
 //! What a session is doing, from the end of its rollout: whether a turn is
 //! going (`task_started`) or done (`task_complete`, `turn_aborted`), when
-//! it last wrote anything, and how full its context is (`token_count`).
+//! it last wrote anything, how full its context is (`token_count`), and
+//! its last prompt and tool (`item_completed`: a `UserMessage`, and a
+//! `CommandExecution` or `FileChange`).
 //!
 //! The format is Codex's own and undocumented (checked against 0.172.0),
 //! so anything yo doesn't recognize is skipped, and a rollout that says
@@ -36,17 +38,33 @@ pub struct Tail {
     /// How full its context is, in percent, the way Codex's status line
     /// counts it.
     pub context_pct: Option<f32>,
+    /// What the person last typed (not the context Codex adds to it).
+    pub prompt: Option<String>,
+    /// The last tool call done, and what it was about: `shell` and its
+    /// command, or `apply_patch` and the files, from `cwd` where inside it.
+    pub tool: Option<String>,
+    pub tool_summary: Option<String>,
 }
 
-/// The end of the rollout at `path`. Nothing, for one that can't be read.
-pub fn read(path: &Path) -> Tail {
+impl Tail {
+    fn done(&self) -> bool {
+        self.status.is_some()
+            && self.context_pct.is_some()
+            && self.prompt.is_some()
+            && self.tool.is_some()
+    }
+}
+
+/// The end of the rollout at `path`, of a session in `cwd`. Nothing, for
+/// one that can't be read.
+pub fn read(path: &Path, cwd: &Path) -> Tail {
     let mut tail = Tail::default();
-    let _ = scan(path, &mut |line| visit(&mut tail, line));
+    let _ = scan(path, &mut |line| visit(&mut tail, line, cwd));
     tail
 }
 
 /// Takes in one line, the latest first. Whether that's enough.
-fn visit(tail: &mut Tail, line: &[u8]) -> bool {
+fn visit(tail: &mut Tail, line: &[u8], cwd: &Path) -> bool {
     let Ok(v) = serde_json::from_slice::<Value>(line) else {
         return false;
     };
@@ -70,9 +88,65 @@ fn visit(tail: &mut Tail, line: &[u8]) -> bool {
         Some("token_count") if tail.context_pct.is_none() => {
             tail.context_pct = context_pct(&p["info"]);
         }
+        Some("item_completed") => item(tail, &p["item"], cwd),
         _ => {}
     }
-    tail.status.is_some() && tail.context_pct.is_some()
+    tail.done()
+}
+
+/// A finished item: the person's message, or a tool call. Others (Codex's
+/// own messages, its reasoning, kinds yo doesn't know) say nothing.
+fn item(tail: &mut Tail, it: &Value, cwd: &Path) {
+    let some = |s: String| Some(s).filter(|s| !s.trim().is_empty());
+    match it["type"].as_str() {
+        Some("UserMessage") if tail.prompt.is_none() => {
+            // Its text parts; a skill it names is a part of its own.
+            let text: Vec<&str> = parts(&it["content"])
+                .filter(|c| c["type"] == "text")
+                .filter_map(|c| c["text"].as_str())
+                .collect();
+            tail.prompt = some(text.join(" "));
+        }
+        Some("CommandExecution") if tail.tool.is_none() => {
+            tail.tool = Some("shell".into());
+            tail.tool_summary = command(&it["command"]).and_then(some);
+        }
+        Some("FileChange") if tail.tool.is_none() => {
+            tail.tool = Some("apply_patch".into());
+            let files: Vec<String> = it["changes"]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.keys())
+                .map(|f| from(cwd, f))
+                .collect();
+            tail.tool_summary = some(files.join(", "));
+        }
+        _ => {}
+    }
+}
+
+fn parts(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
+/// The command Codex ran: the script handed to `sh -c` (`-lc`, as Codex
+/// runs it), else the words joined.
+fn command(argv: &Value) -> Option<String> {
+    let words: Vec<&str> = parts(argv).filter_map(Value::as_str).collect();
+    match words.iter().position(|w| matches!(*w, "-c" | "-lc")) {
+        Some(i) => words.get(i + 1).map(|s| (*s).to_string()),
+        None => Some(words.join(" ")).filter(|s| !s.is_empty()),
+    }
+}
+
+/// `file` from `cwd` when it's inside it, so what's cut to fit isn't the
+/// file's name.
+fn from(cwd: &Path, file: &str) -> String {
+    Path::new(file)
+        .strip_prefix(cwd)
+        .ok()
+        .filter(|rest| !cwd.as_os_str().is_empty() && !rest.as_os_str().is_empty())
+        .map_or_else(|| file.to_string(), |r| r.to_string_lossy().into_owned())
 }
 
 /// Codex's own count: the last response's tokens against the window, both
@@ -150,7 +224,7 @@ mod tests {
         let t = TempDir::new().unwrap();
         let p = t.path().join("r.jsonl");
         fs::write(&p, lines.join("\n") + "\n").unwrap();
-        read(&p)
+        read(&p, Path::new("/w"))
     }
 
     const TOKENS: &str = r#"{"type":"token_count","info":{"last_token_usage":{"total_tokens":59000},"model_context_window":200000},"rate_limits":{}}"#;
@@ -203,7 +277,77 @@ mod tests {
             Some(1_795_971_721_000),
             "the last line that parses"
         );
-        assert_eq!(read(Path::new("/nowhere/r.jsonl")), Tail::default());
+        assert_eq!(
+            read(Path::new("/nowhere/r.jsonl"), Path::new("/w")),
+            Tail::default()
+        );
+    }
+
+    fn done(item: &str) -> String {
+        line(
+            "2026-11-29T17:02:00Z",
+            &format!(r#"{{"type":"item_completed","thread_id":"t","turn_id":"u","item":{item}}}"#),
+        )
+    }
+
+    #[test]
+    fn the_last_prompt_and_tool() {
+        // As Codex 0.172.0 writes them; the context it adds is a
+        // `response_item` of the person's role, not an item.
+        let context = r#"{"timestamp":"2026-11-29T17:01:59Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>"}]}}"#;
+        let old = done(
+            r#"{"type":"UserMessage","id":"1","content":[{"type":"text","text":"an older one","text_elements":[]}]}"#,
+        );
+        let typed = done(
+            r#"{"type":"UserMessage","id":"2","content":[{"type":"text","text":"$yo-title\nrenamed","text_elements":[]},{"type":"skill","name":"yo-title","path":"/s/SKILL.md"}]}"#,
+        );
+        let shell = done(
+            r#"{"type":"CommandExecution","id":"3","command":["/bin/zsh","-lc","yo title 'renamed'"],"cwd":"file:///w","status":"completed","aggregated_output":"ok","exit_code":0}"#,
+        );
+        let patch = done(
+            r#"{"type":"FileChange","id":"4","changes":{"/w/src/a.rs":{"type":"update","unified_diff":"@@"},"/elsewhere/b.rs":{"type":"add"}},"status":"completed"}"#,
+        );
+        let said =
+            done(r#"{"type":"AgentMessage","id":"5","content":[{"type":"Text","text":"done"}]}"#);
+
+        let t = tail_of(&[
+            old.clone(),
+            typed.clone(),
+            shell.clone(),
+            said.clone(),
+            context.into(),
+        ]);
+        assert_eq!(t.prompt.as_deref(), Some("$yo-title\nrenamed"));
+        assert_eq!(t.tool.as_deref(), Some("shell"));
+        assert_eq!(t.tool_summary.as_deref(), Some("yo title 'renamed'"));
+
+        let t = tail_of(&[shell, typed, patch, said]);
+        assert_eq!(t.tool.as_deref(), Some("apply_patch"));
+        assert_eq!(t.tool_summary.as_deref(), Some("/elsewhere/b.rs, src/a.rs"));
+
+        // A turn with no tool yet keeps the last one; none at all is none.
+        let t = tail_of(&[old]);
+        assert_eq!(t.prompt.as_deref(), Some("an older one"));
+        assert_eq!((t.tool, t.tool_summary), (None, None));
+    }
+
+    #[test]
+    fn odd_items_say_nothing() {
+        let t = tail_of(&[
+            done(r#"{"type":"CommandExecution","command":"not a list"}"#),
+            done(r#"{"type":"UserMessage","content":[{"type":"text","text":"  "}]}"#),
+            done(r#"{"type":"FileChange","changes":[]}"#),
+            done(r#"{"type":"SomethingNew","tool":"x"}"#),
+            done("null"),
+        ]);
+        assert_eq!(t.prompt, None, "blank isn't a prompt");
+        assert_eq!(t.tool.as_deref(), Some("apply_patch"), "the latest tool");
+        assert_eq!(t.tool_summary, None);
+        assert_eq!(
+            command(&serde_json::json!(["ls", "-a"])).as_deref(),
+            Some("ls -a")
+        );
+        assert_eq!(command(&serde_json::json!(["sh", "-c"])), None);
     }
 
     #[test]

@@ -74,6 +74,7 @@ fn live(id: &str, pid: u32, name: Option<&str>, cwd: PathBuf) -> LiveSession {
         status_since: None,
         shared: None,
         context_pct: None,
+        focus: Default::default(),
     }
 }
 
@@ -113,7 +114,7 @@ fn a_live_name_before_the_ledger() {
     let l = [live(ID, 7, Some("feat"), t.home.clone())];
     assert_eq!(
         resolve(&t.reg, &es, &l, &args(&["feat", "hi"]), false, &[]),
-        Ok(Resolved::Live(l[0].clone()))
+        Ok(Resolved::Live(Box::new(l[0].clone())))
     );
     // Two live sessions with one name: ambiguous.
     let l2 = [l[0].clone(), live("x", 8, Some("feat"), t.home.clone())];
@@ -214,7 +215,7 @@ fn homes() {
         home(&es, std::slice::from_ref(&stray), "cindy"),
         Resolved::Home {
             repo: "cindy-home".into(),
-            target: HomeTarget::Live(stray.clone())
+            target: HomeTarget::Live(Box::new(stray.clone()))
         }
     );
     let running = live("id-old", 10, None, t.home.join("src/cindy-home"));

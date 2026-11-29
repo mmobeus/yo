@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use crate::Ctx;
-use crate::events::EventLog;
+use crate::events::{EventLog, TEXT, WORD, clean};
 use crate::git::current_branch;
 use crate::harness::{self, LiveSession, LiveStatus};
 use crate::ledger::{Adopted, Entry, State, state_of, waiting};
@@ -99,7 +99,8 @@ pub struct SessionStatus {
     pub created_at: Option<i64>,
     pub updated_at: Option<i64>,
     pub ended_at: Option<i64>,
-    /// From the event log, once [`add_focus`] has read it.
+    /// From the harness's own report (Codex's rollout), or the event log
+    /// once [`add_focus`] has read it.
     pub last_prompt: Option<String>,
     pub last_tool: Option<String>,
     pub last_tool_summary: Option<String>,
@@ -294,7 +295,7 @@ pub fn add_branches(ctx: &Ctx, all: &mut [SessionStatus]) {
 }
 
 /// Reads each session's last prompt, last tool, latest activity and usage
-/// from the event log.
+/// from the event log, where the harness's own report hasn't said them.
 pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
     let ids: Vec<(&str, &str)> = all
         .iter()
@@ -304,10 +305,13 @@ pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
     for s in all {
         let Some(id) = &s.session_id else { continue };
         if let Some(f) = focus.get(&(s.harness.clone(), id.clone())) {
-            s.last_prompt = f.prompt.clone();
-            s.last_tool = f.tool.clone();
-            s.last_tool_summary = f.tool_summary.clone();
-            s.last_activity = f.activity;
+            // A harness's own report, where it has one, says it alone.
+            if s.last_tool.is_none() {
+                s.last_tool = f.tool.clone();
+                s.last_tool_summary = f.tool_summary.clone();
+            }
+            s.last_prompt = s.last_prompt.take().or_else(|| f.prompt.clone());
+            s.last_activity = s.last_activity.max(f.activity);
             s.cost_usd = f.cost_usd;
             // The harness's own report, where it has one, is the latest.
             s.context_pct = s.context_pct.or(f.context_pct);
@@ -352,6 +356,16 @@ fn status(
         State::NoId => (Status::NoId, None),
     };
     let daemon_note = running.and_then(|l| l.shared.clone());
+    // The harness's own report of its last prompt and tool (Codex's
+    // rollout), cleaned as the event log's are, and with no text when the
+    // config says to keep none.
+    let focus = running.map(|l| l.focus.clone()).unwrap_or_default();
+    let some = |s: &str, max| Some(clean(s, max)).filter(|s| !s.is_empty());
+    let text_of = |v: &Option<String>| {
+        v.as_deref()
+            .filter(|_| ctx.registry.defaults.event_text)
+            .and_then(|s| some(s, TEXT))
+    };
     let text = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
     SessionStatus {
         key: e.key.0.clone(),
@@ -387,10 +401,10 @@ fn status(
         created_at: r.created_at,
         updated_at: r.updated_at,
         ended_at: r.ended_at,
-        last_prompt: None,
-        last_tool: None,
-        last_tool_summary: None,
-        last_activity: None,
+        last_prompt: text_of(&focus.prompt),
+        last_tool: focus.tool.as_deref().and_then(|t| some(t, WORD)),
+        last_tool_summary: text_of(&focus.tool_summary),
+        last_activity: focus.activity,
         cost_usd: None,
         context_pct: running.and_then(|l| l.context_pct),
     }
@@ -431,6 +445,7 @@ mod tests {
             status_since: since,
             shared: None,
             context_pct: None,
+            focus: Default::default(),
         }
     }
 
@@ -557,6 +572,93 @@ mod tests {
         );
         // Its context, from its own report.
         assert_eq!(got[0].context_pct, Some(25.0));
+    }
+
+    #[test]
+    fn a_harness_that_reports_its_focus_says_it_without_the_log() {
+        use crate::events::{Event, EventKind, EventLog};
+        use crate::harness::LiveFocus;
+        let (t, mut ctx) = ctx();
+        let mut codex = entry("cx", t.path());
+        codex.record.harness = Some("codex".into());
+        let entries = [codex, entry("claude", t.path())];
+        let reported = LiveSession {
+            harness: "codex".into(),
+            focus: LiveFocus {
+                prompt: Some("fix\nthe\u{202e} tests".into()),
+                tool: Some("shell".into()),
+                tool_summary: Some("cargo test".into()),
+                activity: Some(90),
+            },
+            ..live("cx", Some(LiveStatus::Working), Some(10))
+        };
+        let live = [reported, live("claude", Some(LiveStatus::Idle), Some(1))];
+        let log = EventLog::new(&*ctx.sys, &ctx.paths);
+        for (session, harness, ts, kind) in [
+            // A hook's event for the Codex session doesn't hide its report.
+            (
+                "s-cx",
+                "codex",
+                5000,
+                EventKind::SessionEnd {
+                    reason: String::new(),
+                },
+            ),
+            (
+                "s-claude",
+                "claude",
+                7000,
+                EventKind::Prompt {
+                    text: "from the log".into(),
+                },
+            ),
+        ] {
+            log.append(&Event {
+                v: 1,
+                ts,
+                machine: MachineId("m".into()),
+                harness: Some(harness.into()),
+                session: Some(session.into()),
+                key: None,
+                kind,
+            })
+            .unwrap();
+        }
+        let focus = |ctx: &Ctx| {
+            let mut got = statuses(ctx, &entries, &live, None);
+            add_focus(ctx, &mut got);
+            got.iter()
+                .map(|s| {
+                    (
+                        s.name.clone().unwrap(),
+                        s.last_prompt.clone(),
+                        s.last_tool.clone(),
+                        s.last_tool_summary.clone(),
+                        s.last_activity,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            focus(&ctx),
+            [
+                ("claude".into(), some("from the log"), None, None, Some(7)),
+                (
+                    "cx".into(),
+                    some("fix the tests"),
+                    some("shell"),
+                    some("cargo test"),
+                    Some(90)
+                ),
+            ]
+        );
+        // No text kept: the tool's name alone, as the log keeps it.
+        ctx.registry.defaults.event_text = false;
+        assert_eq!(
+            focus(&ctx)[1],
+            ("cx".into(), None, some("shell"), None, Some(90))
+        );
     }
 
     #[test]

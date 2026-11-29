@@ -18,7 +18,7 @@ pub enum Resolved {
     /// A registered agent: its home (`yo agent NAME`).
     Agent(String),
     /// A live session, by the harness's own name for it.
-    Live(LiveSession),
+    Live(Box<LiveSession>),
     /// A ledger session, by yo name, id or 8+ character id prefix, that's
     /// running or can be resumed.
     Ledger(Box<Entry>, State),
@@ -36,7 +36,7 @@ pub enum HomeTarget {
     /// A ledger session running there, or the latest ready one.
     Ledger(Box<Entry>, State),
     /// A live session there the ledger doesn't know.
-    Live(LiveSession),
+    Live(Box<LiveSession>),
     /// None: start one in place.
     New,
 }
@@ -77,7 +77,7 @@ pub fn resolve(
         .filter(|l| l.name.as_deref() == Some(name))
         .collect();
     match named.as_slice() {
-        [one] => return Ok(Resolved::Live((*one).clone())),
+        [one] => return Ok(Resolved::Live(Box::new((*one).clone()))),
         [] => {}
         many => {
             return Err(Ambiguous {
@@ -181,7 +181,7 @@ fn home_target(dir: &Path, entries: &[Entry], live: &[LiveSession]) -> HomeTarge
         .filter(|l| real(&l.cwd) == d)
         .max_by_key(|l| l.updated_at)
     {
-        return HomeTarget::Live(l.clone());
+        return HomeTarget::Live(Box::new(l.clone()));
     }
     if let Some((e, st)) = here.iter().find(|(_, s)| *s == State::Ready) {
         return HomeTarget::Ledger(Box::new((*e).clone()), *st);

@@ -418,6 +418,19 @@ pub struct LiveSession {
     /// How full its context is, in percent, where the harness's own report
     /// says (Codex: its rollout). A harness that logs usage says it there.
     pub context_pct: Option<f32>,
+    /// What it was last doing, where the harness's own report says (Codex:
+    /// its rollout). A harness with hooks says it in the event log.
+    pub focus: LiveFocus,
+}
+
+/// A session's last prompt and tool, by the harness's own report.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveFocus {
+    pub prompt: Option<String>,
+    pub tool: Option<String>,
+    pub tool_summary: Option<String>,
+    /// When it last wrote anything, in unix seconds.
+    pub activity: Option<i64>,
 }
 
 /// Whether `id` looks like a session id yo can pass on: letters, digits,
