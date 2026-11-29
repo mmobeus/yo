@@ -223,6 +223,19 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
     );
     assert_eq!(lines(&paths)[0]["kind"], "needs_input");
 
+    // The record yo launched it for, by the key it was given, though the
+    // id is one yo hasn't recorded yet.
+    sys.set_env("YO_SESSION_KEY", "k");
+    hook(sys.clone(), None, &ASKS.replace(r#""s""#, r#""s2""#));
+    assert_eq!(
+        notifications(&sys)[1],
+        [
+            "-",
+            "yo: my-fix needs you",
+            "permission prompt · [api] Fix it"
+        ]
+    );
+
     // A session the ledger doesn't hold.
     let (_t, sys, _) = sandbox();
     hook(sys.clone(), None, ASKS);

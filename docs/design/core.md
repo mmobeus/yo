@@ -1089,8 +1089,9 @@ As built in step 2 (`events.rs`), from what Claude Code 2.1.332 sends:
 - The log holds prompt and tool text, so it's `0700`/`0600`, each string is
   one line of at most 200 characters, days older than 14 are deleted (by the
   day's first event, and by `yo sessions`), and `eventText: false` keeps no
-  text. The hook reads that one setting and nothing else of the config; one
-  it can't read means no text.
+  text. Of the config, the hook reads only `eventText` and `notify` (it also
+  reads the ledger); a config it can't read means no text and no
+  notification.
 - **Notifications** come from the hook too: a `needs_input` event raises a
   macOS notification through `osascript` (its title and text in `argv`),
   naming the session from the ledger and giving what it waits for and its
