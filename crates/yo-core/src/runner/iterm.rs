@@ -1289,6 +1289,32 @@ mod tests {
     }
 
     #[test]
+    fn a_free_pane_that_cannot_be_typed_into_gets_a_new_tab() {
+        // The pane closed since it was found, or osascript failed.
+        for answer in [Some(ok("notfound\n")), None] {
+            let sys = FakeSys::new("/nonexistent-home");
+            marked_panes(&sys, "A\t/dev/ttys001\tpty-W/1\n");
+            login_shell_on(&sys, "ttys001", 11);
+            let s = resuming();
+            if let Some(a) = &answer {
+                sys.answer("osascript", &["-", "A", &s.title, "yo:yo", RUN], a.clone());
+            }
+            let _ = iterm(Layout::Split).launch(&sys, &s);
+            let open = ran(&sys, OPEN).remove(0);
+            let args: Vec<&str> = open.iter().map(String::as_str).collect();
+            sys.answer_ok("osascript", &args, "pty-W/2\n");
+            let l = iterm(Layout::Split).launch(&sys, &s).unwrap();
+            assert!(
+                matches!(&l, Launched::Opened { tab: Some(t), .. } if t == "pty-W/2"),
+                "{l:?}"
+            );
+            assert_eq!(ran(&sys, REUSE).len(), 2);
+            // Only the new tab's title is kept.
+            assert_eq!(sys.spawned().len(), 1);
+        }
+    }
+
+    #[test]
     fn only_a_resume_looks_and_only_while_iterm_runs() {
         let sys = FakeSys::new("/nonexistent-home");
         marked_panes(&sys, "A\t/dev/ttys001\tpty-W/1\n");

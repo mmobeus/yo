@@ -595,7 +595,7 @@ fn adopt_forget_and_title() {
 /// detached `yo` it starts types the command there once it has exited.
 #[test]
 fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
-    let (_t, sys, api, _wt) = with_session();
+    let (t, sys, api, _wt) = with_session();
     sys.set_env("YO_DRY_LAUNCH", "");
     let key = "src__api-worktrees__feat";
     sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
@@ -614,6 +614,12 @@ fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
         "{}",
         out.out
     );
+    // The record has the reused pane's tab.
+    let rec = t
+        .path()
+        .join(".local/state/yo/sessions/src__api-worktrees__feat.json");
+    let rec = fs::read_to_string(rec).unwrap();
+    assert!(rec.contains(r#""tab": "pty-W/40""#), "{rec}");
 
     // What it started, run: that yo has exited, and the shell is back.
     let spawned = sys.spawned().pop().unwrap();
@@ -627,6 +633,44 @@ fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(sys.calls().iter().any(|c| c.args == typed));
     assert!(typed.last().unwrap().contains("--resume abcdef12-"));
+}
+
+/// A resume from elsewhere into the session's idle pane says so; a dry run
+/// says it may, unless told where to go.
+#[test]
+fn resume_into_its_old_tab_is_said() {
+    let (_t, sys, api, _wt) = with_session();
+    let may = ", in the tab it ran in if that's still open and free\n";
+    let out = yo(&sys, &api, &["feat", "--dry-run"]);
+    assert!(out.out.contains(may), "{}{}", out.out, out.err);
+
+    sys.set_env("YO_DRY_LAUNCH", "");
+    let key = "src__api-worktrees__feat";
+    sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
+    sys.answer_ok("osascript", &["-", key], "A\t/dev/ttys001\tpty-W/40\n");
+    let tty = Some("ttys001");
+    sys.add_process(10, "login", tty);
+    sys.set_command(10, "/usr/bin/login -fpl me");
+    sys.add_child(11, "-zsh", tty, 10);
+    sys.set_foreground("ttys001", 11);
+    // Unanswered, the typing fails; then answer just what was asked.
+    yo(&sys, &api, &["resume", "feat"]);
+    let typed = sys
+        .calls()
+        .into_iter()
+        .find(|c| c.args.len() == 5 && c.args[1] == "A")
+        .unwrap()
+        .args;
+    let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
+    sys.answer_ok("osascript", &typed, "ok\n");
+    let out = yo(&sys, &api, &["resume", "feat"]);
+    assert!(
+        out.out
+            .contains("==> reopened 'feat' in the tab it ran in\n"),
+        "{}{}",
+        out.out,
+        out.err
+    );
 }
 
 #[test]

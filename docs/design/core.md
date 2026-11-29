@@ -806,8 +806,9 @@ launch (`user.yoSession`, the ledger key; `adopt` sets it too), not by the
 record's `tab`: a split tab's two panes share a tab id, and the id can be
 another tab's after iTerm restarts. It's reused only when the process table
 says its login shell is in the foreground, or yo itself run from that shell;
-then a detached `yo _type-in-pane` types once yo has exited. Anything else
-gets a new tab.
+then a detached `yo _type-in-pane` types once yo has exited, and types
+nothing (with no new tab) if the shell doesn't come back in time. Anything
+else gets a new tab.
 
 ```rust
 pub trait Runner {

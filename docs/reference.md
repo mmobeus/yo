@@ -164,7 +164,13 @@ instead of opening another tab, when all of these hold:
 - neither `--tab` nor `--new-window` was given.
 
 Otherwise the session gets a new tab, as before. Anything half typed at the
-prompt is cleared (ctrl-u) before the command.
+prompt is abandoned (ctrl-c) before the command.
+
+Run from the pane itself, yo has already said "reopening" when the command is
+typed, so it can't fall back to a new tab: nothing is typed if the shell isn't
+back at its prompt within 5 seconds of yo exiting (`yo resume x; make`, say),
+if yo is still running 10 minutes later (`resume-all` waiting at a question),
+or if the pane has closed. The session stays ready: resume it again.
 
 ## Config file
 

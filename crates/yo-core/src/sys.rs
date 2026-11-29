@@ -329,13 +329,7 @@ impl ProcessTable for RealSys {
             .output()
             .ok()
             .filter(|o| o.status.success())?;
-        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
-            let mut cols = l.split_whitespace();
-            let pid = cols.next()?;
-            (cols.next() == Some(pid))
-                .then(|| pid.parse().ok())
-                .flatten()
-        })
+        foreground_leader(&String::from_utf8_lossy(&out.stdout))
     }
 
     fn signal(&self, pid: u32, sig: Signal) -> bool {
@@ -361,6 +355,18 @@ fn ps_field(pid: u32, field: &str) -> Option<String> {
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// Of `ps -o pid=,tpgid=` for one terminal, the process leading its
+/// foreground group: the one whose pid is that group's.
+fn foreground_leader(ps: &str) -> Option<u32> {
+    ps.lines().find_map(|l| {
+        let mut cols = l.split_whitespace();
+        let pid = cols.next()?;
+        (cols.next() == Some(pid))
+            .then(|| pid.parse().ok())
+            .flatten()
+    })
 }
 
 /// 16 random bytes from the system's generator.
@@ -394,6 +400,18 @@ mod tests {
         assert!(parts[2].starts_with('4'));
         assert!(matches!(&parts[3][..1], "8" | "9" | "a" | "b"));
         assert_ne!(id, RealSys.new_session_id());
+    }
+
+    #[test]
+    fn the_foreground_leader_is_the_group_being_typed_to() {
+        // At its prompt the shell leads; with a child in front, the child.
+        let idle = "  100   101\n  101   101\n";
+        assert_eq!(foreground_leader(idle), Some(101));
+        let busy = "  100   102\n  101   102\n  102   102\n  103   102\n";
+        assert_eq!(foreground_leader(busy), Some(102));
+        // The leader has gone (a pipeline's first command), or nothing.
+        assert_eq!(foreground_leader("  101   102\n  103   102\n"), None);
+        assert_eq!(foreground_leader(""), None);
     }
 
     #[test]
