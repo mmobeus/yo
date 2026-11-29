@@ -231,3 +231,31 @@ fn homes() {
         }
     ));
 }
+
+#[test]
+fn near_command_by_edit_distance() {
+    let cmds = ["setup", "down", "ls", "resume", "resume-all"];
+    let near = |w| near_command(w, cmds);
+    // One edit, including a swap; two for a command over 4 letters.
+    assert_eq!(near("setpu"), Some("setup"));
+    assert_eq!(near("stup"), Some("setup"));
+    assert_eq!(near("sertpu"), Some("setup"));
+    assert_eq!(near("dwon"), Some("down"));
+    assert_eq!(near("sl"), Some("ls"));
+    assert_eq!(near("l"), Some("ls"));
+    // The closest wins.
+    assert_eq!(near("resume-al"), Some("resume-all"));
+    assert_eq!(near("resum"), Some("resume"));
+    // Too far for a short command.
+    assert_eq!(near("docs"), None);
+    assert_eq!(near("yo"), None);
+    assert_eq!(near("lab"), None);
+    assert_eq!(near("feat"), None);
+    // Only lowercase letters and `-` are ever compared.
+    assert_eq!(near("Setpu"), None);
+    assert_eq!(near("down_"), None);
+    assert_eq!(near("issue_91"), None);
+    assert_eq!(near("dwon2"), None);
+    assert_eq!(near("https://github.com/o/r/pull/1"), None);
+    assert_eq!(near(""), None);
+}

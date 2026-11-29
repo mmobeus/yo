@@ -30,7 +30,9 @@ Usage:
                        also matches <prefix>/<INPUT> (the classic reuse case)
     session name       otherwise: a new branch off the repo's base branch,
                        named <INPUT> (<prefix>/<INPUT> when a branchPrefix
-                       is configured)
+                       is configured). A name that looks like a mistyped
+                       command (yo setpu, yo dwon) is refused; `yo -- NAME`
+                       starts a session with that name anyway
     - or (omitted)     timestamped session (sesh_YYYYmmdd_HHMMSS) with a fun
                        window title ("Adventurous Possum"). `-` is the
                        explicit spelling so an [extra] can follow:

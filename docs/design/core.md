@@ -576,6 +576,12 @@ Today this order is spread over `main`, `cmd_reach` and `cmd_home_reach`.
 Having it in one function, tested case by case, is one of the main things the
 port buys.
 
+A `New` with no flags whose NAME looks like a mistyped command (`yo setpu`)
+is refused before anything is created. The rule is `resolve::near_command`,
+pure over a list of commands; the CLI hands it clap's visible commands and
+aliases, since only it knows them. `yo -- NAME` counts as a flag, so it
+always creates.
+
 ## Harnesses
 
 A harness is a coding agent's CLI: `claude`, `codex`, and later others. Most of

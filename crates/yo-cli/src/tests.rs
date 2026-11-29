@@ -5,7 +5,6 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use clap::Parser;
 use yo_core::fake::{FakeSys, TempDir};
 use yo_core::sys::Sys;
 
@@ -19,7 +18,7 @@ struct Out {
 }
 
 fn yo(sys: &Arc<FakeSys>, cwd: &Path, args: &[&str]) -> Out {
-    let cli = Cli::try_parse_from(std::iter::once("yo").chain(args.iter().copied())).unwrap();
+    let cli = Cli::from_args(std::iter::once("yo").chain(args.iter().copied())).unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = run(&cli, sys.clone(), cwd, &mut out, &mut err);
     Out {
@@ -368,7 +367,7 @@ fn sessions_columns_and_filters() {
         ["sessions", "--columns=nme", "--needs-me"],
     ] {
         assert!(
-            Cli::try_parse_from(std::iter::once("yo").chain(args)).is_err(),
+            Cli::from_args(std::iter::once("yo").chain(args)).is_err(),
             "{args:?}"
         );
     }
@@ -493,7 +492,7 @@ impl std::io::Write for Screen {
 }
 
 fn watch(sys: &Arc<FakeSys>, cwd: &Path, args: &[&str], frames: usize) -> (i32, String, String) {
-    let cli = Cli::try_parse_from(std::iter::once("yo").chain(args.iter().copied())).unwrap();
+    let cli = Cli::from_args(std::iter::once("yo").chain(args.iter().copied())).unwrap();
     let mut out = Screen {
         frames,
         seen: Vec::new(),
@@ -555,7 +554,7 @@ fn watch_fits_the_terminal_and_needs_one() {
 fn the_hook_goes_by_both_names() {
     use crate::cli::Command;
     for args in [["yo", "_hook", "codex"], ["yo", "_session-hook", "codex"]] {
-        let cli = Cli::try_parse_from(args).unwrap();
+        let cli = Cli::from_args(args).unwrap();
         assert!(
             matches!(&cli.command, Some(Command::Hook { harness: Some(h) }) if h == "codex"),
             "{args:?}"
@@ -648,6 +647,44 @@ fn create_dry_run_shows_the_plan_and_changes_nothing() {
             .iter()
             .any(|c| c.args.iter().any(|a| a == "fetch" || a == "worktree"))
     );
+}
+
+#[test]
+fn a_mistyped_command_starts_nothing_and_dashes_start_it_anyway() {
+    let (t, sys, api) = with_clone();
+    sys.set_env("YO_DRY_LAUNCH", "1");
+    for typo in [
+        &["setpu"][..],
+        &["dwon", "a message"],
+        &["--dry-run", "sesions"],
+    ] {
+        let out = yo(&sys, &api, typo);
+        assert_eq!(out.code, 1, "{typo:?}: {}", out.out);
+        let name = typo.iter().find(|a| !a.starts_with('-')).unwrap();
+        assert!(
+            out.err.contains(&format!("use `yo -- {name}`")),
+            "{}",
+            out.err
+        );
+    }
+    assert!(
+        !sys.calls()
+            .iter()
+            .any(|c| c.args.iter().any(|a| a == "fetch" || a == "worktree")),
+        "nothing ran"
+    );
+    assert!(!t.path().join(".local").exists(), "nothing written");
+    assert!(
+        yo(&sys, &api, &["setpu"])
+            .err
+            .contains("'setpu' looks like `yo setup`")
+    );
+
+    let out = yo(&sys, &api, &["--dry-run", "--", "setpu"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(out.out.contains("--name setpu "), "{}", out.out);
+    let out = yo(&sys, &api, &["--dry-run", "--tab", "dwon"]);
+    assert_eq!(out.code, 0, "{}", out.err);
 }
 
 #[test]

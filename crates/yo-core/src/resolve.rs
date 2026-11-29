@@ -177,5 +177,54 @@ fn home_target(dir: &Path, entries: &[Entry], live: &[LiveSession]) -> HomeTarge
     HomeTarget::New
 }
 
+/// The command in `commands` that `word` looks like a mistyping of, if any:
+/// within a Damerau-Levenshtein distance of 1 of a command of up to 4
+/// letters, or 2 of a longer one; the closest wins, the first on a tie.
+/// Only words of lowercase letters and `-` are compared, so URLs,
+/// `issue_91`, `sesh_...` and the like never match.
+pub fn near_command<'a>(
+    word: &str,
+    commands: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    if word.is_empty() || !word.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+        return None;
+    }
+    let mut best: Option<(usize, &str)> = None;
+    for c in commands {
+        let d = osa_distance(word, c);
+        let max = if c.chars().count() <= 4 { 1 } else { 2 };
+        if d <= max && best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// Edits (insert, delete, substitute, swap two neighbours) from `a` to `b`:
+/// optimal string alignment, the restricted Damerau-Levenshtein distance.
+fn osa_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, v) in d[0].iter_mut().enumerate() {
+        *v = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
 #[cfg(test)]
 mod tests;
