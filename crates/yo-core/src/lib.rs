@@ -139,6 +139,32 @@ impl Ctx {
         self.harnesses.iter().any(|h| h.inside(&*self.sys))
     }
 
+    /// Whether yo runs inside a session in a shared server
+    /// ([`harness::LiveSession::shared`]).
+    pub fn inside_shared(&self) -> bool {
+        self.own_session_of().is_some_and(|(h, id)| {
+            h.live(&*self.sys)
+                .iter()
+                .any(|l| l.id == id && l.shared.is_some())
+        })
+    }
+
+    /// `var`, when it's this session's own: inside a shared server, the
+    /// environment is the server's, so its tab and record are another's.
+    fn own_env(&self, var: &str) -> Option<String> {
+        self.sys.env_nonempty(var).filter(|_| !self.inside_shared())
+    }
+
+    /// iTerm's id for the session yo runs in (`ITERM_SESSION_ID`).
+    pub fn own_tab_env(&self) -> Option<String> {
+        self.own_env("ITERM_SESSION_ID")
+    }
+
+    /// The ledger record yo launched this session for (`YO_SESSION_KEY`).
+    pub fn own_key_env(&self) -> Option<String> {
+        self.own_env("YO_SESSION_KEY")
+    }
+
     /// The session yo runs inside, and its harness.
     pub fn own_session_of(&self) -> Option<(&dyn Harness, String)> {
         self.harnesses

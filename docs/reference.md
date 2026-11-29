@@ -23,7 +23,7 @@ as `--flag=value` or `--flag value`.
 | `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. Aliases `rm`, `teardown` |
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. One whose harness can't say (Codex) is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it; one yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
-| `yo sessions [--from=SESSION]` | list the ledger: running, running (no tab), ready, ended, gone, no-id, waiting? (a Codex session with no id yet, a while after launch: likely stopped at a prompt in its tab). `--from`: only those started with `--from=SESSION`. Alias `ls` |
+| `yo sessions [--from=SESSION]` | list the ledger: running, running (no tab), running (daemon), ready, ended, gone, no-id, waiting? (a Codex session with no id yet, a while after launch: likely stopped at a prompt in its tab). `--from`: only those started with `--from=SESSION`. Alias `ls` |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session; bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
@@ -263,6 +263,7 @@ What each harness gets:
 | `--model` | yes | yes (`-m`) |
 | `--agent`, agents' homes | yes | no |
 | settings layer, shared memory | yes | no |
+| process | the session's own `claude` | the session's own `codex`: yo passes `--no-daemon`, unless `harnesses.codex` has it or `--remote`. See "Codex's shared daemon" below |
 | trust | a worktree of a trusted repo is pre-trusted | Codex asks once per repo (its main clone), and its worktrees inherit that. For a worktree of a trusted repo it hasn't trusted, yo asks at a terminal and on a yes adds the clone to `~/.codex/config.toml`; otherwise it warns that Codex will ask in the tab |
 | running or not | `~/.claude/sessions` | the thread lock a running `codex` holds (`~/.codex/thread-writer-locks`), found with `lsof` |
 | quit deliberately | `/exit` marks it ended | with yo's hook (`yo setup` adds it, when asked, and Codex approves it), `/quit` and ctrl-d mark it ended. Without it, a quit session stays ready, so `resume-all` brings it back |
@@ -270,6 +271,15 @@ What each harness gets:
 | status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden |
 | `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in |
 | inside a session | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` |
+
+**Codex's shared daemon.** A Codex you start by hand (plain `codex`) runs in a
+background server shared with your other Codex tasks, and `/quit` there only
+disconnects: the turn goes on. If you `$yo-adopt` one, yo can't reach or end
+it. `yo sessions` shows it as `running (daemon)`; `yo NAME` and `yo down` say
+so and never signal the server; `down NAME --yes` and `--children` leave it
+alone; nothing closes or retitles its tab from inside it. `codex agents` lists
+it (select it, then `x` stops its turn). To bring it under yo, quit it and
+`yo resume` it.
 
 ## Environment
 

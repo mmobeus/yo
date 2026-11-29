@@ -26,6 +26,9 @@
 //! and a small number, so after iTerm restarts, an old record's tab may be
 //! someone else's. [`children`] finds the sessions this one started, for
 //! `yo down --children`.
+//!
+//! A session in a server shared with others ([`LiveSession::shared`]) is
+//! never ended: `down` says it's left running, and `--yes` refuses it.
 
 use std::path::{Path, PathBuf};
 
@@ -66,10 +69,11 @@ pub enum Found {
     },
 }
 
-/// The tab to close: iTerm's id for the session yo runs in
-/// (`ITERM_SESSION_ID`), if it's in one.
-fn own_tab(ctx: &Ctx) -> Option<String> {
-    ctx.sys.env_nonempty("ITERM_SESSION_ID")
+/// What `down` says of a session in a shared server, which it leaves alone.
+fn left_shared(harness: &str, how: &str) -> String {
+    format!(
+        "its {harness} session runs in a background server shared with other sessions, so yo leaves it running: {how}"
+    )
 }
 
 pub fn plan_down(ctx: &Ctx, runner: &dyn Runner, cwd: &Path, o: DownOpts) -> Result<(Found, Plan)> {
@@ -179,7 +183,8 @@ fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mu
     let in_it = live
         .as_ref()
         .is_some_and(|l| inside.as_deref() == Some(l.id.as_str()));
-    let tab = own_tab(ctx);
+    // The tab to close: the one yo runs in, if yo can tell which that is.
+    let tab = ctx.own_tab_env();
     // From outside it, only a session in this very tab is ours to end: its
     // recorded tab is the one yo runs in. A `down` typed in some other shell
     // under the directory mustn't end a session in another tab.
@@ -196,7 +201,20 @@ fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mu
     } else {
         here == Some(true)
     };
-    match live {
+    // A shared server is never ended; from inside it, nothing says which
+    // tab is the session's, so none is closed.
+    if let Some(l) = &live
+        && let Some(how) = &l.shared
+    {
+        plan.notes.push(Note::Warn(left_shared(&l.harness, how)));
+        if in_it {
+            plan.notes.push(Note::Info(
+                "its tab is left open: yo can't tell which it is (close it by hand)".into(),
+            ));
+            return;
+        }
+    }
+    match live.filter(|l| l.shared.is_none()) {
         Some(l) if ours => plan.actions.push(Action::EndSession {
             harness: l.harness,
             id: l.id,
@@ -234,7 +252,7 @@ fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mu
 /// Several there and none of them picked is refused: closing the tab would
 /// leave its session running with no tab and its record kept (#52).
 fn here_key(ctx: &Ctx, runner: &dyn Runner, dir: &Path) -> Result<Option<Key>> {
-    if let Some(k) = ctx.sys.env_nonempty("YO_SESSION_KEY") {
+    if let Some(k) = ctx.own_key_env() {
         return Ok(Some(Key(k)));
     }
     let all = ctx.ledger().all();
@@ -257,7 +275,9 @@ fn here_key(ctx: &Ctx, runner: &dyn Runner, dir: &Path) -> Result<Option<Key>> {
         return Ok(None);
     }
     // Only asked with more than one to pick from: it's a round trip to iTerm.
-    let mine = own_tab(ctx).and_then(|s| runner.own_tab(&*ctx.sys, &s));
+    let mine = ctx
+        .own_tab_env()
+        .and_then(|s| runner.own_tab(&*ctx.sys, &s));
     if let Some(e) = mine
         .as_deref()
         .and_then(|t| here.iter().find(|e| e.record.tab() == Some(t)))
@@ -322,6 +342,8 @@ pub struct Other {
     /// For one whose harness can't say whether it's working: why yo can't
     /// quit it by typing into it, if it can't.
     pub cant_quit: Option<String>,
+    /// It runs in a shared server, which `down` leaves running.
+    pub shared: bool,
 }
 
 /// What `down NAME` would do to session `e`, from outside it: end it if
@@ -378,9 +400,19 @@ fn plan_named(
     // ended, a hidden chat can't be told from a stale tab.
     let shown = runner.tabs(sys);
     let tab = confirm_tab(ctx, shown.as_ref(), rec, live.as_ref());
-    let quit = (activity == Activity::Unknown)
+    let shared = live.as_ref().and_then(|l| {
+        l.shared
+            .as_ref()
+            .map(|how| (l.harness.clone(), how.clone()))
+    });
+    let quit = (activity == Activity::Unknown && shared.is_none())
         .then(|| quit_session(ctx, shown.as_ref(), live.as_ref(), &tab, !o.yes));
-    let cant_quit = quit.as_ref().and_then(|q| q.as_ref().err().cloned());
+    let cant_quit = match &shared {
+        Some((_, how)) => Some(format!(
+            "it runs in a background server shared with other sessions ({how})"
+        )),
+        None => quit.as_ref().and_then(|q| q.as_ref().err().cloned()),
+    };
     if refuse && let Some(why) = &cant_quit {
         return Err(Error::Refused(format!(
             "refusing: yo can't tell whether {name} is still working, and can't quit it: {why}; without --yes, yo asks"
@@ -391,7 +423,10 @@ fn plan_named(
     if let Some(Ok(q)) = quit {
         plan.actions.push(q);
     }
-    if let Some(l) = live {
+    if let Some((harness, how)) = &shared {
+        plan.notes.push(Note::Warn(left_shared(harness, how)));
+    }
+    if let Some(l) = live.filter(|l| l.shared.is_none()) {
         plan.actions.push(Action::EndSession {
             harness: l.harness,
             id: l.id,
@@ -424,6 +459,7 @@ fn plan_named(
             activity,
             tab,
             cant_quit,
+            shared: shared.is_some(),
         },
         plan,
     ))

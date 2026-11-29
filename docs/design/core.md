@@ -15,7 +15,7 @@
 | before 1 | the gates: CI, lints, review skills, skill tuning | done (#11, PRs #13, #14, #15, #16) |
 | 1 | Rust core with CLI parity | done (#18, #19, #20, #21; PRs #22 to #32, and the switch, PR #33): the parity harness taken out of the plan; `Sys`, config, the registry and the ledger; `yo-cli` on clap; every command ported, area by area; one review round over the whole phase (#21); `install.sh` builds the binary, and `scripts/yo` is retired |
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
-| 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58) |
+| 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | not started |
 | 4 | `yo tui` | not started |
 | 5 | the daemon, ACP runner and relay | not started |
@@ -676,6 +676,30 @@ pub struct SessionSpec {
     holds a lock on `~/.codex/thread-writer-locks/<id>.lock` (removed when
     it exits, left unheld by a crash); `lsof` says which process holds it,
     and where that process is.
+  - **The shared daemon:** a plain `codex` attaches to a background
+    `codex app-server ... --managed-daemon` that every such TUI shares
+    (`app-server-daemon`), and that process runs the turns. It holds their
+    thread locks, keeps an idle thread's for a while after the TUI leaves,
+    and runs commands in the environment it was started with
+    (`ITERM_SESSION_ID` names whatever tab that was), in no session's
+    directory. `/quit` there only disconnects: checked mid-turn, the turn
+    ran to its end. A TUI with `--no-daemon` (or, before yo passed it, any
+    `-c` override) runs its own threads, so **yo passes `--no-daemon`** at
+    launch and resume, unless the configured command has it or `--remote`.
+    That keeps the model of one TUI process per session, its pid the
+    session's. A session found in a daemon anyway (started by hand, then
+    adopted) is marked shared (`LiveSession::shared`: its lock's holder has
+    no terminal and runs `app-server`). yo never signals that process or
+    types into it, takes its directory from the rollout, ignores the
+    inherited `ITERM_SESSION_ID` and `YO_SESSION_KEY` inside it, lists it as
+    `running (daemon)`, and on `down` says the session is left running
+    (`codex agents` stops its turn). `down NAME --yes` and `--children`
+    leave it alone. Interrupting it over the daemon's protocol
+    (`turn/interrupt`) isn't worth building for sessions yo didn't start.
+  - **Ending a TUI mid-turn** (0.172.0, `--no-daemon` or `-c`): `/quit`
+    ends the turn and the command it's running. HUP, TERM and KILL end the
+    turn, but a shell command it was running is in its own process group,
+    survives, and finishes, in a worktree `down` may have removed by then.
   - **Hooks:** Codex has them (`SessionStart`, `SessionEnd` and a dozen
     more, in `hooks.json` or `config.toml`), but each must be approved
     before it runs. An approval is kept in `config.toml` as
@@ -689,11 +713,8 @@ pub struct SessionSpec {
     `SessionEnd` fires on `/quit` and ctrl-d (`reason: "other"`), and not
     when the terminal closes or on SIGTERM, so any `SessionEnd` is a
     deliberate end. The rollouts and thread locks don't show the
-    difference. It fires only in a TUI that runs its own threads. A plain
-    `codex` attaches to Codex's shared background daemon
-    (`app-server-daemon`), where `/quit` only disconnects and the thread
-    lives on. A `-c` override keeps the TUI off the daemon, and yo always
-    passes one.
+    difference. It fires only in a TUI that runs its own threads, not
+    through the shared daemon (below).
     So yo's hook is opt-in: `yo setup` asks at a terminal (or takes
     `--hooks`), adds a `SessionEnd` hook running `yo _session-hook codex` to
     `~/.codex/hooks.json` (yo's entry keeps its place, so its approval
@@ -850,8 +871,8 @@ pub struct LaunchSpec {
   to exit. Signals kill Codex without restoring the terminal; `/quit`
   restores it. The quit is planned first, so if it can't be reached or
   doesn't exit, nothing has been torn down: `--yes` refuses, saying why;
-  asked, yo ends it as before. `/quit` may leave a turn running in
-  Codex's daemon (#76). A worktree is
+  asked, yo ends it as before. A session in Codex's shared daemon is
+  neither quit nor ended (see "Harnesses"). A worktree is
   held by any session running in it, even one whose id the record doesn't
   have (as sweep keeps it). A worktree yo's own session runs in is
   refused, whoever else runs there, so yo never removes the checkout

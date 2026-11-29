@@ -97,6 +97,13 @@ impl FakeSys {
         self.add_child(pid, comm, tty, 1);
     }
 
+    /// Running process `pid`'s command line.
+    pub fn set_command(&self, pid: u32, command: &str) {
+        if let Some(p) = lock(&self.procs.table).get_mut(&pid) {
+            p.command = Some(command.to_string());
+        }
+    }
+
     /// A running process whose parent is `ppid`.
     pub fn add_child(&self, pid: u32, comm: &str, tty: Option<&str>, ppid: u32) {
         lock(&self.procs.table).insert(
@@ -105,6 +112,7 @@ impl FakeSys {
                 comm: comm.to_string(),
                 tty: tty.map(str::to_string),
                 ppid,
+                command: None,
             },
         );
     }
@@ -228,6 +236,8 @@ struct Proc {
     comm: String,
     tty: Option<String>,
     ppid: u32,
+    /// Its command line, when it's more than `comm`.
+    command: Option<String>,
 }
 
 #[derive(Default)]
@@ -240,6 +250,12 @@ struct FakeProcs {
 impl ProcessTable for FakeProcs {
     fn comm(&self, pid: u32) -> Option<String> {
         lock(&self.table).get(&pid).map(|p| p.comm.clone())
+    }
+
+    fn command(&self, pid: u32) -> Option<String> {
+        lock(&self.table)
+            .get(&pid)
+            .map(|p| p.command.clone().unwrap_or_else(|| p.comm.clone()))
     }
 
     fn tty(&self, pid: u32) -> Option<String> {
@@ -307,6 +323,14 @@ pub struct FakeCodex<'a> {
 }
 
 impl FakeCodex<'_> {
+    /// Turns running process `pid` into Codex's shared daemon: no terminal,
+    /// running `app-server`.
+    pub fn daemon(&self, pid: u32) {
+        self.sys.add_process(pid, "codex", None);
+        self.sys
+            .set_command(pid, "codex app-server --listen unix:// --managed-daemon");
+    }
+
     /// Session `id`'s rollout, as the TUI (`source: "cli"`, or what's
     /// given) writes it: filed under `day` (`YYYY/MM/DD`), starting `at` (a
     /// UTC timestamp like `2026-11-27T03:53:30.908Z`) in `cwd`, told it's

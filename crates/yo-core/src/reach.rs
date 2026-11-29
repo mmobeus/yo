@@ -36,6 +36,28 @@ pub fn plan_focus(
     rc: Option<&str>,
     message: Option<&str>,
 ) -> Plan {
+    // A session in a shared server has no tab of its own to find.
+    if let Some(how) = ctx
+        .live()
+        .into_iter()
+        .find(|l| l.pid == pid && l.shared.is_some())
+        .and_then(|l| l.shared)
+    {
+        let lost = if message.is_some_and(|m| !m.is_empty()) {
+            " (your message was not delivered)"
+        } else {
+            ""
+        };
+        return Plan {
+            notes: vec![
+                Note::Info(format!(
+                    "{label} is running in a background server shared with other sessions, which yo can't reach{lost};"
+                )),
+                Note::Detail(how),
+            ],
+            actions: Vec::new(),
+        };
+    }
     let reach = ctx.harness(harness).ok().and_then(|h| h.reach_hint(rc));
     let tty = ctx.sys.procs().tty(pid).map(|t| {
         if t.starts_with("/dev/") {
@@ -81,6 +103,8 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
 /// the runner shows, `shown`, holds neither its terminal nor its tab).
 pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: Option<&Tabs>) -> Option<u32> {
     match state_of(rec, live) {
+        // A shared server never had a tab, and isn't one to end.
+        State::Running { pid } if live.iter().any(|l| l.pid == pid && l.shared.is_some()) => None,
         State::Running { pid } if tab_of(&*ctx.sys, rec.tab(), pid, shown) == Tab::Gone => {
             Some(pid)
         }

@@ -88,7 +88,8 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             discard: d.discard,
         },
     )?;
-    let in_tab = ctx.sys.env_nonempty("ITERM_SESSION_ID").is_some();
+    let shared = ctx.inside_shared();
+    let in_tab = ctx.own_tab_env().is_some();
     // A session still running that yo will end itself, from outside it.
     let ending = plan.actions.iter().find_map(|a| match a {
         Action::EndSession {
@@ -105,6 +106,8 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             format!("  end its {s}, still running (not inside iTerm2: no tab to close)")
         }
         (None, true) => "  and close this iTerm2 tab, which ends the session in it.".to_string(),
+        // The notes say why.
+        (None, false) if shared => "  close no tab".to_string(),
         (None, false) => "  (not inside iTerm2: no tab to close)".to_string(),
     };
     let lead = |what: &str| {
@@ -131,7 +134,9 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             }
             writeln!(out, "{tab}")?;
             say_notes(out, &plan.notes)?;
-            let q = if ending.is_some() {
+            let q = if shared {
+                "Forget this session?"
+            } else if ending.is_some() {
                 "End its session and close this tab?"
             } else {
                 "Close this tab?"
@@ -151,7 +156,9 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             writeln!(out, "\n{tab}")?;
             say_notes(out, &plan.notes)?;
             (
-                if ending.is_some() {
+                if shared {
+                    "Remove the worktree?"
+                } else if ending.is_some() {
                     "Remove the worktree, end its session and close this tab?"
                 } else {
                     "Remove the worktree and close this tab?"
@@ -259,7 +266,7 @@ fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()>
         if let Some(why) = &o.cant_quit {
             writeln!(out, "    (yo can't quit it gently instead: {why})")?;
         }
-    } else if o.activity == Activity::Unknown {
+    } else if o.activity == Activity::Unknown && !o.shared {
         writeln!(
             out,
             "  (it may still be running: no session id recorded yet, so yo can't tell)"
