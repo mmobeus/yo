@@ -809,6 +809,13 @@ pub struct LaunchSpec {
   peer), and yo's profile swaps the workgroup triggers it copies from
   Default for ones entering `yo` on each harness's program. `auto` uses it
   when it has a peer, and splits a pane otherwise.
+- **The shell shows the title by its name** (#61). The tab title is the
+  showing member's `user.yoTitle`, and iTerm2 3.7.9 creates a workgroup's
+  peers with no user variables and lists only the showing member to
+  AppleScript, so yo can't set it there. The peer gets a profile of its own
+  (`yo-shell.json`) named `\(parentSession.user.yoTitle)`: with an empty tab
+  title iTerm falls back to that name. `yo setup` gives it to a `yo`
+  workgroup that has none.
 - **The triggers name the programs, not the configured commands** (#65).
   iTerm2 3.7.9 matches a job name against the `argv[0]` basename of every
   process from the deepest foreground job up to the login shell, so a

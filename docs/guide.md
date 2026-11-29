@@ -491,6 +491,9 @@ of your own wins: yo leaves its out when `~/.codex/config.toml` sets
   applies to every harness.
 - **Titles that stick.** claude rewrites the terminal title constantly, so yo
   uses an iTerm profile (`worksesh`) that ignores that and pins the tab title.
+  The workgroup's shell has a profile of its own (`yo-shell.json`), so the tab
+  keeps the session's title while CLI shows. iTerm2 lists it under the odd
+  name `\(parentSession.user.yoTitle)`, which is how the shell gets the title.
 
 ## 9. Troubleshooting
 
@@ -521,6 +524,11 @@ reaches it instead. Otherwise pick another name, or `yo sweep` to clean up.
 
 **The tab says "Chat".** iTerm2's workgroup renamed it. `yo title`
 with no argument restores every yo tab's name.
+
+**The tab says "Chat" only while CLI shows.** yo's workgroup was added by an
+older yo. Run `yo setup`, restart iTerm2, and open the session again. Setup
+leaves alone a profile you've chosen for CLI in iTerm2's workgroup settings:
+set it back to none (the first "Default" in the list) for yo to fill it.
 
 **`yo` says the config failed to load.** The message names the bad key or the
 JSON error. `yo config edit` checks the file when you save.

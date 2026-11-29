@@ -105,11 +105,10 @@ pub enum Step {
         contents: String,
         what: Wrote,
     },
-    /// Adds yo's workgroup to iTerm2's (`add`, with a terminal peer named
-    /// `peer`), or takes it out, saving the workgroups as they were to
-    /// `backup`.
+    /// Changes yo's workgroup in iTerm2's (adding one has a terminal peer
+    /// named `peer`), saving the workgroups as they were to `backup`.
     Workgroup {
-        add: bool,
+        change: GroupChange,
         peer: String,
         old: String,
         new: String,
@@ -124,6 +123,15 @@ pub enum Step {
         path: PathBuf,
         contents: Option<String>,
     },
+}
+
+/// What a [`Step::Workgroup`] does to yo's workgroup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupChange {
+    Add,
+    /// Gives its terminal peer yo's profile (#61).
+    Update,
+    Remove,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,8 +245,8 @@ pub fn plan(sys: &dyn Sys, paths: &Paths, opts: &SetupOpts) -> Result<SetupPlan>
         }
     }
     if opts.iterm {
-        let change = |add: bool, old: String, new: String| Step::Workgroup {
-            add,
+        let step = |change: GroupChange, old: String, new: String| Step::Workgroup {
+            change,
             peer: PEER_NAME.into(),
             old,
             new,
@@ -248,11 +256,21 @@ pub fn plan(sys: &dyn Sys, paths: &Paths, opts: &SetupOpts) -> Result<SetupPlan>
             running: iterm::running(sys),
         };
         match (iterm::group(sys, PEER_NAME), opts.uninstall) {
-            (iterm::Group::Present { old, without }, true) => {
-                p.steps.push(change(false, old, without));
+            (iterm::Group::Present { old, without, .. }, true) => {
+                p.steps.push(step(GroupChange::Remove, old, without));
             }
+            (
+                iterm::Group::Present {
+                    old,
+                    with: Some(with),
+                    ..
+                },
+                false,
+            ) => p.steps.push(step(GroupChange::Update, old, with)),
             (iterm::Group::Present { .. }, false) => p.steps.push(Step::WorkgroupPresent),
-            (iterm::Group::Missing { old, with }, false) => p.steps.push(change(true, old, with)),
+            (iterm::Group::Missing { old, with }, false) => {
+                p.steps.push(step(GroupChange::Add, old, with));
+            }
             (iterm::Group::Unreadable, false) => p.notes.push(Note::Warn(
                 "couldn't read iTerm2's workgroups, so yo's wasn't added (yo splits a pane for \
                  the shell instead); open iTerm2 once and run yo setup again"

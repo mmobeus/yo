@@ -7,7 +7,7 @@ use std::sync::Arc;
 use yo_core::paths::Paths;
 use yo_core::plan::Note;
 use yo_core::setup::{
-    Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved, hook_offers, plan,
+    GroupChange, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved, hook_offers, plan,
 };
 use yo_core::sys::Sys;
 
@@ -220,19 +220,22 @@ fn line(t: &Tilde<'_>, step: &Step) -> String {
             }
         }
         Step::Workgroup {
-            add,
+            change,
             peer,
             running,
             backup,
             ..
         } => {
-            let mut s = if *add {
-                row(
+            let mut s = match change {
+                GroupChange::Add => row(
                     "add",
                     format!("iTerm2 workgroup 'yo' (the session, and a shell as '{peer}')"),
-                )
-            } else {
-                row("rm", "iTerm2 workgroup 'yo'".into())
+                ),
+                GroupChange::Update => row(
+                    "update",
+                    "iTerm2 workgroup 'yo' (the tab keeps its title on the shell)".into(),
+                ),
+                GroupChange::Remove => row("rm", "iTerm2 workgroup 'yo'".into()),
             };
             s.push_str(&format!(
                 "          (the workgroups as they were: {})\n",

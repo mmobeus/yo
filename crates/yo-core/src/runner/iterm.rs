@@ -41,7 +41,18 @@
 //! workgroup triggers it copies from the Default profile and enters yo's
 //! for each harness's program instead. So a Codex tab gets the same shell
 //! as a Claude one, and nothing depends on iTerm's integration being set
-//! up. Without yo's workgroup, yo splits a pane for the shell. iTerm reads
+//! up.
+//!
+//! The tab's title is the showing member's `user.yoTitle`, which the shell
+//! has none of: iTerm creates it with no user variables, and AppleScript
+//! can't reach it while it's hidden. With an empty title iTerm falls back to
+//! the session's name, so the shell gets a profile of its own
+//! ([`shell_profile_json`]) whose name is the session's title, read through
+//! `parentSession` (#61; iTerm 3.7.9). It follows `yo title`. Giving the
+//! shell a `user.yoTitle` instead would also hide it from `down`, which
+//! knows a workgroup's CLI by its having none.
+//!
+//! Without yo's workgroup, yo splits a pane for the shell. iTerm reads
 //! workgroups at launch, so a tab opened after setup adds it but before
 //! iTerm restarts gets neither: yo can't tell from the preferences what the
 //! running iTerm has loaded, so setup says to restart.
@@ -52,7 +63,7 @@
 //! name, or elsewhere (ssh, a container), doesn't (#65; checked in iTerm
 //! 3.7.9).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -205,14 +216,24 @@ fn prefs(sys: &dyn Sys) -> Prefs {
 pub const GROUP: &str = "yo";
 const MAIN: &str = "yo.main";
 
+/// The profile of the workgroup's shell: its id, which the workgroup names
+/// (so it doesn't follow `YO_ITERM_PROFILE`), the file it's in, and its
+/// name, which iTerm reads as the session's (#61).
+const SHELL_GUID: &str = "yo-shell-dynamic-profile";
+const SHELL_FILE: &str = "yo-shell";
+const SHELL_NAME: &str = r"\(parentSession.user.yoTitle)";
+
 /// yo's workgroup in iTerm2's preferences, for `yo setup`: the workgroups
 /// as they are (`old`), and as they'd be with yo's added or taken out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Group {
     /// There: as setup added it, or as someone changed it since.
+    /// `with`: it has a shell with no profile of its own, as setup added it
+    /// before #61; these are the workgroups with yo's given to it.
     Present {
         old: String,
         without: String,
+        with: Option<String>,
     },
     Missing {
         old: String,
@@ -240,10 +261,17 @@ pub fn group(sys: &dyn Sys, peer: &str) -> Group {
     let ours =
         |g: &OValue| matches!(g.get("uniqueIdentifier"), Some(OValue::String(s)) if s == GROUP);
     if list.iter().any(ours) {
+        let mut with = list.clone();
+        let mut changed = false;
+        for g in with.iter_mut().filter(|g| ours(g)) {
+            changed |= give_shells_the_profile(g);
+        }
+        let with = changed.then(|| OValue::Array(with).to_compact());
         list.retain(|g| !ours(g));
         return Group::Present {
             old,
             without: OValue::Array(list).to_compact(),
+            with,
         };
     }
     let s = |v: &str| OValue::String(v.to_string());
@@ -278,6 +306,7 @@ pub fn group(sys: &dyn Sys, peer: &str) -> Group {
         unreachable!()
     };
     shell.push(("parentID".into(), s(MAIN)));
+    shell.push(("profileGUID".into(), s(SHELL_GUID)));
     list.push(obj(vec![
         ("uniqueIdentifier", s(GROUP)),
         ("name", s("yo")),
@@ -287,6 +316,32 @@ pub fn group(sys: &dyn Sys, peer: &str) -> Group {
         old,
         with: OValue::Array(list).to_compact(),
     }
+}
+
+/// Gives `group`'s shells (peers running no command and showing no page)
+/// that have no profile the shell's. A profile someone chose stays. Whether
+/// any was given.
+fn give_shells_the_profile(group: &mut OValue) -> bool {
+    let Some(OValue::Array(members)) = group.get_mut("sessions") else {
+        return false;
+    };
+    let mut changed = false;
+    for m in members {
+        let unset = |k: &str| match m.get(k) {
+            None | Some(OValue::Null) => true,
+            Some(OValue::String(v)) => v.is_empty(),
+            Some(_) => false,
+        };
+        let is = |v: Option<&OValue>, want: &str| matches!(v, Some(OValue::String(s)) if s == want);
+        let shell = is(m.get("kind").and_then(|k| k.get("kind")), "peer")
+            && (unset("mode") || is(m.get("mode"), "regular"))
+            && unset("command")
+            && unset("urlString");
+        if shell && unset("profileGUID") {
+            changed |= m.insert("profileGUID", OValue::String(SHELL_GUID.into()));
+        }
+    }
+    changed
 }
 
 /// Writes iTerm2's workgroups. iTerm reads them at launch, so a running
@@ -325,6 +380,16 @@ pub fn running(sys: &dyn Sys) -> bool {
 /// `jobs` in yo's workgroup (and take it out when the job ends) in place of
 /// the ones it copied. Keys sorted and two-space indents, as bash wrote it.
 fn profile_json(default: &Value, name: &str, jobs: &[String]) -> String {
+    dynamic_profile(default, name, &format!("{name}-dynamic-profile"), jobs)
+}
+
+/// The profile of the workgroup's shell: the session's, but named for the
+/// session's title (see the module doc) and entering no workgroup.
+fn shell_profile_json(default: &Value) -> String {
+    dynamic_profile(default, SHELL_NAME, SHELL_GUID, &[])
+}
+
+fn dynamic_profile(default: &Value, name: &str, guid: &str, jobs: &[String]) -> String {
     const ENTER: &str = "iTermEnterWorkgroupTrigger";
     const EXIT: &str = "iTermExitWorkgroupTrigger";
     // As iTerm's Claude Code integration writes its own (113: the job
@@ -360,7 +425,7 @@ fn profile_json(default: &Value, name: &str, jobs: &[String]) -> String {
         }
         o.insert("Triggers".into(), Value::Array(triggers));
         o.insert("Name".into(), json!(name));
-        o.insert("Guid".into(), json!(format!("{name}-dynamic-profile")));
+        o.insert("Guid".into(), json!(guid));
         o.insert("Allow Title Setting".into(), json!(false));
         o.insert("Title Components".into(), json!(1));
         o.insert("Use Custom Tab Title".into(), json!(true));
@@ -372,24 +437,39 @@ fn profile_json(default: &Value, name: &str, jobs: &[String]) -> String {
     serde_json::to_string_pretty(&json!({ "Profiles": [p] })).unwrap_or_default()
 }
 
-impl Iterm {
-    fn profile_path(&self, sys: &dyn Sys) -> PathBuf {
-        sys.home()
-            .join("Library/Application Support/iTerm2/DynamicProfiles")
-            .join(format!("{}.json", self.profile))
-    }
+/// A dynamic profile's file, `name.json`.
+fn profile_path(sys: &dyn Sys, name: &str) -> PathBuf {
+    sys.home()
+        .join("Library/Application Support/iTerm2/DynamicProfiles")
+        .join(format!("{name}.json"))
+}
 
-    /// Writes the profile when it changed, and gives iTerm a moment to
-    /// load it. `None`: no Default profile to copy, so the default profile
-    /// is used (and claude may overwrite the title).
+/// Writes `content` to `path` if it differs. `Some(true)`: written.
+fn write_profile(path: &Path, content: &str) -> Option<bool> {
+    if std::fs::read_to_string(path).ok().as_deref() == Some(content) {
+        return Some(false);
+    }
+    crate::write_atomic(path, content.as_bytes()).ok()?;
+    Some(true)
+}
+
+impl Iterm {
+    /// Writes the profiles (the session's, and the workgroup shell's) when
+    /// they changed, and gives iTerm a moment to load them. `None`: no
+    /// Default profile to copy, so the default profile is used (and claude
+    /// may overwrite the title).
     fn ensure_profile(&self, sys: &dyn Sys, p: &Prefs) -> Option<String> {
-        let content = profile_json(p.default.as_ref()?, &self.profile, &self.jobs);
-        let path = self.profile_path(sys);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
-            crate::write_atomic(&path, content.as_bytes()).ok()?;
+        let default = p.default.as_ref()?;
+        let session = write_profile(
+            &profile_path(sys, &self.profile),
+            &profile_json(default, &self.profile, &self.jobs),
+        );
+        // Best effort: without it the shell's tab reads "Chat".
+        let shell = write_profile(&profile_path(sys, SHELL_FILE), &shell_profile_json(default));
+        if session == Some(true) || shell == Some(true) {
             sys.sleep(Duration::from_millis(1500));
         }
-        Some(self.profile.clone())
+        session.map(|_| self.profile.clone())
     }
 }
 
@@ -675,6 +755,20 @@ mod tests {
         assert_eq!(p["Font"], "Menlo");
         assert_eq!(p["Allow Title Setting"], false);
         assert_eq!(p["Custom Tab Title"], "\\(currentSession.user.yoTitle)");
+        // And the shell's: named for the session's title, in no workgroup.
+        let shell = std::fs::read_to_string(
+            t.path()
+                .join("Library/Application Support/iTerm2/DynamicProfiles/yo-shell.json"),
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&shell).unwrap();
+        let p = &v["Profiles"][0];
+        assert_eq!(p["Name"], "\\(parentSession.user.yoTitle)");
+        assert_eq!(p["Guid"], "yo-shell-dynamic-profile");
+        assert_eq!(p["Font"], "Menlo");
+        assert_eq!(p["Allow Title Setting"], false);
+        assert_eq!(p["Title Components"], 1);
+        assert_eq!(p["Triggers"], json!([]));
         assert_eq!(sys.slept().len(), 1);
         // The title is put back, detached, as an argument too.
         let sp = sys.spawned();
