@@ -1189,6 +1189,10 @@ TUI (`--no-daemon`), so there's no app-server to ask:
   with the same command, approved the same way. It logs `needs_input`
   (`permission_prompt`) and raises the notification. Codex's hooks run for
   every Codex session, so the hook acts only on sessions in the ledger.
+  Before a record has its id, a session with its `YO_SESSION_KEY` is its
+  own only when `reported_id` finds it, as for an end: a `codex exec`
+  inside it inherits the key, and its prompts would otherwise be logged,
+  and notified, as the record's (#109).
   `status.rs` reads it for a harness whose own report can't say it's
   waiting (`Capabilities::says_waiting`, which Claude has): a working
   session whose latest `needs_input` is newer than the rollout's last line
