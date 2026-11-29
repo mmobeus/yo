@@ -7,13 +7,20 @@ use std::sync::Arc;
 use yo_core::paths::Paths;
 use yo_core::plan::Note;
 use yo_core::setup::{
-    GroupChange, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved, hook_offers, plan,
+    Approve, GroupChange, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved,
+    hook_offers, plan,
 };
 use yo_core::sys::Sys;
 
 use crate::cli::Setup;
 
 type Res = Result<i32, Box<dyn std::error::Error>>;
+
+/// The question before opening a harness to approve yo's hooks: what to
+/// do there, and how to get back.
+pub(crate) fn approve_question(a: &Approve) -> String {
+    format!("Open {} now to approve yo's hooks? {}.", a.command, a.how)
+}
 
 pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> Res {
     let paths = Paths::new(&*sys);
@@ -82,13 +89,9 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
     })?;
 
     for a in &p.approve {
-        if asking
-            && crate::run::ask_yes(
-                &format!("Open {} now to approve yo's hook?", a.harness),
-                true,
-            )
-        {
-            writeln!(out, "==> {}", a.how)?;
+        // What to do there goes in the question: once the harness is open,
+        // its screen covers anything printed before it.
+        if asking && crate::run::ask_yes(&approve_question(a), true) {
             let ran = std::process::Command::new(&a.command)
                 .current_dir(&home)
                 .status();

@@ -202,9 +202,10 @@ them without asking; otherwise they're left out. Hooks that are there are
 kept current on every run (an older setup's `SessionEnd` alone gets
 `PermissionRequest` beside it), and `--uninstall` takes them out. Codex runs
 a hook only after it's approved in Codex's hook review, so setup then offers
-to open `codex` for that (`codex` itself, not `harnesses.codex.command`): at
-"Hooks need review", choose "Trust all and continue" (or "Review hooks" to
-trust only yo's two), then `/quit`.
+to open `codex` for that (`codex` itself, not `harnesses.codex.command`),
+saying in the question what to do there: at "Hooks need review", choose
+"Trust all and continue" (or "Review hooks" to trust only yo's two), then
+`/quit` to come back to setup, which then says whether they're approved.
 
 What it installed is recorded in `~/.local/state/yo/setup.json`. When a newer
 yo has different copies, every other command says to run `yo setup` again.

@@ -414,7 +414,7 @@ impl Harness for Codex {
                     session, but act only on yo's, and Codex runs them once you've approved \
                     them in its hook review.",
             approve: "Codex opens on \"Hooks need review\": choose Trust all and continue (or \
-                      Review hooks, to trust only yo's two), then /quit",
+                      Review hooks, to trust only yo's two), then /quit to come back to setup",
         })
     }
 
