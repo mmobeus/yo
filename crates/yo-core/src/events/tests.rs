@@ -112,6 +112,7 @@ fn text_can_be_turned_off_and_is_off_when_the_config_cant_be_read() {
     for (file, env, kept) in [
         (None, None, true),
         (Some(r#"{}"#), None, true),
+        (Some(r#"{"defaults": {"eventText": true}}"#), None, true),
         (Some(r#"{"defaults": {"eventText": false}}"#), None, false),
         (
             Some(r#"{"defaults": {"eventText": false}}"#),
@@ -194,6 +195,17 @@ fn old_days_are_pruned_and_other_files_left() {
             "notes.txt"
         ]
     );
+}
+
+#[test]
+fn a_lock_that_stays_taken_is_not_waited_on_for_long() {
+    let (_t, sys, paths) = sandbox();
+    hook(sys.clone(), None, PROMPT);
+    let holder = fs::File::open(paths.events().join("2026-11-29.jsonl")).unwrap();
+    holder.lock().unwrap();
+    hook(sys.clone(), None, PROMPT);
+    assert_eq!(lines(&paths).len(), 2);
+    assert_eq!(sys.slept(), [Duration::from_millis(10); 20]);
 }
 
 #[test]

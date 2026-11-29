@@ -928,6 +928,29 @@ mod tests {
     }
 
     #[test]
+    fn event_text_is_on_unless_turned_off() {
+        let sys = FakeSys::new("/h");
+        let off = r#"{"defaults": {"eventText": false}}"#;
+        assert!(!reg(&sys, off).defaults.event_text);
+        assert!(
+            reg(&sys, r#"{"defaults": {"eventText": true}}"#)
+                .defaults
+                .event_text
+        );
+        assert_eq!(
+            err(&sys, r#"{"defaults": {"eventText": "no"}}"#),
+            "YO_EVENT_TEXT must be 'true' or 'false' (got: 'no')"
+        );
+        sys.set_env("YO_EVENT_TEXT", "true");
+        assert!(reg(&sys, off).defaults.event_text);
+        sys.set_env("YO_EVENT_TEXT", "0");
+        assert_eq!(
+            err(&sys, "{}"),
+            "YO_EVENT_TEXT must be 'true' or 'false' (got: '0')"
+        );
+    }
+
+    #[test]
     fn bad_values() {
         let sys = FakeSys::new("/h");
         assert_eq!(

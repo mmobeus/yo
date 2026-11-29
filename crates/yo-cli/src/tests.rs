@@ -452,6 +452,21 @@ fn sessions_show_the_last_prompt_and_tool_from_the_hooks() {
 }
 
 #[test]
+fn sessions_deletes_old_event_days_with_no_hook_running() {
+    let (t, sys) = sandbox(None);
+    // 2026-11-29: the oldest day kept is the 16th.
+    sys.set_now(1_795_953_600);
+    let events = t.path().join(".local/state/yo/events");
+    fs::create_dir_all(&events).unwrap();
+    for day in ["2026-11-15", "2026-11-16"] {
+        fs::write(events.join(format!("{day}.jsonl")), "").unwrap();
+    }
+    assert_eq!(yo(&sys, t.path(), &["sessions"]).code, 0);
+    assert!(!events.join("2026-11-15.jsonl").exists());
+    assert!(events.join("2026-11-16.jsonl").exists());
+}
+
+#[test]
 fn the_hook_goes_by_both_names() {
     use crate::cli::Command;
     for args in [["yo", "_hook", "codex"], ["yo", "_session-hook", "codex"]] {

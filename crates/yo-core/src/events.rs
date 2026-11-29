@@ -145,11 +145,12 @@ pub fn clean(s: &str, max: usize) -> String {
 }
 
 /// What `defaults.eventText` (or `YO_EVENT_TEXT`) says: `None` for a value
-/// that's neither yes nor no.
+/// that's neither yes nor no. A JSON boolean in the config arrives as
+/// `True` or `False` ([`crate::config::Text`]).
 pub fn event_text(value: Option<&str>) -> Option<bool> {
     match value {
-        None | Some("" | "true") => Some(true),
-        Some("false") => Some(false),
+        None | Some("" | "true" | "True") => Some(true),
+        Some("false" | "False") => Some(false),
         Some(_) => None,
     }
 }
