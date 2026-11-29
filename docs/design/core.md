@@ -1218,8 +1218,10 @@ TUI (`--no-daemon`), so there's no app-server to ask:
   or `FileChange` (`apply_patch`, its files). `LiveSession::focus` carries
   them, with when the rollout last wrote as the activity; `status.rs`
   prefers them to the log's, cleans and cuts them as the log does, and
-  drops the text when `eventText` is off. So an ended Codex session, whose
-  rollout isn't read, shows none.
+  drops the text when `eventText` is off: the config's, or `YO_EVENT_TEXT`
+  in `yo sessions`' own environment, since nothing reads the session's
+  environment there (the hook reads it for Claude's). So an ended Codex
+  session, whose rollout isn't read, shows none.
 - `yo down` now knows when a Codex session is idle or working: it's still
   quit by typing `/quit` (a signal leaves its terminal in a mess), but one
   that's working is refused with `--yes`, like Claude's.

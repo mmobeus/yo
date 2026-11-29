@@ -108,7 +108,9 @@ In JSON, `state` is `needs-you`, `waiting?`, `idle`, `working`, `running`,
 `updatedAt`, `endedAt` and `lastActivity` are unix seconds. `lastPrompt`,
 `lastTool` and `lastToolSummary` are as the event log keeps them (Codex's as
 its rollout says them, cut the same way, and with no text when `eventText`
-is off), as are `costUsd` and `contextPct`. A field yo doesn't know is `null`.
+is off: the config's, or `YO_EVENT_TEXT` in `yo sessions`' own environment,
+not the session's as the hook reads it for Claude), as are `costUsd` and
+`contextPct`. A field yo doesn't know is `null`.
 
 Only sessions in the ledger are listed. A running session in a worktree of a
 registered clone is recorded when you list; one started by hand elsewhere
