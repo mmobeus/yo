@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use clap::Parser;
 use yo_core::sys::RealSys;
 
 mod cli;
@@ -27,7 +26,7 @@ fn payload() -> String {
 }
 
 fn main() {
-    let cli = cli::Cli::parse();
+    let cli = cli::Cli::from_args(std::env::args_os()).unwrap_or_else(|e| e.exit());
     // A hook's or a status line's payload is on stdin. Neither ever fails,
     // or prints anything (Claude would hand a hook's output to the model):
     // they must not get in a session's way.

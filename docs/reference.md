@@ -277,13 +277,20 @@ With no flags and at most a message, `yo NAME ['message']` tries, in order:
 5. **A repo keyed `NAME-home`, or whose clone's directory is `NAME-home`:** the
    session running there, else the most recently used ready one, else a new
    one in place. Sessions quit with `/exit` are skipped.
-6. **Otherwise:** a new session named NAME.
+6. **Otherwise:** a new session named NAME, unless NAME looks like a
+   mistyped command: within one edit of a command or alias of up to 4
+   letters (`down`, `ls`), or two of a longer one (`setup`, `sessions`),
+   counting a swap of neighbours as one edit, and only for names made of
+   lowercase letters and `-`. Then yo refuses and says which command it looks
+   like (`yo setpu`: "'setpu' looks like `yo setup`"), and starts nothing.
+   `yo -- NAME` always starts a session named NAME; so does any flag.
 
 Reaching a running session brings its iTerm tab forward and types the message
 in, then Enter. If its tab is showing the workgroup's CLI, the tab comes
 forward but nothing is typed. If it has no tab, yo says how else to reach it,
 or to end it and resume it. Reaching a stopped one resumes it with the message as its first
-prompt. Any flag skips steps 2–5, except `--dry-run`.
+prompt. Any flag, or `--` before NAME, skips steps 2–5 and the mistyped
+command check, except `--dry-run`.
 
 ### Reopening in the same tab
 

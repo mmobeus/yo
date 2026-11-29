@@ -240,10 +240,11 @@ pub fn shown(ctx: &Ctx, live: &[yo_core::harness::LiveSession]) -> Option<Tabs> 
     runner(ctx).tabs(&*ctx.sys)
 }
 
-/// Whether any flag was given: `yo NAME --flag` always creates. `--dry-run`
-/// doesn't count, so a reach can be tried dry too.
+/// Whether any flag (or `--`) was given: `yo NAME --flag` always creates.
+/// `--dry-run` doesn't count, so a reach can be tried dry too.
 fn has_flags(up: &Up) -> bool {
-    up.repo.is_some()
+    up.dashes
+        || up.repo.is_some()
         || up.profile.is_some()
         || up.here
         || up.worktree
@@ -273,10 +274,24 @@ fn up(
         message: message.clone(),
         ..ResumeOpts::default()
     };
-    let found = resolve(&ctx.registry, &entries, &live, &up.args, has_flags(up))
-        .map_err(|a| ambiguous(&ctx, &a))?;
+    let commands = crate::cli::command_names();
+    let found = resolve(
+        &ctx.registry,
+        &entries,
+        &live,
+        &up.args,
+        has_flags(up),
+        &commands.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+    .map_err(|a| ambiguous(&ctx, &a))?;
     let (plan, ready) = match found {
         Resolved::New => return create(up, &mut ctx, cwd, out),
+        Resolved::NearCommand { name, command } => {
+            return Err(format!(
+                "'{name}' looks like `yo {command}`. To start a session named {name}, use `yo -- {name}`"
+            )
+            .into());
+        }
         Resolved::Agent(n) => {
             let a = crate::cli::Agent {
                 name: Some(n),

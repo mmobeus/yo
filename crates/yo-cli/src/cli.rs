@@ -222,6 +222,54 @@ pub struct Up {
     /// issue URL, or `-` for an unnamed session; EXTRA is a first message.
     #[arg(value_name = "ARGS", num_args = 0..=3)]
     pub args: Vec<String>,
+    /// What came after `--`, folded into `args` by [`Cli::from_args`].
+    #[arg(last = true, hide = true, num_args = 0..=3)]
+    pub after_dashes: Vec<String>,
+    /// Whether `--` was given: always create, even with a NAME that looks
+    /// like a mistyped command.
+    #[arg(skip)]
+    pub dashes: bool,
+}
+
+impl Cli {
+    /// Parse `args` (the program name first), with what came after `--`
+    /// folded into the positional arguments.
+    pub fn from_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        use clap::CommandFactory;
+        let mut cli = Self::try_parse_from(args)?;
+        let up = &mut cli.up;
+        if !up.after_dashes.is_empty() {
+            up.dashes = true;
+            up.args.append(&mut up.after_dashes);
+            if up.args.len() > 3 {
+                return Err(Self::command().error(
+                    clap::error::ErrorKind::TooManyValues,
+                    "at most three arguments: [REPO|PROFILE] [INPUT] [EXTRA]",
+                ));
+            }
+        }
+        Ok(cli)
+    }
+}
+
+/// Every visible command and alias, for the lookup's mistyped-command
+/// check (`yo_core::resolve::near_command`), so new ones are covered.
+pub fn command_names() -> Vec<String> {
+    use clap::CommandFactory;
+    Cli::command()
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set())
+        .flat_map(|c| {
+            std::iter::once(c.get_name())
+                .chain(c.get_visible_aliases())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 #[derive(Debug, Args)]
@@ -368,7 +416,7 @@ mod tests {
     use clap::CommandFactory;
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(std::iter::once("yo").chain(args.iter().copied()))
+        Cli::from_args(std::iter::once("yo").chain(args.iter().copied()))
     }
 
     #[test]
@@ -436,6 +484,54 @@ mod tests {
         );
         assert!(parse(&["--title="]).is_err());
         assert!(parse(&["resume", "x", "--model=a b"]).is_err());
+    }
+
+    #[test]
+    fn dashes_make_everything_after_positional() {
+        let c = parse(&["--", "setup"]).unwrap();
+        assert!(c.command.is_none());
+        assert!(c.up.dashes);
+        assert_eq!(c.up.args, ["setup"]);
+        let c = parse(&["api", "--here", "--", "down", "--tab"]).unwrap();
+        assert!(c.up.dashes && c.up.here && !c.up.window.tab);
+        assert_eq!(c.up.args, ["api", "down", "--tab"]);
+        assert!(!parse(&["setpu"]).unwrap().up.dashes);
+        assert!(parse(&["a", "b", "--", "c", "d"]).is_err());
+    }
+
+    #[test]
+    fn mistypes_of_the_real_commands() {
+        let names = command_names();
+        let near = |w| yo_core::resolve::near_command(w, names.iter().map(String::as_str));
+        for (typo, cmd) in [
+            ("setpu", "setup"),
+            ("dwon", "down"),
+            ("sesions", "sessions"),
+            ("resme", "resume"),
+            ("resume-al", "resume-all"),
+            ("sl", "ls"),
+            ("teardwon", "teardown"),
+            ("agnet", "agent"),
+            ("halp", "help"),
+        ] {
+            assert_eq!(near(typo), Some(cmd), "{typo}");
+        }
+        for name in [
+            "feat",
+            "api",
+            "fix-login",
+            "docs",
+            "home",
+            "test",
+            "yo",
+            "-",
+        ] {
+            assert_eq!(near(name), None, "{name}");
+        }
+        assert!(
+            !names.iter().any(|n| n.starts_with('_')),
+            "hidden ones left out"
+        );
     }
 
     #[test]

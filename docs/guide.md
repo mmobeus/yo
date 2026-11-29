@@ -54,6 +54,10 @@ off the repo's main branch, so your clone is untouched and you
 can start more sessions side by side. Claude introduces itself with a
 codename ("Plucky Gary") that identifies the session.
 
+A name that looks like a mistyped command (`yo setpu`, `yo dwon`) is
+refused, and yo says which command it looks like. To use a name like that
+anyway, put `--` before it: `yo -- dwon`.
+
 Leave off the name for a quick, unnamed session:
 
 ```sh

@@ -87,7 +87,7 @@ const ID: &str = "abcdef12-0000-4000-8000-000000000000";
 fn create_when_flags_repos_profiles_or_too_many_args() {
     let t = t();
     let es = [entry(&t, "k", "feat", Some(ID), "wt/feat")];
-    let r = |a: &[&str], flags| resolve(&t.reg, &es, &[], &args(a), flags);
+    let r = |a: &[&str], flags| resolve(&t.reg, &es, &[], &args(a), flags, &[]);
     assert_eq!(r(&[], false), Ok(Resolved::New));
     assert_eq!(r(&["feat"], true), Ok(Resolved::New));
     assert_eq!(r(&["api"], false), Ok(Resolved::New));
@@ -101,7 +101,7 @@ fn an_agent_before_anything_live() {
     let t = t();
     let l = [live(ID, 7, Some("ag"), t.home.clone())];
     assert_eq!(
-        resolve(&t.reg, &[], &l, &args(&["ag"]), false),
+        resolve(&t.reg, &[], &l, &args(&["ag"]), false, &[]),
         Ok(Resolved::Agent("ag".into()))
     );
 }
@@ -112,12 +112,12 @@ fn a_live_name_before_the_ledger() {
     let es = [entry(&t, "k", "feat", Some("other"), "wt/feat")];
     let l = [live(ID, 7, Some("feat"), t.home.clone())];
     assert_eq!(
-        resolve(&t.reg, &es, &l, &args(&["feat", "hi"]), false),
+        resolve(&t.reg, &es, &l, &args(&["feat", "hi"]), false, &[]),
         Ok(Resolved::Live(l[0].clone()))
     );
     // Two live sessions with one name: ambiguous.
     let l2 = [l[0].clone(), live("x", 8, Some("feat"), t.home.clone())];
-    let a = resolve(&t.reg, &es, &l2, &args(&["feat"]), false).unwrap_err();
+    let a = resolve(&t.reg, &es, &l2, &args(&["feat"]), false, &[]).unwrap_err();
     assert_eq!((a.live, a.entries.len()), (2, 0));
 }
 
@@ -128,20 +128,20 @@ fn the_ledger_by_name_id_and_prefix() {
     let es = [e.clone()];
     for q in ["feat", ID, "abcdef12"] {
         assert_eq!(
-            resolve(&t.reg, &es, &[], &args(&[q]), false),
+            resolve(&t.reg, &es, &[], &args(&[q]), false, &[]),
             Ok(Resolved::Ledger(Box::new(e.clone()), State::Ready)),
             "{q}"
         );
     }
     // A prefix shorter than 8 isn't one.
     assert_eq!(
-        resolve(&t.reg, &es, &[], &args(&["abcdef1"]), false),
+        resolve(&t.reg, &es, &[], &args(&["abcdef1"]), false, &[]),
         Ok(Resolved::New)
     );
     // Running, by its id among the live sessions.
     let l = [live(ID, 42, None, t.home.join("wt/feat"))];
     assert_eq!(
-        resolve(&t.reg, &es, &l, &args(&["feat"]), false),
+        resolve(&t.reg, &es, &l, &args(&["feat"]), false, &[]),
         Ok(Resolved::Ledger(
             Box::new(e.clone()),
             State::Running { pid: 42 }
@@ -151,7 +151,7 @@ fn the_ledger_by_name_id_and_prefix() {
     let mut ended = e.clone();
     ended.record.ended_at = Some(5);
     assert!(matches!(
-        resolve(&t.reg, &[ended], &[], &args(&["feat"]), false),
+        resolve(&t.reg, &[ended], &[], &args(&["feat"]), false, &[]),
         Ok(Resolved::Ledger(_, State::Ended))
     ));
 }
@@ -162,7 +162,7 @@ fn gone_or_no_id_falls_through() {
     let gone = entry(&t, "k", "feat", Some(ID), "wt/missing");
     let noid = entry(&t, "j", "two", None, "wt/two");
     assert_eq!(
-        resolve(&t.reg, &[gone, noid], &[], &args(&["feat"]), false),
+        resolve(&t.reg, &[gone, noid], &[], &args(&["feat"]), false, &[]),
         Ok(Resolved::New)
     );
 }
@@ -174,13 +174,13 @@ fn ambiguous_ledger_matches() {
         entry(&t, "a", "feat", Some(ID), "wt/feat"),
         entry(&t, "b", "feat", Some("abcdef12-1111"), "wt/two"),
     ];
-    let a = resolve(&t.reg, &es, &[], &args(&["feat"]), false).unwrap_err();
+    let a = resolve(&t.reg, &es, &[], &args(&["feat"]), false, &[]).unwrap_err();
     assert_eq!(a.entries.len(), 2);
-    let a = resolve(&t.reg, &es, &[], &args(&["abcdef12"]), false).unwrap_err();
+    let a = resolve(&t.reg, &es, &[], &args(&["abcdef12"]), false, &[]).unwrap_err();
     assert_eq!(a.entries.len(), 2);
     // The full id is one.
     assert!(matches!(
-        resolve(&t.reg, &es, &[], &args(&[ID]), false),
+        resolve(&t.reg, &es, &[], &args(&[ID]), false, &[]),
         Ok(Resolved::Ledger(e, _)) if e.key.0 == "a"
     ));
 }
@@ -189,7 +189,7 @@ fn ambiguous_ledger_matches() {
 fn homes() {
     let t = t();
     let home = |es: &[Entry], l: &[LiveSession], q: &str| {
-        resolve(&t.reg, es, l, &args(&[q]), false).unwrap()
+        resolve(&t.reg, es, l, &args(&[q]), false, &[]).unwrap()
     };
     // None there: start one. By key, and by the clone's name.
     assert_eq!(
@@ -229,5 +229,55 @@ fn homes() {
             target: HomeTarget::New,
             ..
         }
+    ));
+}
+
+#[test]
+fn near_command_by_edit_distance() {
+    let cmds = ["setup", "down", "ls", "resume", "resume-all"];
+    let near = |w| near_command(w, cmds);
+    // One edit, including a swap; two for a command over 4 letters.
+    assert_eq!(near("setpu"), Some("setup"));
+    assert_eq!(near("stup"), Some("setup"));
+    assert_eq!(near("sertpu"), Some("setup"));
+    assert_eq!(near("dwon"), Some("down"));
+    assert_eq!(near("sl"), Some("ls"));
+    assert_eq!(near("l"), Some("ls"));
+    // The closest wins.
+    assert_eq!(near("resume-al"), Some("resume-all"));
+    assert_eq!(near("resum"), Some("resume"));
+    // Too far for a short command.
+    assert_eq!(near("docs"), None);
+    assert_eq!(near("yo"), None);
+    assert_eq!(near("lab"), None);
+    assert_eq!(near("feat"), None);
+    // Only lowercase letters and `-` are ever compared.
+    assert_eq!(near("Setpu"), None);
+    assert_eq!(near("down_"), None);
+    assert_eq!(near("issue_91"), None);
+    assert_eq!(near("dwon2"), None);
+    assert_eq!(near("https://github.com/o/r/pull/1"), None);
+    assert_eq!(near(""), None);
+}
+
+#[test]
+fn a_name_near_a_command_is_refused_only_when_nothing_else_matches() {
+    let t = t();
+    let cmds = ["setup", "down"];
+    let r = |a: &[&str], flags| resolve(&t.reg, &[], &[], &args(a), flags, &cmds);
+    let near = Ok(Resolved::NearCommand {
+        name: "setpu".into(),
+        command: "setup".into(),
+    });
+    assert_eq!(r(&["setpu"], false), near);
+    assert_eq!(r(&["setpu", "a message"], false), near);
+    // A flag (or `--`), or a name that isn't near anything, creates.
+    assert_eq!(r(&["setpu"], true), Ok(Resolved::New));
+    assert_eq!(r(&["feat"], false), Ok(Resolved::New));
+    // A session that has the name is reached, not refused.
+    let e = entry(&t, "k", "dwon", Some(ID), "wt");
+    assert!(matches!(
+        resolve(&t.reg, &[e], &[], &args(&["dwon"]), false, &cmds),
+        Ok(Resolved::Ledger(..))
     ));
 }
