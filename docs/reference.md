@@ -45,7 +45,9 @@ Installs the skills, the settings layer and the statusline from copies built
 into yo (Codex's copies of the skills too, into `$CODEX_HOME/skills`, when
 Codex has its home, `~/.codex`), creates the config if there is none (with no repos, or listing the
 `--link` checkout as `yo`), and adds yo's workgroup to iTerm2 if it isn't
-there: the session, with a shell as its terminal peer ("CLI"). The profile yo
+there: the session, with a shell as its terminal peer ("CLI"). The shell has a
+profile of yo's, which keeps the session's title on the tab while it shows; a
+`yo` workgroup whose shell has no profile is given it. The profile yo
 opens tabs with enters that workgroup when a tab runs a program called
 `claude` or `codex`, in place of the workgroup triggers it copies from the
 Default profile (the Default profile itself isn't changed). It's safe to run
@@ -294,6 +296,7 @@ What each harness gets:
 | an agent's home | `<clone>-worktrees/agent-<name>`, Remote Control and session name `<name>-home` |
 | unknown repos | `<cloneRoot>/<owner>/<repo>` |
 | iTerm title-lock profile | `~/Library/Application Support/iTerm2/DynamicProfiles/worksesh.json` |
+| iTerm profile of the workgroup's shell | `~/Library/Application Support/iTerm2/DynamicProfiles/yo-shell.json` |
 
 ## Changes from the bash yo
 

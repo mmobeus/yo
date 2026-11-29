@@ -129,7 +129,7 @@ fn said(t: &T, p: &SetupPlan) -> Vec<String> {
                     Wrote::Unhook { .. } => "unhook",
                 }
             ),
-            Step::Workgroup { add, .. } => format!("workgroup {add}"),
+            Step::Workgroup { change, .. } => format!("workgroup {change:?}"),
             Step::WorkgroupPresent => "workgroup-present".into(),
             Step::Manifest { contents, .. } => format!("manifest {}", contents.is_some()),
         })
@@ -189,7 +189,7 @@ fn planning_changes_nothing() {
         ..copy()
     };
     let p = t.plan(&opts);
-    assert!(said(&t, &p).contains(&"workgroup true".to_string()));
+    assert!(said(&t, &p).contains(&"workgroup Add".to_string()));
     let mut left: Vec<_> = walk(&t.home);
     left.sort();
     assert_eq!(
@@ -453,7 +453,7 @@ fn the_yo_workgroup_is_added_once_and_taken_out() {
     };
     let p = t.plan(&iterm);
     let Some(Step::Workgroup {
-        add: true,
+        change: GroupChange::Add,
         new,
         backup,
         running,
@@ -482,6 +482,12 @@ fn the_yo_workgroup_is_added_once_and_taken_out() {
         Some(OValue::String("ABCD-1234".into()))
     );
     assert_eq!(field(1, "parentID"), field(0, "uniqueIdentifier"));
+    // The shell has yo's profile for it, the session iTerm's choice.
+    assert_eq!(
+        field(1, "profileGUID"),
+        Some(OValue::String("yo-shell-dynamic-profile".into()))
+    );
+    assert_eq!(field(0, "profileGUID"), None);
 
     let hex = |s: &str| -> String { s.bytes().map(|b| format!("{b:02x}")).collect() };
     let args = |h: &str| -> Vec<String> {
@@ -510,7 +516,9 @@ fn the_yo_workgroup_is_added_once_and_taken_out() {
         ..iterm
     });
     let Some(Step::Workgroup {
-        add: false, new, ..
+        change: GroupChange::Remove,
+        new,
+        ..
     }) = un
         .steps
         .iter()
@@ -519,6 +527,61 @@ fn the_yo_workgroup_is_added_once_and_taken_out() {
         panic!("{:?}", un.steps)
     };
     assert_eq!(OValue::parse(new).unwrap(), OValue::parse(old).unwrap());
+}
+
+/// A workgroup added before its shell had a profile gets it. Only a shell
+/// with none: a profile someone chose, and peers that aren't shells, stay.
+#[test]
+fn an_older_yo_workgroup_s_shell_gets_the_profile() {
+    let t = T::new();
+    let peer = |name: &str, rest: &str| {
+        format!(r#"{{"displayName":"{name}","kind":{{"kind":"peer"}}{rest}}}"#)
+    };
+    let groups = |members: &[String]| {
+        format!(
+            r#"[{{"uniqueIdentifier":"yo","sessions":[{{"kind":{{"kind":"root"}}}},{}]}}]"#,
+            members.join(",")
+        )
+    };
+    let theirs = [
+        peer("Chosen", r#","profileGUID":"mine""#),
+        peer("Runs", r#","command":"top""#),
+        peer(
+            "Web",
+            r#","mode":"browser","urlString":"https://example.com""#,
+        ),
+    ];
+    let shell = r#","mode":"regular","command":"","urlString":"""#;
+    let mut members = vec![peer("CLI", shell)];
+    members.extend(theirs.clone());
+    t.workgroups(&groups(&members));
+    let iterm = SetupOpts {
+        iterm: true,
+        ..copy()
+    };
+    let p = t.plan(&iterm);
+    let Some(Step::Workgroup {
+        change: GroupChange::Update,
+        new,
+        ..
+    }) = p.steps.iter().find(|s| matches!(s, Step::Workgroup { .. }))
+    else {
+        panic!("{:?}", p.steps)
+    };
+    members[0] = peer(
+        "CLI",
+        &format!(r#"{shell},"profileGUID":"yo-shell-dynamic-profile""#),
+    );
+    assert_eq!(
+        OValue::parse(new).unwrap(),
+        OValue::parse(&groups(&members)).unwrap()
+    );
+
+    // Once given, and with only the others, there's nothing to change.
+    for done in [members, theirs.to_vec()] {
+        t.workgroups(&groups(&done));
+        assert!(said(&t, &t.plan(&iterm)).contains(&"workgroup-present".to_string()));
+    }
 }
 
 #[test]
@@ -532,7 +595,7 @@ fn an_iterm_with_no_workgroups_yet_gets_yo_s() {
         ..copy()
     });
     let Some(Step::Workgroup {
-        add: true,
+        change: GroupChange::Add,
         old,
         new,
         ..

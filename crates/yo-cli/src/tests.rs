@@ -868,6 +868,29 @@ fn setup_with_the_yo_workgroup_and_uninstalling_it() {
     assert!(!sys.calls().iter().any(|c| c.program == "defaults"));
 }
 
+/// A yo workgroup whose shell has no profile, as an older yo added it:
+/// setup says it would update it, and writes nothing on a dry run.
+#[test]
+fn setup_dry_run_updates_an_older_yo_workgroup() {
+    let (t, sys) = setup_sandbox();
+    sys.answer_ok(
+        "osascript",
+        &["-l", "JavaScript", "-"],
+        r#"{"peer": true, "workgroups": "[{\"uniqueIdentifier\":\"yo\",\"sessions\":[{\"kind\":{\"kind\":\"peer\"}}]}]"}"#,
+    );
+    let out = yo(&sys, t.path(), &["setup", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "\n  update  iTerm2 workgroup 'yo' (the tab keeps its title on the shell)
+          (the workgroups as they were: ~/.config/yo/iterm-workgroups.bak-20261126-101500.json)\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert!(!sys.calls().iter().any(|c| c.program == "defaults"));
+}
+
 /// yo's Codex hook: offered when Codex is installed, shown in dry runs,
 /// added with --hooks (still to be approved), kept, and taken out.
 #[test]
