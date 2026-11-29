@@ -39,6 +39,7 @@ impl Harness for OneLive {
             status: None,
             status_since: None,
             shared: None,
+            context_pct: None,
         }]
     }
     fn capabilities(&self) -> Capabilities {

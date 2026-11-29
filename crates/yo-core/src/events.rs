@@ -209,18 +209,41 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         if ledger.is_none() && logged.is_none() {
             continue;
         }
+        // Looked up before the ledger changes, for the notification.
+        let rec = logged
+            .as_ref()
+            .and_then(|(session, _)| yo_record(&sys, &paths, session));
         if let Some(ev) = ledger {
             Ledger::new(sys.clone(), paths.clone()).hook(&ev);
         }
-        if let Some((session, kind)) = logged {
+        // A harness whose hooks run for every one of its sessions (Codex's)
+        // logs only yo's: a session's own events, and a notification, are
+        // yo's business only when yo runs it.
+        if let Some((session, kind)) = logged
+            && (rec.is_some() || !h.hooks_every_session())
+        {
             let settings = Settings::load(&*sys, &paths);
             if let (EventKind::NeedsInput { why }, true) = (&kind, settings.notify) {
-                notify(&sys, &paths, &session, why);
+                notify(&*sys, rec.as_ref(), why);
             }
             record(&*sys, &paths, h.name(), session, kind, &settings);
         }
         return;
     }
+}
+
+/// The ledger record of the session the hook runs for: the one
+/// `YO_SESSION_KEY` names, else the one with id `session`.
+fn yo_record(sys: &Arc<dyn Sys>, paths: &Paths, session: &str) -> Option<crate::ledger::Record> {
+    let key = sys.env_nonempty("YO_SESSION_KEY");
+    Ledger::new(sys.clone(), paths.clone())
+        .all()
+        .into_iter()
+        .find(|e| match &key {
+            Some(k) => &e.key.0 == k,
+            None => e.record.id() == Some(session),
+        })
+        .map(|e| e.record)
 }
 
 /// `yo _usage`: a harness's status line input, logged as what the session
@@ -242,22 +265,12 @@ const NOTIFY: &str = "on run argv\n\
     display notification (item 2 of argv) with title (item 1 of argv)\n\
     end run\n";
 
-/// A macOS notification that session `session` needs a person, for `why`:
-/// its yo name and title from the ledger, where it's there, and no prompt
-/// text. Best effort: without `osascript` (not on a Mac), nothing.
-fn notify(sys: &Arc<dyn Sys>, paths: &Paths, session: &str, why: &str) {
-    let key = sys.env_nonempty("YO_SESSION_KEY");
-    let rec = Ledger::new(sys.clone(), paths.clone())
-        .all()
-        .into_iter()
-        .find(|e| match &key {
-            Some(k) => &e.key.0 == k,
-            None => e.record.id() == Some(session),
-        })
-        .map(|e| e.record);
+/// A macOS notification that a session needs a person, for `why`: its yo
+/// name and title from its ledger record `rec`, where it has one, and no
+/// prompt text. Best effort: without `osascript` (not on a Mac), nothing.
+fn notify(sys: &dyn Sys, rec: Option<&crate::ledger::Record>, why: &str) {
     let field = |f: fn(&crate::ledger::Record) -> &Option<String>| {
-        rec.as_ref()
-            .and_then(|r| f(r).as_deref())
+        rec.and_then(|r| f(r).as_deref())
             .map(|s| clean(s, WORD))
             .filter(|s| !s.is_empty())
     };
@@ -461,6 +474,33 @@ impl<'a> EventLog<'a> {
         });
         want.retain(|_, f| *f != Focus::default());
         want
+    }
+
+    /// When each of `sessions` (harness, session id) last asked for a person
+    /// (unix ms), and why, for those that have.
+    pub fn needs_input(
+        &self,
+        sessions: &[(&str, &str)],
+    ) -> HashMap<(String, String), (i64, String)> {
+        let mut found: HashMap<(String, String), (i64, String)> = HashMap::new();
+        if sessions.is_empty() {
+            return found;
+        }
+        self.each(|ev| {
+            let (Some(h), Some(s), EventKind::NeedsInput { why }) =
+                (&ev.harness, &ev.session, &ev.kind)
+            else {
+                return;
+            };
+            if !sessions.iter().any(|(wh, ws)| wh == h && ws == s) {
+                return;
+            }
+            let k = (h.clone(), s.clone());
+            if found.get(&k).is_none_or(|(ts, _)| ev.ts >= *ts) {
+                found.insert(k, (ev.ts, clean(why, WORD)));
+            }
+        });
+        found
     }
 }
 

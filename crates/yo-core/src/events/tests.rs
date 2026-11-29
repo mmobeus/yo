@@ -378,3 +378,62 @@ fn focus_is_the_latest_by_time_and_skips_bad_lines() {
         Some(2)
     );
 }
+
+const CODEX_ASKS: &str = r#"{"hook_event_name":"PermissionRequest","session_id":"c1","cwd":"/w","tool_name":"Bash","tool_input":{"command":"yo sessions"}}"#;
+
+#[test]
+fn codex_s_hooks_act_only_on_yo_s_sessions() {
+    // Not in the ledger: Codex runs the hook for every session, so
+    // nothing is logged, and nobody is notified.
+    let (t, sys, paths) = sandbox();
+    hook(sys.clone(), Some("codex"), CODEX_ASKS);
+    hook(
+        sys.clone(),
+        Some("codex"),
+        r#"{"hook_event_name":"SessionEnd","session_id":"c1","reason":"exit"}"#,
+    );
+    assert!(lines(&paths).is_empty());
+    assert!(notifications(&sys).is_empty());
+
+    // One of yo's: a permission prompt needs you.
+    let mut e = crate::ledger::Entry {
+        key: Key("k".into()),
+        record: Record {
+            worktree: t.path().join("w"),
+            session_id: Some("c1".into()),
+            harness: Some("codex".into()),
+            name: Some("feat".into()),
+            ..Record::default()
+        },
+    };
+    Ledger::new(sys.clone(), paths.clone())
+        .write(&mut e)
+        .unwrap();
+    hook(sys.clone(), Some("codex"), CODEX_ASKS);
+    let got = lines(&paths);
+    assert_eq!(
+        (
+            &got[0]["harness"],
+            &got[0]["session"],
+            &got[0]["kind"],
+            &got[0]["why"]
+        ),
+        (
+            &json!("codex"),
+            &json!("c1"),
+            &json!("needs_input"),
+            &json!("permission_prompt")
+        )
+    );
+    assert_eq!(
+        notifications(&sys),
+        [["-", "yo: feat needs you", "permission prompt"]]
+    );
+    // Anything else of Codex's isn't logged.
+    hook(
+        sys.clone(),
+        Some("codex"),
+        r#"{"hook_event_name":"Stop","session_id":"c1"}"#,
+    );
+    assert_eq!(lines(&paths).len(), 1);
+}

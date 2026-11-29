@@ -884,7 +884,8 @@ fn a_session_in_a_shared_daemon_is_left_running() {
     let shows = Shows::new(&[]);
     let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
     assert!(other.shared);
-    assert_eq!(other.activity, Activity::Unknown);
+    // Its rollout has a turn going.
+    assert_eq!(other.activity, Activity::Busy);
     assert!(
         !plan
             .actions
@@ -902,4 +903,55 @@ fn a_session_in_a_shared_daemon_is_left_running() {
         Err(Error::Refused(m)) => assert!(m.contains("shared with other sessions"), "{m}"),
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+/// `codex(t)` with a rollout whose last turn is done (`idle`) or going.
+fn codex_saying(t: &T, idle: bool) -> Entry {
+    let e = codex(t);
+    let f = crate::fake::FakeCodex { sys: &t.sys }.rollout(
+        "2026/11/26",
+        "c1",
+        &t.wt(),
+        "2026-11-27T03:53:30.908Z",
+        "cli",
+        "Plucky Gary",
+    );
+    if idle {
+        let mut text = fs::read_to_string(&f).unwrap();
+        text.push_str(
+            r#"{"timestamp":"2026-11-27T03:54:00Z","type":"event_msg","payload":{"type":"task_complete"}}"#,
+        );
+        text.push('\n');
+        fs::write(&f, text).unwrap();
+    }
+    e
+}
+
+#[test]
+fn a_codex_session_that_says_it_is_idle_is_still_quit_by_typing() {
+    let t = T::new();
+    let e = codex_saying(&t, true);
+    let runner = Types::new(&t, &[SHOWN], true);
+    let (other, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    assert_eq!(other.activity, Activity::Idle);
+    assert_eq!(plan.actions[0], quit_c1(false));
+    // Where yo can't type into it, it's ended instead, as a Claude one is:
+    // idle, so --yes doesn't refuse.
+    let away = Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false);
+    let (other, plan) = plan_down_named(&t.ctx(), &away, &e, yes()).unwrap();
+    assert_eq!(other.cant_quit, None);
+    assert!(matches!(plan.actions[0], Action::EndSession { .. }));
+}
+
+#[test]
+fn a_codex_session_that_says_it_is_working_is_refused_with_yes() {
+    let t = T::new();
+    let e = codex_saying(&t, false);
+    let runner = Types::new(&t, &[SHOWN], true);
+    let m = refused(plan_down_named(&t.ctx(), &runner, &e, yes()).map(|(o, p)| (o.found, p)));
+    assert_eq!(m, "refusing: feat is still working");
+    // Asked instead, it's quit by typing.
+    let (other, plan) = plan_down_named(&t.ctx(), &runner, &e, DownOpts::default()).unwrap();
+    assert_eq!(other.activity, Activity::Busy);
+    assert_eq!(plan.actions[0], quit_c1(true));
 }

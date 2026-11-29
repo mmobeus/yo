@@ -14,6 +14,12 @@
 //!   `~/.codex/thread-writer-locks/<id>.lock`, removed when it exits (and
 //!   left, unlocked, by a crash). `lsof` names the process holding it, and
 //!   that process's directory. Codex has no status command or pid files.
+//! - **What a session is doing:** the end of its rollout ([`rollout`]): a
+//!   turn started (`working`) or done (`idle`), when it last wrote, and its
+//!   context from `token_count` (Codex reports no cost). Undocumented, so
+//!   what yo can't make out leaves it `running`. A permission prompt isn't
+//!   written there: yo's `PermissionRequest` hook logs it, as needing the
+//!   person, and [`crate::status`] shows that until the rollout moves on.
 //! - **The shared daemon:** a plain `codex` runs its turns in a background
 //!   `codex app-server` that every such TUI shares. That process holds their
 //!   locks, `/quit` only disconnects (the turn goes on), and its commands get
@@ -33,13 +39,15 @@
 //!   doesn't count. For a worktree of a repo yo trusts, yo asks the person
 //!   at launch and adds the clone's entry itself; otherwise it says Codex
 //!   will ask, so a tab waiting on the prompt isn't a surprise.
-//! - **The ledger hook:** Codex has hooks, but only from its own files
-//!   (`~/.codex/hooks.json`), and each must be approved in its `/hooks`
-//!   screen before it runs. `yo setup` adds one, `SessionEnd` running
-//!   `yo _session-hook codex`, when asked. Codex fires it on `/quit` and
-//!   ctrl-d, not on a closed tab or a crash, so any `SessionEnd` is a
-//!   deliberate end. It fires only in a TUI that runs its own threads, as
-//!   yo's do (`--no-daemon`).
+//! - **The hooks:** Codex has hooks, but only from its own files
+//!   (`~/.codex/hooks.json`), each runs for every Codex session, and each
+//!   must be approved in its `/hooks` screen before it runs. `yo setup`
+//!   adds two, when asked, both running `yo _session-hook codex`, which
+//!   acts only on sessions in yo's ledger: `SessionEnd`, which Codex fires
+//!   on `/quit` and ctrl-d, not on a closed tab or a crash, so any
+//!   `SessionEnd` is a deliberate end; and `PermissionRequest`, for "needs
+//!   you" and the notification. They fire only in a TUI that runs its own
+//!   threads, as yo's do (`--no-daemon`).
 //! - **Skills:** Codex finds a person's own in `$CODEX_HOME/skills/<name>`
 //!   (`SKILL.md`, the same frontmatter as Claude's), run as `$name`.
 //!   `yo setup` installs yo's there, rewritten for Codex: its commands run
@@ -59,6 +67,7 @@ use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalHook, Harness, IdPolicy, Launch,
     LiveSession, PrepareAsk, Prepared, QuitKeys, SessionSpec, valid_session_id,
 };
+use crate::events::EventKind;
 use crate::ledger::HookEvent;
 use crate::ojson::OValue;
 use crate::paths::Paths;
@@ -69,6 +78,7 @@ use crate::{Ctx, Error, Result};
 
 mod config;
 mod hooks;
+mod rollout;
 
 /// Its name, in config and the ledger.
 pub const NAME: &str = "codex";
@@ -181,11 +191,12 @@ impl Harness for Codex {
                 pid: *pid,
                 cwd: PathBuf::new(),
                 name: None,
+                // From its rollout, below.
                 updated_at: 0,
-                // Codex doesn't say.
                 status: None,
                 status_since: None,
                 shared: is_daemon(sys, *pid).then(|| IN_DAEMON.to_string()),
+                context_pct: None,
             });
         }
         if out.is_empty() {
@@ -200,13 +211,24 @@ impl Harness for Codex {
             CommandSpec::new("lsof").args(["-a", "-d", "cwd", "-F", "pn", "-p", &pids.join(",")]),
         );
         for l in &mut out {
+            let rollout = rollout_path(sys, &l.id);
             // A daemon's directory is wherever it was started.
             l.cwd = cwds
                 .iter()
                 .find(|(p, _)| *p == l.pid && l.shared.is_none())
                 .map(|(_, c)| PathBuf::from(c))
-                .or_else(|| rollout_meta(sys, &l.id).map(|m| m.cwd))
+                .or_else(|| {
+                    let r = rollout.as_deref()?;
+                    read_meta(r).filter(|m| m.id == l.id).map(|m| m.cwd)
+                })
                 .unwrap_or_default();
+            if let Some(r) = &rollout {
+                let tail = rollout::read(r);
+                l.status = tail.status;
+                l.status_since = tail.since;
+                l.updated_at = tail.updated_ms.unwrap_or(0);
+                l.context_pct = tail.context_pct;
+            }
         }
         out.sort_by_key(|s| s.pid);
         out
@@ -273,8 +295,8 @@ impl Harness for Codex {
             && !h.approved
         {
             out.notes.push(Note::Warn(
-                "yo's Codex hook isn't approved yet, so the new tab stops at Codex's hook review \
-                 first: approve it there once (or run yo setup)"
+                "yo's Codex hooks aren't approved yet, so the new tab stops at Codex's hook review \
+                 first: approve them there once (or run yo setup)"
                     .into(),
             ));
         }
@@ -294,6 +316,29 @@ impl Harness for Codex {
             cwd,
             deliberate: true,
         })
+    }
+
+    /// A `PermissionRequest`, Codex asking the person before a tool runs,
+    /// as needing them; and a `SessionEnd`.
+    fn log_event(&self, payload: &str) -> Option<(String, EventKind)> {
+        let d: Value = serde_json::from_str(payload).ok()?;
+        let s = |k: &str| d.get(k).and_then(Value::as_str);
+        let id = s("session_id").filter(|s| valid_session_id(s))?.to_string();
+        let kind = match s("hook_event_name")? {
+            "PermissionRequest" => EventKind::NeedsInput {
+                why: "permission_prompt".into(),
+            },
+            "SessionEnd" => EventKind::SessionEnd {
+                reason: s("reason").unwrap_or("").to_string(),
+            },
+            _ => return None,
+        };
+        Some((id, kind))
+    }
+
+    /// Its hooks come from `~/.codex/hooks.json`, for every Codex session.
+    fn hooks_every_session(&self) -> bool {
+        true
     }
 
     /// yo's skills, in `$CODEX_HOME/skills`, where Codex finds a person's
@@ -334,34 +379,42 @@ impl Harness for Codex {
             // There but unreadable (not UTF-8, say): not a file to replace.
             Err(_) => None,
         };
-        let found = v.as_ref().and_then(hooks::find);
-        let approved = found.as_ref().is_some_and(|(g, i, _)| {
+        let found = v.as_ref().map(hooks::found).unwrap_or_default();
+        let command = hooks::command(&sys.exe());
+        let current =
+            found.len() == hooks::EVENTS.len() && found.iter().all(|(_, _, _, c)| *c == command);
+        // Each of yo's hooks that's there: what Codex would stop at.
+        let approved = !found.is_empty() && {
             let text = fs::read_to_string(home.join("config.toml")).unwrap_or_default();
             let cfg = config::read(&text);
             let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            [&path, &real]
-                .iter()
-                .any(|p| cfg.hook_approved(&format!("{}:session_end:{g}:{i}", p.display())))
-        });
-        let command = hooks::command(&sys.exe());
+            found.iter().all(|(event, g, i, _)| {
+                [&path, &real]
+                    .iter()
+                    .any(|p| cfg.hook_approved(&format!("{}:{event}:{g}:{i}", p.display())))
+            })
+        };
         Some(GlobalHook {
             with: v
                 .as_ref()
-                .and_then(|v| hooks::with_hook(v, &command))
+                .and_then(|v| hooks::with_hooks(v, &command))
                 .map(|v| v.to_pretty()),
             without: v
                 .as_ref()
-                .and_then(hooks::without_hook)
+                .and_then(hooks::without_hooks)
                 .map(|v| v.to_pretty()),
             path,
             command,
-            installed: found.map(|(_, _, c)| c),
+            installed: found.into_iter().next().map(|(_, _, _, c)| c),
+            current,
             approved,
-            offer: "yo can add a hook to Codex so that a Codex session quit with /quit shows \
-                    as ended. It runs for every Codex session (it only touches yo's ledger), \
-                    and Codex runs it once you've approved it in its hook review.",
+            offer: "yo can add two hooks to Codex: one so that a Codex session quit with /quit \
+                    shows as ended, and one so that a session waiting on a permission prompt \
+                    shows as needing you (with a notification). They run for every Codex \
+                    session, but act only on yo's, and Codex runs them once you've approved \
+                    them in its hook review.",
             approve: "Codex opens on \"Hooks need review\": choose Trust all and continue (or \
-                      Review hooks, to trust only yo's), then /quit",
+                      Review hooks, to trust only yo's two), then /quit",
         })
     }
 
@@ -634,6 +687,13 @@ fn read_meta(path: &Path) -> Option<Meta> {
 
 /// The rollout of session `id`, wherever it's filed.
 fn rollout_meta(sys: &dyn Sys, id: &str) -> Option<Meta> {
+    rollout_path(sys, id)
+        .and_then(|p| read_meta(&p))
+        .filter(|m| m.id == id)
+}
+
+/// Where session `id`'s rollout is filed: the latest day's, by its name.
+fn rollout_path(sys: &dyn Sys, id: &str) -> Option<PathBuf> {
     if !valid_session_id(id) {
         return None;
     }
@@ -643,8 +703,6 @@ fn rollout_meta(sys: &dyn Sys, id: &str) -> Option<Meta> {
         .rev()
         .flat_map(files)
         .find(|p| p.to_string_lossy().ends_with(&suffix))
-        .and_then(|p| read_meta(&p))
-        .filter(|m| m.id == id)
 }
 
 /// Rollouts filed on a day from `since`'s (a day early, for time zones).

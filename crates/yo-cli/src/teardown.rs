@@ -249,9 +249,14 @@ fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()>
         _ => None,
     });
     if let Some((harness, pid, line)) = quit {
+        let how = match o.activity {
+            Activity::Idle => "idle",
+            Activity::Busy => "STILL WORKING",
+            _ => "yo can't tell whether it's still working",
+        };
         writeln!(
             out,
-            "  quit its {harness} session (pid {pid}) with {line}, typed into its tab (yo can't tell whether it's still working)"
+            "  quit its {harness} session (pid {pid}) with {line}, typed into its tab ({how})"
         )?;
     } else if let Some((harness, pid)) = plan.actions.iter().find_map(|a| match a {
         Action::EndSession { harness, pid, .. } => Some((harness, pid)),

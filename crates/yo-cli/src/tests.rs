@@ -1346,7 +1346,7 @@ fn setup_and_codex_hook() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
         out.out.contains(
-            "    not added: yo's codex hook (setup asks at a terminal; --hooks adds it)\n"
+            "    not added: yo's codex hooks (setup asks at a terminal; --hooks adds them)\n"
         ),
         "{}",
         out.out
@@ -1358,8 +1358,8 @@ fn setup_and_codex_hook() {
     );
     assert_eq!(out.code, 0, "{}", out.err);
     for want in [
-        "  hook    ~/.codex/hooks.json (yo's codex hook; the rest kept)\n",
-        "  then    offer to open codex to approve yo's codex hook\n",
+        "  hook    ~/.codex/hooks.json (yo's codex hooks; the rest kept)\n",
+        "  then    offer to open codex to approve yo's codex hooks\n",
     ] {
         assert!(out.out.contains(want), "{want}\n{}", out.out);
     }
@@ -1372,9 +1372,9 @@ fn setup_and_codex_hook() {
     let out = yo(&sys, t.path(), &["setup", "--no-iterm", "--hooks"]);
     assert_eq!(out.code, 0, "{}", out.err);
     for want in [
-        "  hook    ~/.codex/hooks.json (yo's codex hook; the rest kept)\n",
-        "yo: yo's codex hook isn't approved yet, so codex stops at its hook review until it is: \
-         run codex and approve it there (or run yo setup again)\n",
+        "  hook    ~/.codex/hooks.json (yo's codex hooks; the rest kept)\n",
+        "yo: yo's codex hooks aren't approved yet, so codex stops at its hook review until they are: \
+         run codex and approve them there (or run yo setup again)\n",
     ] {
         assert!(out.out.contains(want), "{want}\n{}", out.out);
     }
@@ -1383,12 +1383,14 @@ fn setup_and_codex_hook() {
             .unwrap()
             .contains(" _session-hook codex")
     );
-    // Once Codex has approved it, a plain run keeps it and says so.
+    // Once Codex has approved both, a plain run keeps them and says so.
+    let hooks = t.path().join(".codex/hooks.json");
     fs::write(
         t.path().join(".codex/config.toml"),
         format!(
-            "[hooks.state.\"{}:session_end:0:0\"]\ntrusted_hash = \"sha256:x\"\n",
-            t.path().join(".codex/hooks.json").display()
+            "[hooks.state.\"{0}:session_end:0:0\"]\ntrusted_hash = \"sha256:x\"\n\
+             [hooks.state.\"{0}:permission_request:0:0\"]\ntrusted_hash = \"sha256:y\"\n",
+            hooks.display()
         ),
     )
     .unwrap();
@@ -1396,7 +1398,7 @@ fn setup_and_codex_hook() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
         out.out
-            .contains("  ok      ~/.codex/hooks.json (has yo's hook)\n"),
+            .contains("  ok      ~/.codex/hooks.json (has yo's hooks)\n"),
         "{}",
         out.out
     );
@@ -1406,7 +1408,7 @@ fn setup_and_codex_hook() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
         out.out
-            .contains("  unhook  ~/.codex/hooks.json (dropping yo's codex hook)\n"),
+            .contains("  unhook  ~/.codex/hooks.json (dropping yo's codex hooks)\n"),
         "{}",
         out.out
     );
@@ -1797,8 +1799,9 @@ fn a_codex_session_in_the_shared_daemon_is_listed_and_not_reached_or_retitled() 
         sys.calls()
     );
 
+    // Its rollout has a turn started: working.
     let out = yo(&sys, &api, &["sessions"]);
-    assert!(out.out.contains("\nrunning (daemon)  api "), "{}", out.out);
+    assert!(out.out.contains("\nworking (daemon)  api "), "{}", out.out);
     assert!(
         out.out.contains("(daemon) = in a background server"),
         "{}",

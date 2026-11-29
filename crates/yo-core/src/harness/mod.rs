@@ -53,9 +53,9 @@ pub trait Harness: Send + Sync {
         None
     }
     /// How to quit one of its running sessions by typing into its terminal,
-    /// the way a person would: for `down` on a session whose harness can't
-    /// say whether it's working (it can't tell idle from busy, so it can't
-    /// wait for idle). `None` (the default): yo doesn't type into it.
+    /// the way a person would, for `down`: for a harness a signal doesn't
+    /// end cleanly (Codex), and so quit this way whether it's idle or
+    /// working. `None` (the default): yo doesn't type into it.
     fn quit_keys(&self) -> Option<QuitKeys> {
         None
     }
@@ -103,6 +103,12 @@ pub trait Harness: Send + Sync {
     fn log_event(&self, _payload: &str) -> Option<(String, EventKind)> {
         None
     }
+    /// Whether its hooks run for every one of its sessions, not only yo's
+    /// (Codex's come from its own hooks file): the hook then acts only on
+    /// sessions in the ledger.
+    fn hooks_every_session(&self) -> bool {
+        false
+    }
     /// Its status line's input as a usage event, with the session's id, for
     /// a harness whose status line yo provides.
     fn usage_event(&self, _payload: &str) -> Option<(String, EventKind)> {
@@ -123,18 +129,21 @@ pub trait Harness: Send + Sync {
     }
 }
 
-/// A harness's hooks file, and yo's ledger hook in it.
+/// A harness's hooks file, and yo's hooks in it (one command, for each
+/// event yo hooks).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlobalHook {
     pub path: PathBuf,
-    /// The hook's command for this yo.
+    /// The hooks' command for this yo.
     pub command: String,
-    /// The command of yo's hook in the file now, if it has one.
+    /// The command of a hook of yo's in the file now, if it has one.
     pub installed: Option<String>,
-    /// Whether the harness has approved the hook that's there. Always true
-    /// for a harness that doesn't ask.
+    /// Whether every hook yo adds is there, running `command`.
+    pub current: bool,
+    /// Whether the harness has approved each hook of yo's that's there,
+    /// and there is one. Always true for a harness that doesn't ask.
     pub approved: bool,
-    /// The file with yo's hook running `command`, or without it. `None`
+    /// The file with yo's hooks running `command`, or without them. `None`
     /// when the file isn't shaped like a hooks file (or, for `without`,
     /// has no hook of yo's).
     pub with: Option<String>,
@@ -227,6 +236,10 @@ pub struct Capabilities {
     pub remote_control: bool,
     /// `--model`
     pub models: bool,
+    /// Its own report of a running session says when it waits on a person
+    /// (Claude: its session file). Without it, a `needs_input` its hook
+    /// logged after the session last did anything says so.
+    pub says_waiting: bool,
 }
 
 /// What a harness needs to start a session.
@@ -379,7 +392,7 @@ pub enum LiveStatus {
 }
 
 /// A session a harness says is running.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LiveSession {
     /// The harness's name for itself.
     pub harness: String,
@@ -402,6 +415,9 @@ pub struct LiveSession {
     /// yo never signals or types into such a process, and what's in its
     /// environment (a tab, a record) isn't this session's.
     pub shared: Option<String>,
+    /// How full its context is, in percent, where the harness's own report
+    /// says (Codex: its rollout). A harness that logs usage says it there.
+    pub context_pct: Option<f32>,
 }
 
 /// Whether `id` looks like a session id yo can pass on: letters, digits,

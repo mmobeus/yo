@@ -305,7 +305,8 @@ pub enum Activity {
     Idle,
     /// Running, and its harness says it's working.
     Busy,
-    /// Running, and its harness doesn't say whether it's working (Codex).
+    /// Running, and its harness doesn't say whether it's working (Codex,
+    /// with a rollout yo can't make out, or no id yet).
     Unknown,
 }
 
@@ -394,9 +395,6 @@ fn plan_named(
             "this session runs in {name}'s worktree: run yo down from outside it"
         )));
     };
-    if refuse && activity == Activity::Busy {
-        return Err(Error::Refused(format!("refusing: {name} is still working")));
-    }
     // The tab is looked at before anything changes: once its session has
     // ended, a hidden chat can't be told from a stale tab.
     let shown = runner.tabs(sys);
@@ -406,17 +404,37 @@ fn plan_named(
             .as_ref()
             .map(|how| (l.harness.clone(), how.clone()))
     });
-    let quit = (activity == Activity::Unknown && shared.is_none())
+    // One in a shared server is refused below, saying how to deal with it.
+    if refuse && activity == Activity::Busy && shared.is_none() {
+        return Err(Error::Refused(format!("refusing: {name} is still working")));
+    }
+    // A harness that's quit by typing (Codex, which a signal leaves its
+    // terminal in a mess) is quit that way wherever yo can, idle or not;
+    // one that can't say whether it's working, whenever it's running.
+    let typed = live
+        .as_ref()
+        .and_then(|l| ctx.harness(&l.harness).ok())
+        .is_some_and(|h| h.quit_keys().is_some());
+    let quit = (shared.is_none()
+        && (activity == Activity::Unknown || (typed && activity != Activity::NotRunning)))
         .then(|| quit_session(ctx, shown.as_ref(), live.as_ref(), &tab, !o.yes));
     let cant_quit = match &shared {
         Some((_, how)) => Some(format!(
             "it runs in a background server shared with other sessions ({how})"
         )),
+        // Known to be idle or working, it's ended instead, as a Claude one is.
+        None if activity != Activity::Unknown => None,
         None => quit.as_ref().and_then(|q| q.as_ref().err().cloned()),
     };
     if refuse && let Some(why) = &cant_quit {
+        let what = match activity {
+            Activity::Unknown => {
+                format!("yo can't tell whether {name} is still working, and can't quit it")
+            }
+            _ => format!("yo can't quit {name}"),
+        };
         return Err(Error::Refused(format!(
-            "refusing: yo can't tell whether {name} is still working, and can't quit it: {why}; without --yes, yo asks"
+            "refusing: {what}: {why}; without --yes, yo asks"
         )));
     }
 

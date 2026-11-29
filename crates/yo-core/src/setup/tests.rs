@@ -781,15 +781,24 @@ fn codex_hook_only_when_asked() {
     assert!(hook_offers(&t.sys).is_empty(), "in place: nothing to offer");
     assert!(!hook_approved(&t.sys, "codex"));
 
-    // Once Codex has approved it (under its place in the file), a run
-    // without --hooks keeps it and asks nothing.
-    t.write(
-        ".codex/config.toml",
-        &format!(
-            "[hooks.state.\"{}:session_end:1:0\"]\ntrusted_hash = \"sha256:x\"\n",
-            t.p(HOOKS).display()
-        ),
-    );
+    // Approved only where yo's first hook is: still not approved.
+    let approve = |keys: &[&str]| {
+        let tables: String = keys
+            .iter()
+            .map(|k| {
+                format!(
+                    "[hooks.state.\"{}:{k}\"]\ntrusted_hash = \"sha256:x\"\n",
+                    t.p(HOOKS).display()
+                )
+            })
+            .collect();
+        t.write(".codex/config.toml", &tables);
+    };
+    approve(&["session_end:1:0"]);
+    assert!(!hook_approved(&t.sys, "codex"));
+    // Once Codex has approved both (under their places in the file), a run
+    // without --hooks keeps them and asks nothing.
+    approve(&["session_end:1:0", "permission_request:0:0"]);
     assert!(hook_approved(&t.sys, "codex"));
     let p = t.run(&copy());
     assert!(said(&t, &p).contains(&format!("keep {HOOKS} Hooked")));
