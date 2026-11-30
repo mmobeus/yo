@@ -136,10 +136,19 @@ fn focus_brings_a_running_session_forward_and_refuses_a_stopped_one() {
 }
 
 #[test]
-fn send_types_into_a_running_session_and_resumes_a_stopped_one_with_it() {
+fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one_with_it() {
     let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
     let done = local.send("a", "go on").unwrap();
-    assert_eq!(done.notes, ["dry focus: /dev/ttys003, then type: go on"]);
+    assert_eq!(
+        done.notes,
+        ["dry type: /dev/ttys003, without bringing it forward: go on"]
+    );
+    // The same for Codex: typed, not `codex queue`d.
+    let (_c, mut codex) = self::local(&[("a", "api", "codex")]);
+    assert_eq!(
+        codex.send("a", "go on").unwrap().notes,
+        ["dry type: /dev/ttys003, without bringing it forward: go on"]
+    );
     let done = local.send("b", "go on").unwrap();
     let b = t.path().join("b");
     assert_eq!(done.notes, [format!("resuming b (s-b) in {}", b.display())]);

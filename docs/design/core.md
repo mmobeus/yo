@@ -20,7 +20,7 @@
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
-| 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Follow-ups: under [Phases](#phases) |
+| 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125). Follow-ups: under [Phases](#phases) |
 | 5 | the daemon, ACP runner and relay | not started |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
@@ -252,8 +252,8 @@ TUI calls, and grows with it:
   `yo-cli` chose (so `YO_DRY_LAUNCH` holds), and maps the core's rows to the
   API's. `focus` goes through `reach::plan_focus_key`, the same plan
   `yo NAME` runs for a running session, and returns its notes. Each
-  action runs the plan its command runs: `send` is `yo NAME 'text'`'s
-  `plan_reach`; `resume` refuses what `yo resume` does
+  action runs the plan its command runs: `send` is `yo NAME --no-focus
+  'text'`'s `plan_reach` (#125: typed with the tab left where it is); `resume` refuses what `yo resume` does
   (`reach::check_resume`, moved out of yo-cli for it); `down` is
   `plan_down_named`, or for the children `plan_down_children_of` the
   selected session, planned as `--yes` plans them (the person's yes was
@@ -1069,7 +1069,8 @@ So `yo NAME 'message'` delivers in your voice where it can:
    prints "your message was not delivered". yo says when it used the relay.
 
 `--via=tab|acp|relay` picks one explicitly, and a `messages` setting can make
-the relay the default. Typing keeps today's type, pause, then Enter sequence.
+the relay the default. Typing keeps today's type, pause, then Enter sequence,
+with the tab brought forward or, with `--no-focus` (#125), left where it is.
 
 ### What's not used
 
@@ -1354,11 +1355,25 @@ This replaces the phase list in #9. Each phase is useful on its own.
    the running TUI: the turn starts within a second (`turn_trigger:
    "queue"` in the rollout). Step 2 still types, as `yo NAME 'text'` does,
    so a message reaches Claude and Codex the same way and its tab comes
-   forward where the answer shows; sending without focusing (`codex
-   queue`, and for Claude whatever the daemon gives) is a follow-up.
+   forward where the answer shows.
+
+   Sending without focusing (#125) types too, for both harnesses: the
+   message goes into the session's terminal with `Runner::type_line` (the
+   way `yo down` types Codex's `/quit`), and the tab stays where it is.
+   `yo tui`'s `m` sends that way, so the person stays in the TUI, and
+   `yo NAME --no-focus 'text'` (and `yo agent`'s) does it from a shell, for
+   scripts and for sessions messaging each other. `codex queue` wasn't
+   used: Claude has nothing like it, so it would give the two harnesses
+   different deliveries (a queued turn, `turn_trigger: "queue"`, against
+   typed input) and different failures, for no gain to the person, since
+   typing already leaves the tab alone. Typing still needs the session's
+   own terminal shown: a tab showing iTerm's CLI view, or no tab, means
+   the message isn't delivered, and yo says so rather than bringing the
+   tab forward. A delivery that needs no tab is phase 5's: ACP
+   `session/prompt` for both, and the relay (see [messages](#messages)).
+   A stopped session is still resumed in a tab.
 
    Left after phase 4, for later:
-   - sending a message without bringing its tab forward (#125);
    - an only-these filter on `plan_down_children_of`, as sweep has, so
      `Down::only` is the core's: done (#126);
    - placing a URL's unregistered repo from the TUI (the CLI asks where it

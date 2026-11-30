@@ -86,6 +86,7 @@ pub fn resume(ctx: &mut Ctx, r: &Resume, cwd: &Path, out: &mut dyn Write) -> Res
             message: None,
             model: r.model.clone(),
             window: window(&r.window),
+            ..ResumeOpts::default()
         },
     )?;
     let mut report = render::Progress::new(out);

@@ -134,7 +134,7 @@ yo tui                    # j/k to move, Enter to go to its tab, ! for those nee
 `yo tui` shows the same list, with a pane for the selected session: its
 brief, last prompt and tool, branch and PR, cost and context. `r` and `h`
 narrow it to a repo or a harness. It acts on the selected session too: `m`
-sends it a message, `u` resumes it, `d` tears it down (and `D` the sessions
+sends it a message (typed into its tab, which stays where it is), `u` resumes it, `d` tears it down (and `D` the sessions
 it started), each shown before you say `y`, and `S` sweeps worktrees you
 check off. `n` starts a new session from a short form, with its brief
 written in your editor, which makes a brief of many lines easy; see
@@ -386,7 +386,8 @@ yo my-fix 'rebase on main'
 ```
 
 If the session is running, its tab comes to the front and your message is
-typed in. If not, it's resumed with your message. Any of these names work:
+typed in. With `--no-focus`, the message is typed in and the tab stays where
+it is. If not, it's resumed with your message. Any of these names work:
 yo's session name, a session id, or the session's Claude name, which its
 statusline shows after 📡. Names that match nothing start a new session, as
 always. The exact lookup order is in the [reference](reference.md#yo-name).

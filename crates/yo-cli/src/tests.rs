@@ -1680,6 +1680,50 @@ fn a_running_session_in_a_tab_showing_another_member() {
 }
 
 #[test]
+fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
+    let (t, sys, _wt) = tabless("/dev/ttys009\tpty-W/27\n");
+    let out = yo(&sys, t.path(), &["--no-focus", "--dry-run", "feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "type into the tab of pid 41 (/dev/ttys009), without bringing it forward: hi"
+        ),
+        "{}",
+        out.out
+    );
+
+    sys.answer_ok("osascript", &["-", "/dev/ttys009", "", "hi"], "typed\n");
+    let out = yo(&sys, t.path(), &["--no-focus", "feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "feat is running (pid 41): typed your message into its tab, without bringing it forward"
+        ),
+        "{}",
+        out.out
+    );
+    // Only the typing script ran: nothing was brought forward.
+    let osa: Vec<_> = sys
+        .calls()
+        .into_iter()
+        .filter(|c| c.program == "osascript" && c.args.len() == 4)
+        .collect();
+    assert_eq!(osa.len(), 1, "{osa:?}");
+    assert_eq!(osa[0].args, ["-", "/dev/ttys009", "", "hi"]);
+
+    let out = yo(&sys, t.path(), &["--no-focus", "feat"]);
+    assert_eq!(
+        out.err,
+        "yo: --no-focus needs a message: it types one into a running session's tab without bringing the tab forward\n"
+    );
+    let out = yo(&sys, t.path(), &["--no-focus", "--dry-run", "nosuch", "hi"]);
+    assert_eq!(
+        out.err,
+        "yo: --no-focus is for messaging a session; no session is named 'nosuch'\n"
+    );
+}
+
+#[test]
 fn a_codex_session_learns_its_id_and_resumes_by_it() {
     let (t, sys, api) = with_clone();
     sys.set_env("YO_DRY_LAUNCH", "1");

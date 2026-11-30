@@ -19,7 +19,7 @@ as `--flag=value` or `--flag value`.
 | command | what it does |
 | --- | --- |
 | `yo [flags] [INPUT] [message]` | start a session (see [flags](#flags-for-starting-a-session)) |
-| `yo NAME ['message']` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
+| `yo NAME ['message'] [--no-focus]` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
 | `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. Aliases `rm`, `teardown` |
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
@@ -30,7 +30,7 @@ as `--flag=value` or `--flag value`.
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
 | `yo adopt [--title=T] [--session-id=ID]` | record the session this runs in. In a worktree whose record holds another session that is still running, it refuses and names that session |
 | `yo forget <name\|id\|dir>` | drop a session from the ledger |
-| `yo agent [NAME] [--model=M] [--new-window\|--tab] [--dry-run] ['message']` | start or reach agent NAME's home; bare, list agents |
+| `yo agent [NAME] [--model=M] [--new-window\|--tab] [--no-focus] [--dry-run] ['message']` | start or reach agent NAME's home; bare, list agents |
 | `yo sweep [--apply] [--repo=R]... [--include-stale] [--include-suspended] [--delete-branches]` | find (and remove) worktrees whose work has landed |
 | `yo config [show]` | the config file, and every repo, profile and agent it registers |
 | `yo config path` | the config file's path |
@@ -142,7 +142,7 @@ it's typed in, which it takes over until you quit, and needs one.
 | --- | --- |
 | ↑ ↓, `j` `k` | move |
 | Enter | bring the selected session's tab to the front, as `yo NAME` does a running one. One that isn't running is left alone, with a line saying `yo resume` reopens it |
-| `m` | type a one-line message, and Enter sends it as `yo NAME 'message'` does: typed into a running session's tab (which comes to the front), or a stopped session is resumed with it as its next prompt. Esc cancels |
+| `m` | type a one-line message, and Enter sends it as `yo NAME --no-focus 'message'` does: typed into a running session's tab, which stays where it is, so you stay in the TUI (Enter then goes to it), or a stopped session is resumed with it as its next prompt. The footer says which. The same for Claude and Codex. Esc cancels |
 | `u` | resume a session that isn't running, as `yo resume NAME` does, refusing what that refuses (one still running, with its tab or without, or whose directory is gone) |
 | `d` | tear the selected session down: a pane shows what `yo down NAME --dry-run` says, and `y` does it. It's planned as `yo down NAME --yes` is (the `y` is your yes), so a session still working, one yo can't tell is idle and can't quit, and uncommitted work are refused, with the reason in the footer. To lose uncommitted work, use `yo down NAME --discard` in a shell |
 | `D` | tear down the sessions the selected one started, as `yo down --children` does from inside it: those that may still be working, or have uncommitted work, are skipped and listed. `y` tears down only those the pane listed, so one skipped then, or started since, is left |
@@ -333,7 +333,16 @@ in, then Enter. If its tab is showing the workgroup's CLI, the tab comes
 forward but nothing is typed. If it has no tab, yo says how else to reach it,
 or to end it and resume it. Reaching a stopped one resumes it with the message as its first
 prompt. Any flag, or `--` before NAME, skips steps 2–5 and the mistyped
-command check, except `--dry-run`.
+command check, except `--dry-run` and `--no-focus`.
+
+`--no-focus` types the message into a running session's tab without
+bringing the tab forward, and says so: for scripts, or a session messaging
+another, that shouldn't take your focus. Claude and Codex are reached the
+same way, typed into their terminal (Codex's `codex queue` isn't used). It
+needs a message, and refuses a NAME that names no session rather than start
+one. Only the session's own terminal will do: if its tab is showing the
+workgroup's CLI, or it has no tab, the message isn't delivered, and yo says
+so. A stopped session is resumed in a tab, as without it.
 
 ### Reopening in the same tab
 
@@ -481,7 +490,7 @@ What each harness gets:
 | quit deliberately | `/exit` marks it ended | with yo's hooks (`yo setup` adds them, when asked, and Codex approves them), `/quit` and ctrl-d mark it ended. Without them, a quit session stays ready, so `resume-all` brings it back |
 | working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook |
 | usage | cost and context, from yo's status line | context, from its rollout; no cost |
-| messages | typed into its tab; a stopped one is resumed with it | the same (`codex resume ID MESSAGE`) |
+| messages | typed into its tab (with `--no-focus` and from `yo tui`, the tab left where it is); a stopped one is resumed with it | the same, typed too, not `codex queue`; resumed with `codex resume ID MESSAGE` |
 | status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden |
 | `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in |
 | inside a session | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` |

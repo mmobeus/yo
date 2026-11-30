@@ -1,6 +1,7 @@
 //! Reaching a session `yo NAME` found: a running one has its tab brought
-//! forward and the message typed in; a stopped one is resumed with the
-//! message as its next prompt. bash's `_yo_reach_row`, `_yo_reach_live` and
+//! forward and the message typed in (or, asked to, only the message typed,
+//! its tab left where it is); a stopped one is resumed with the message as
+//! its next prompt. bash's `_yo_reach_row`, `_yo_reach_live` and
 //! `_yo_resume_row`.
 
 use std::path::Path;
@@ -22,11 +23,25 @@ pub struct ResumeOpts {
     /// A model for this run; else the one it last ran on.
     pub model: Option<String>,
     pub window: WindowChoice,
+    /// For a running session: type the message without bringing its tab
+    /// forward. A stopped one opens in a tab as ever.
+    pub background: bool,
 }
 
-/// A running session's tab: brought forward, with the message typed in.
-/// `harness` (its name) says how else to reach it, if its tab can't be
-/// found; one yo doesn't know offers no other way.
+/// What reaching a running session types into it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Typing<'a> {
+    pub message: Option<&'a str>,
+    /// Typed into its terminal with its tab left where it is, the same for
+    /// every harness (`Runner::type_line`, as `yo down` types Codex's
+    /// `/quit`). Only with a message.
+    pub background: bool,
+}
+
+/// A running session's tab: brought forward, with the message typed in,
+/// or only the message typed if `typing` says so. `harness` (its name) says
+/// how else to reach it, if its tab can't be found; one yo doesn't know
+/// offers no other way.
 pub fn plan_focus(
     ctx: &Ctx,
     harness: &str,
@@ -34,8 +49,9 @@ pub fn plan_focus(
     tab: Option<&str>,
     label: &str,
     rc: Option<&str>,
-    message: Option<&str>,
+    typing: Typing<'_>,
 ) -> Plan {
+    let message = typing.message.filter(|m| !m.is_empty());
     // A session in a shared server has no tab of its own to find.
     if let Some(how) = ctx
         .live()
@@ -43,7 +59,7 @@ pub fn plan_focus(
         .find(|l| l.pid == pid && l.shared.is_some())
         .and_then(|l| l.shared)
     {
-        let lost = if message.is_some_and(|m| !m.is_empty()) {
+        let lost = if message.is_some() {
             " (your message was not delivered)"
         } else {
             ""
@@ -74,7 +90,8 @@ pub fn plan_focus(
             tab: tab.map(str::to_string),
             label: label.to_string(),
             reach,
-            message: message.filter(|m| !m.is_empty()).map(str::to_string),
+            message: message.map(str::to_string),
+            background: typing.background && message.is_some(),
         }],
     }
 }
@@ -93,7 +110,10 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
             e.record.tab(),
             label,
             e.record.remote_control.as_deref(),
-            o.message.as_deref(),
+            Typing {
+                message: o.message.as_deref(),
+                background: o.background,
+            },
         )),
         _ => plan_resume(ctx, e, o),
     }
@@ -335,7 +355,7 @@ mod tests {
     use crate::fake::{FakeSys, TempDir};
     use crate::ledger::{Key, Record};
     use crate::plan::{Report, execute};
-    use crate::runner::{DryLaunch, Launched};
+    use crate::runner::{DryLaunch, Launched, Typed};
 
     const ID: &str = "abcdef12-0000-4000-8000-000000000000";
 
@@ -446,6 +466,8 @@ mod tests {
             message: Some("keep going".into()),
             model: Some("opus".into()),
             window: WindowChoice::Window,
+            // A stopped session opens in a tab all the same.
+            background: true,
         };
         let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
         let l = launch(&p);
@@ -610,6 +632,127 @@ mod tests {
                 "end it (kill -HUP 43) and yo resume it",
             ]
         );
+    }
+
+    #[test]
+    fn a_background_message_is_typed_without_focusing() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        sys.add_process(42, "claude", Some("ttys003"));
+        let bg = |message: Option<&str>| ResumeOpts {
+            message: message.map(str::to_string),
+            background: true,
+            ..ResumeOpts::default()
+        };
+        let p = plan_reach(
+            &c,
+            &entry(&t),
+            State::Running { pid: 42 },
+            "feat",
+            &bg(Some("hi")),
+        )
+        .unwrap();
+        assert!(matches!(
+            &p.actions[..],
+            [Action::Focus { background: true, message: Some(m), .. }] if m == "hi"
+        ));
+        let mut said = Said::default();
+        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            ["dry type: /dev/ttys003, without bringing it forward: hi"]
+        );
+
+        // Typed by the runner, its tab not brought forward.
+        let mut said = Said::default();
+        execute(&c, &p, &Typer, &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            [
+                "feat is running (pid 42): typed your message into its tab, without bringing it forward"
+            ]
+        );
+
+        // With no message there's nothing to type: brought forward as ever.
+        let p = plan_reach(
+            &c,
+            &entry(&t),
+            State::Running { pid: 42 },
+            "feat",
+            &bg(None),
+        )
+        .unwrap();
+        assert!(matches!(
+            &p.actions[..],
+            [Action::Focus {
+                background: false,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_background_message_never_falls_back_to_the_tab() {
+        // Its terminal isn't shown (the tab shows the workgroup's CLI):
+        // the tab isn't brought forward, and the message didn't go.
+        let t = TempDir::new().unwrap();
+        let (c, _) = ctx(&t);
+        let mut e = entry(&t);
+        e.record.tab = Some("pty-W/40".into());
+        let p = plan_reach(
+            &c,
+            &e,
+            State::Running { pid: 43 },
+            "feat",
+            &ResumeOpts {
+                message: Some("hi".into()),
+                background: true,
+                ..ResumeOpts::default()
+            },
+        )
+        .unwrap();
+        let mut said = Said::default();
+        execute(&c, &p, &Tabbed, &mut said).unwrap();
+        assert_eq!(
+            said.0[0],
+            "feat is running (pid 43), but not in an iTerm tab yo can find;"
+        );
+        assert!(
+            said.0[1].ends_with("(your message was not delivered);"),
+            "{:?}",
+            said.0
+        );
+    }
+
+    /// Types into any terminal; focusing fails the test.
+    struct Typer;
+
+    impl crate::runner::Runner for Typer {
+        fn kind(&self) -> crate::runner::RunnerKind {
+            crate::runner::RunnerKind::Iterm
+        }
+        fn launch(&self, _: &dyn crate::sys::Sys, _: &LaunchSpec) -> Result<Launched> {
+            unreachable!("nothing to launch")
+        }
+        fn focus(
+            &self,
+            _: &dyn crate::sys::Sys,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<crate::runner::Focused> {
+            panic!("a background message brought its tab forward")
+        }
+        fn type_line(&self, _: &dyn crate::sys::Sys, tty: &str, clear: &str, line: &str) -> Typed {
+            assert_eq!((tty, clear, line), ("/dev/ttys003", "", "hi"));
+            Typed::Yes
+        }
+        fn close_own_tab(&self, _: &dyn crate::sys::Sys, _: &str, _: Option<&str>) -> bool {
+            true
+        }
+        fn close_tab(&self, _: &dyn crate::sys::Sys, _: &str) -> bool {
+            true
+        }
     }
 
     /// Opens tabs as `pty-W/40`, and finds a session only by its tab.
