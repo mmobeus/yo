@@ -660,15 +660,30 @@ pub fn plan_down_children(ctx: &Ctx, runner: &dyn Runner, o: DownOpts) -> Result
 
 /// [`plan_down_children`] for the sessions `session` (a name or an id)
 /// started, from outside it (`yo tui`'s down of a session's children).
+/// With `only` (ledger keys: the children a preview listed), a child that
+/// would go but isn't among them is skipped instead, so one started since
+/// the preview is left alone. Planned afresh, so one in `only` that's
+/// working or dirty now is skipped for that.
 pub fn plan_down_children_of(
     ctx: &Ctx,
     runner: &dyn Runner,
     session: &str,
     o: DownOpts,
+    only: Option<&[String]>,
 ) -> Result<Children> {
     let mut c = Children::default();
     for e in crate::session::started_from(ctx, session) {
         plan_child(ctx, runner, e, o, &mut c)?;
+    }
+    if let Some(only) = only {
+        let (go, unseen) = std::mem::take(&mut c.go)
+            .into_iter()
+            .partition(|(o, _)| only.contains(&o.key.0));
+        c.go = go;
+        c.skipped.extend(unseen.into_iter().map(|(o, _)| Skipped {
+            name: o.name,
+            why: Skip::Refused("not in the preview".into()),
+        }));
     }
     Ok(c)
 }

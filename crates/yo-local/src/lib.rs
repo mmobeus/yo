@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use yo_core::Ctx;
 use yo_core::create::{CreateRequest, plan_create, unplaced};
 use yo_core::down::{
-    Children, DownOpts, Found, Skip, Skipped, children_lines, describe, plan_down_children_of,
-    plan_down_named,
+    Children, DownOpts, Found, children_lines, describe, plan_down_children_of, plan_down_named,
 };
 use yo_core::ledger::{Entry, state_of};
 use yo_core::plan::{Action, Note, Plan, Report, execute};
@@ -68,7 +67,9 @@ impl Local {
                 .clone()
                 .or_else(|| e.record.id().map(str::to_string))
                 .unwrap_or_else(|| e.key.0.clone());
-            let c = plan_down_children_of(&self.ctx, &*self.runner, &who, YES).map_err(err)?;
+            let only = d.only.as_deref();
+            let c =
+                plan_down_children_of(&self.ctx, &*self.runner, &who, YES, only).map_err(err)?;
             Ok(Planned::Children(name, c))
         } else {
             let (other, plan) = plan_down_named(&self.ctx, &*self.runner, &e, YES).map_err(err)?;
@@ -224,16 +225,7 @@ impl Api for Local {
                 notes.push(format!("{} torn down.", other.name));
                 Ok(Done { notes })
             }
-            Planned::Children(name, Children { go, mut skipped }) => {
-                // Only those the preview showed; a child it didn't is left,
-                // and said so.
-                let (go, unseen): (Vec<_>, Vec<_>) = go
-                    .into_iter()
-                    .partition(|(o, _)| d.only.as_ref().is_none_or(|keys| keys.contains(&o.key.0)));
-                skipped.extend(unseen.into_iter().map(|(o, _)| Skipped {
-                    name: o.name,
-                    why: Skip::Refused("not in the preview".into()),
-                }));
+            Planned::Children(name, Children { go, skipped }) => {
                 if go.is_empty() {
                     return Err(Error(format!(
                         "nothing to tear down among {name}'s sessions"
