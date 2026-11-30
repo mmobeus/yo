@@ -2,13 +2,14 @@
 
 ## Status
 
-> **Phases 1 and 2 are done:** `yo` is the Rust binary (`yo-cli` over
-> `yo-core`), with two harnesses (Claude and Codex) and one runner (iTerm).
+> **Phases 1 to 3 are done:** `yo` is the Rust binary (`yo-cli` over
+> `yo-core`), with two harnesses (Claude and Codex) and one runner (iTerm),
+> and `yo sessions` shows what each session is doing.
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
 > The [guide](../guide.md) and [reference](../reference.md) describe the
-> Rust `yo`. Nothing from phase 4 on, including ACP sessions, the relay, the
-> daemon, `yo tui` and `yo app`, exists until its phase lands. Phase 3 is
-> part built: see the table.
+> Rust `yo`. Phase 4, `yo tui`, is part built: see the table. Nothing from
+> phase 5 on, including ACP sessions, the relay, the daemon and `yo app`,
+> exists until its phase lands.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -17,8 +18,8 @@
 | 1 | Rust core with CLI parity | done (#18, #19, #20, #21; PRs #22 to #32, and the switch, PR #33): the parity harness taken out of the plan; `Sys`, config, the registry and the ledger; `yo-cli` on clap; every command ported, area by area; one review round over the whole phase (#21); `install.sh` builds the binary, and `scripts/yo` is retired |
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
-| 3 | status and events | in progress (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
-| 4 | `yo tui` | not started |
+| 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
+| 4 | `yo tui` | in progress (#119): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). Steps 2 (act on a session, #121) and 3 (start one, #122) not started |
 | 5 | the daemon, ACP runner and relay | not started |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
@@ -226,6 +227,29 @@ Wails was considered and rejected.
   which is Rust: the web UI talks to the daemon's opt-in HTTP directly.
 - There is one binary, `yo`, with `yo serve` and `yo tui` among its
   subcommands. No `--mode=` flag: `mode` already means in place vs worktree.
+  Ratatui adds about 0.45MB to a 2.9MB binary, which isn't worth a binary of
+  its own: two would have to be released, found and kept at the same
+  version. `yo-tui` is a library, so a split stays cheap if that changes.
+
+As built in phase 4, step 1 (#120), the yo API is what the TUI calls, and
+grows with it:
+
+- **`yo-proto`** holds `Api` (`sessions(&Filter) -> Listing`, `focus(key)
+  -> Done`) and its serde types. A `Session` is a row of `yo sessions` with
+  what the detail pane shows, its state words (`needs you: permission`)
+  already said by yo-core, so every view says them the same way. A
+  `Listing` carries the repos and harnesses among all the records, for
+  choosing a filter, and when it was looked at. It depends on nothing of
+  yo's.
+- **`yo-local`** holds one `status::Lister`, the context and the runner
+  `yo-cli` chose (so `YO_DRY_LAUNCH` holds), and maps the core's rows to the
+  API's. `focus` goes through `reach::plan_focus_key`, the same plan
+  `yo NAME` runs for a running session, and returns its notes.
+- **`yo-tui`** sees only the trait: `yo-cli` builds a `yo_local::Local`
+  and hands it over. The API runs on a thread of its own, so keys never wait
+  for a look (asking gh for PRs takes a second); the TUI asks it to look
+  again with a new filter, or to focus, and it looks again every 2 seconds
+  on its own. `cargo xtask arch` holds the TUI to `yo-proto`.
 
 ## Crates
 
@@ -1153,8 +1177,11 @@ synchronous refresher. Each `look` learns reported ids, adopts live sessions
 event log only when its `Want` says to. It keeps the runner's tabs between
 looks, asking again every fifth look or when the live pids change, and
 prunes old event days on its first look. `yo sessions` is one look;
-`--watch` (and the TUI, in phase 4) look again in a loop, and `yo-cli` keeps
-only the columns, the drawing and the sleep.
+`--watch` and the TUI look again in a loop, and `yo-cli` keeps
+only the columns, the drawing and the sleep. For the TUI, a `Want` can
+also ask for each row's PR (`Want::prs`): its branch's in one `gh pr list`
+per GitHub repo, the listing sweep reads (`github::pr_index`), kept for a
+minute between looks.
 
 ```rust
 pub struct SessionStatus {
@@ -1275,7 +1302,18 @@ This replaces the phase list in #9. Each phase is useful on its own.
 4. **`yo tui`:** session list with live status, a "needs me" filter, focus,
    send, start (with an editor for the brief), resume, sweep with checkboxes.
    Built on the yo API's in-process implementation (`yo-local`), since there's
-   no daemon yet.
+   no daemon yet. In three steps (#119): look (#120), act on a session
+   (#121), start one (#122).
+
+   What the harnesses ship, checked at its start against Claude Code 2.1.332
+   and Codex 0.172.0 (the same versions as phase 3's end): each has a board
+   of its own sessions, `claude agents` (with `--json`, a list of the live
+   ones, which passes through the session files yo already reads) and
+   `codex agents`. Neither lists the other's, nor yo's records, branches,
+   PRs or briefs, so the TUI is still yo's to build, and its rows come from
+   what yo reads already. One for step 2: `codex queue --thread ID
+   --message TEXT` queues a message for a Codex session without typing into
+   its tab.
 5. **The daemon, the ACP runner and the relay:** background sessions for
    Claude and Codex, opening them in a tab to take over, the relay and its
    inbox. `yo-client` lands here, and the TUI uses it when a daemon is
@@ -1443,6 +1481,7 @@ it.
 | --- | --- |
 | `yo-core` stays synchronous and light | `cargo xtask arch` fails if `yo-core` depends, other than for dev, on tokio, axum, the ACP crate, ratatui or Tauri, directly or not |
 | the app holds no yo logic | the same check fails if `yo-app` depends on `yo-core`, `yo-local` or `yo-daemon`, directly or not; it may use only `yo-client` and `yo-proto` |
+| the TUI sees only the yo API | the same check fails if `yo-tui` depends on `yo-core`, `yo-local`, `yo-client` or `yo-daemon`, or `yo-proto` on `yo-core`: `yo-cli` hands the TUI an implementation of the trait |
 | the TUI and app don't care which yo API they have | the TUI's tests run against both `yo-local` and `yo-client` (with a test daemon), from phase 5 on |
 | the core never prints | `clippy::print_stdout`, `clippy::print_stderr` and `clippy::dbg_macro` denied in `yo-core` |
 | every outside effect goes through `Sys` | `clippy::disallowed-methods` (`crates/yo-core/clippy.toml`) bans `std::process::Command::new`, the system clock, randomness, new uuids, reading the environment and `home_dir` in `yo-core` outside `sys.rs` |

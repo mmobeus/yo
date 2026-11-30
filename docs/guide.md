@@ -125,6 +125,16 @@ To keep an eye on them, leave this running in a tab:
 yo sessions --watch       # state, cost, context and last tool, until ctrl-c
 ```
 
+Or, to move through them and see more of each:
+
+```sh
+yo tui                    # j/k to move, Enter to go to its tab, ! for those needing you, q to quit
+```
+
+`yo tui` shows the same list, with a pane for the selected session: its
+brief, last prompt and tool, branch and PR, cost and context. `r` and `h`
+narrow it to a repo or a harness; see [`yo tui`](reference.md#yo-tui).
+
 What each was last doing and has used comes from an event log yo keeps for
 Claude sessions (`--columns=state,name,activity,cost,prompt` picks among it).
 It holds the start of your prompts and tool calls for 14 days; to keep the
