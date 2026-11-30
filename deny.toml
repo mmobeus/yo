@@ -20,6 +20,8 @@ allow = [
   "MIT",
   # unicode-ident's Unicode data tables (proc-macro2, so every derive macro)
   "Unicode-3.0",
+  # foldhash, hashbrown's default hasher (ratatui's lru cache), for yo tui
+  "Zlib",
 ]
 
 [licenses.private]
@@ -79,6 +81,80 @@ allow = [
   "utf8parse",
   "windows-link",
   "windows-sys",
+
+  # ratatui (without its default features, with crossterm), for yo tui,
+  # and what it brings: crossterm and its terminal and signal handling,
+  # layout (kasuari), text widths, and its derive and macro crates
+  # (winapi*, crossterm_winapi only on Windows; linux-raw-sys, redox_syscall
+  # and wasi on those targets)
+  "allocator-api2",
+  "bitflags",
+  "castaway",
+  "cfg-if",
+  "compact_str",
+  "convert_case",
+  "crossterm",
+  "crossterm_winapi",
+  "darling",
+  "darling_core",
+  "darling_macro",
+  "derive_more",
+  "derive_more-impl",
+  "document-features",
+  "either",
+  "equivalent",
+  "errno",
+  "foldhash",
+  "hashbrown",
+  "ident_case",
+  "indoc",
+  "instability",
+  "itertools",
+  "kasuari",
+  "libc",
+  "line-clipping",
+  "linux-raw-sys",
+  "litrs",
+  "lock_api",
+  "log",
+  "lru",
+  "mio",
+  "parking_lot",
+  "parking_lot_core",
+  "ratatui",
+  "ratatui-core",
+  "ratatui-crossterm",
+  "ratatui-widgets",
+  "redox_syscall",
+  "rustc_version",
+  "rustix",
+  "rustversion",
+  "ryu",
+  "scopeguard",
+  "semver",
+  "signal-hook",
+  "signal-hook-mio",
+  "signal-hook-registry",
+  "smallvec",
+  "static_assertions",
+  "strum",
+  "strum_macros",
+  "thiserror",
+  "thiserror-impl",
+  "unicode-segmentation",
+  "unicode-truncate",
+  "unicode-width",
+  "wasi",
+  "winapi",
+  "winapi-i686-pc-windows-gnu",
+  "winapi-x86_64-pc-windows-gnu",
+]
+
+# Duplicates allowed, each approved by the maintainer.
+skip = [
+  # ratatui-core's strum_macros and crossterm's derive_more are still on
+  # syn 2; the rest of yo is on syn 3. Build-time only (proc macros).
+  { crate = "syn@2", reason = "ratatui's strum_macros and crossterm's derive_more" },
 ]
 
 [sources]
