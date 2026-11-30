@@ -7,12 +7,32 @@ use yo_core::runner::DryLaunch;
 use super::*;
 
 /// A ledger of `(name, repo, harness)` sessions, `a` of them running as
-/// Claude (pid 41, in ttys003) and waiting on a permission prompt.
+/// Claude (pid 41, in ttys003) and waiting on a permission prompt. Repo
+/// `api` is on GitHub, where `a`'s branch has a merged PR.
 fn local(sessions: &[(&str, &str, &str)]) -> (TempDir, Local) {
     let t = TempDir::new().unwrap();
     let home = t.path();
     fs::create_dir_all(home.join(".config/yo")).unwrap();
-    fs::write(home.join(".config/yo/config.json"), "{}").unwrap();
+    let config =
+        serde_json::json!({"repos": {"api": {"path": home.join("api"), "github": "o/api"}}});
+    fs::write(home.join(".config/yo/config.json"), config.to_string()).unwrap();
+    let sys = Arc::new(FakeSys::new(home));
+    sys.answer_ok(
+        "gh",
+        &[
+            "pr",
+            "list",
+            "--repo",
+            "o/api",
+            "--state",
+            "all",
+            "--limit",
+            "800",
+            "--json",
+            "number,headRefName,state",
+        ],
+        r#"[{"number": 9, "headRefName": "issue_a", "state": "MERGED"}]"#,
+    );
     let ledger = home.join(".local/state/yo/sessions");
     fs::create_dir_all(&ledger).unwrap();
     for (name, repo, harness) in sessions {
@@ -23,8 +43,10 @@ fn local(sessions: &[(&str, &str, &str)]) -> (TempDir, Local) {
             "repo": repo, "harness": harness, "brief": format!("do {name}"),
         });
         fs::write(ledger.join(format!("{name}.json")), rec.to_string()).unwrap();
+        let dir = dir.to_string_lossy().into_owned();
+        let branch = format!("issue_{name}");
+        sys.answer_ok("git", &["-C", &dir, "branch", "--show-current"], &branch);
     }
-    let sys = Arc::new(FakeSys::new(home));
     let claude = home.join(".claude/sessions");
     fs::create_dir_all(&claude).unwrap();
     let live = serde_json::json!({
@@ -60,6 +82,13 @@ fn sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by() {
         ]
     );
     assert_eq!(all.rows[0].brief.as_deref(), Some("do a"));
+    // gh's state, as the API says it.
+    let pr = Pr {
+        number: 9,
+        state: "merged".into(),
+    };
+    assert_eq!(all.rows[0].pr, Some(pr));
+    assert_eq!(all.rows[1].pr, None);
     assert_eq!(
         (all.repos, all.harnesses),
         (

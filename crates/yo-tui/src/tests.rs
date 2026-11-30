@@ -147,13 +147,14 @@ fn the_api_thread_looks_after_each_request_and_on_its_own_until_hung_up() {
     let (ask, asked) = mpsc::channel();
     let (answer, answers) = mpsc::channel();
     let api = Box::new(Fake(asked_for.clone()));
-    let t = thread::spawn(move || serve(api, &asked, &answer, Duration::from_millis(1)));
+    // Both asked before it starts, so its first wait can't time out first.
     ask.send(Request::Look(Filter {
         needs_me: true,
         ..Filter::default()
     }))
     .unwrap();
     ask.send(Request::Focus("a".into())).unwrap();
+    let t = thread::spawn(move || serve(api, &asked, &answer, Duration::from_millis(1)));
     // Its own looks keep the filter.
     let mut focused = false;
     for _ in 0..4 {

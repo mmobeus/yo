@@ -282,7 +282,7 @@ yo-core/src/
   place.rs      an unregistered URL's repo: a profile's, --add-to's, asked, or a guest; cloned and registered
   registry.rs   resolved repos, profiles, agents, homes; precedence (flag > repo > profile > defaults, env beats file)
   git.rs        the git CLI: worktrees, branches, remotes, status, default branch
-  github.rs     the gh CLI: PR and issue titles, PR listings for sweep; URL parsing
+  github.rs     the gh CLI: PR and issue titles, PR listings by branch (for sweep and the status rows); URL parsing
   ledger.rs     session records: load, write, drop, liveness, sync, the hook; later put, adopt, retitle, get
   resolve.rs    `yo NAME`: the ordered lookup
   reach.rs      reaching what it found: focus a running session (typing the message), resume a stopped one
