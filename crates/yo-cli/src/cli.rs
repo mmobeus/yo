@@ -218,6 +218,10 @@ pub struct Up {
     /// The coding agent to run it on: claude, codex.
     #[arg(long, value_name = "H", value_parser = agent_name)]
     pub harness: Option<String>,
+    /// With a message for a running session: type it into its tab without
+    /// bringing the tab forward.
+    #[arg(long)]
+    pub no_focus: bool,
     /// Say what would happen, and change nothing.
     #[arg(long, short = 'n')]
     pub dry_run: bool,
@@ -347,6 +351,10 @@ pub struct Agent {
     pub name: Option<String>,
     /// A message for its home.
     pub message: Option<String>,
+    /// With a message for a running home: type it into its tab without
+    /// bringing the tab forward.
+    #[arg(long)]
+    pub no_focus: bool,
     /// Say what would happen, and change nothing.
     #[arg(long, short = 'n')]
     pub dry_run: bool,

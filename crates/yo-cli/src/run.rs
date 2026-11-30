@@ -11,7 +11,7 @@ use yo_core::ledger::State;
 use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
 use yo_core::plan::{Note, Plan, Report, execute};
-use yo_core::reach::{ResumeOpts, ensure_guest, plan_focus, plan_reach};
+use yo_core::reach::{ResumeOpts, Typing, ensure_guest, plan_focus, plan_reach};
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
 use yo_core::runner::iterm::{Iterm, Retype};
@@ -266,9 +266,15 @@ fn up(
     let live = ctx.live();
     let entries = ctx.ledger().all();
     let message = up.args.get(1).cloned();
+    no_focus_needs_message(up.no_focus, message.as_deref())?;
     let opts = ResumeOpts {
         message: message.clone(),
+        background: up.no_focus,
         ..ResumeOpts::default()
+    };
+    let typing = Typing {
+        message: message.as_deref(),
+        background: up.no_focus,
     };
     let commands = crate::cli::command_names();
     let found = resolve(
@@ -281,6 +287,14 @@ fn up(
     )
     .map_err(|a| ambiguous(&ctx, &a))?;
     let (plan, ready) = match found {
+        // A mistyped NAME would start a session, its tab in front.
+        Resolved::New if up.no_focus => {
+            return Err(format!(
+                "--no-focus is for messaging a session; no session is named '{}'",
+                up.args.first().map_or("", String::as_str)
+            )
+            .into());
+        }
         Resolved::New => return create(up, &mut ctx, cwd, out),
         Resolved::NearCommand { name, command } => {
             return Err(format!(
@@ -292,6 +306,7 @@ fn up(
             let a = crate::cli::Agent {
                 name: Some(n),
                 message,
+                no_focus: up.no_focus,
                 dry_run: up.dry_run,
                 model: None,
                 window: Window::default(),
@@ -301,15 +316,7 @@ fn up(
         Resolved::Live(l) => {
             let name = &up.args[0];
             (
-                plan_focus(
-                    &ctx,
-                    &l.harness,
-                    l.pid,
-                    None,
-                    name,
-                    None,
-                    message.as_deref(),
-                ),
+                plan_focus(&ctx, &l.harness, l.pid, None, name, None, typing),
                 false,
             )
         }
@@ -345,7 +352,7 @@ fn up(
                         None,
                         &format!("{name}'s home"),
                         None,
-                        message.as_deref(),
+                        typing,
                     ),
                     false,
                 ),
@@ -407,6 +414,7 @@ fn agent(
         }
         return Ok(0);
     };
+    no_focus_needs_message(a.no_focus, a.message.as_deref())?;
     let plan = yo_core::agent::plan_home(
         ctx,
         name,
@@ -414,6 +422,7 @@ fn agent(
             message: a.message.clone(),
             model: a.model.clone(),
             window: window(&a.window),
+            background: a.no_focus,
         },
     )?;
     let launches = plan
@@ -421,6 +430,18 @@ fn agent(
         .iter()
         .any(|x| matches!(x, yo_core::plan::Action::Launch(_)));
     run_plan(ctx, &plan, a.dry_run, launches, out)
+}
+
+/// `--no-focus` types a message: without one, there's nothing to do in
+/// the background.
+fn no_focus_needs_message(
+    no_focus: bool,
+    message: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if no_focus && message.is_none_or(str::is_empty) {
+        return Err("--no-focus needs a message: it types one into a running session's tab without bringing the tab forward".into());
+    }
+    Ok(())
 }
 
 /// Under `--dry-run`, a session whose guest repo isn't registered stops

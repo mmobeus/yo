@@ -23,9 +23,9 @@ pub trait Api: Send {
     /// Brings a running session's tab to the front, by its key.
     fn focus(&mut self, key: &str) -> Result<Done, Error>;
 
-    /// Sends `text` to a session, as `yo NAME 'text'` does: typed into its
-    /// tab if it's running, else it's resumed with `text` as its next
-    /// prompt.
+    /// Sends `text` to a session, as `yo NAME --no-focus 'text'` does: typed
+    /// into its tab if it's running, the tab left where it is, else it's
+    /// resumed with `text` as its next prompt.
     fn send(&mut self, key: &str, text: &str) -> Result<Done, Error>;
 
     /// Reopens a session that isn't running, as `yo resume NAME` does,

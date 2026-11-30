@@ -489,6 +489,16 @@ fn action(a: &Action) -> String {
             path.display()
         ),
         Action::Focus {
+            pid,
+            tty,
+            message: Some(m),
+            background: true,
+            ..
+        } => format!(
+            "type into the tab of pid {pid} ({}), without bringing it forward: {m}",
+            tty.as_deref().unwrap_or("no terminal"),
+        ),
+        Action::Focus {
             pid, tty, message, ..
         } => format!(
             "bring forward the tab of pid {pid} ({}){}",

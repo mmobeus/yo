@@ -145,7 +145,8 @@ pub enum Action {
     },
     Launch(LaunchSpec),
     /// A running session (process `pid`, on terminal `tty` if it has one):
-    /// its tab brought forward, and `message` typed in.
+    /// its tab brought forward, and `message` typed in. With `background`,
+    /// `message` is typed into its terminal and its tab left where it is.
     Focus {
         pid: u32,
         tty: Option<String>,
@@ -157,6 +158,8 @@ pub enum Action {
         /// harness says ([`crate::harness::Harness::reach_hint`]).
         reach: Option<String>,
         message: Option<String>,
+        /// Typed without bringing its tab forward (only with a message).
+        background: bool,
     },
 }
 
@@ -485,9 +488,18 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 label,
                 reach,
                 message,
+                background,
             } => {
-                let got = match (tty, tab) {
-                    (None, None) => Focused::NotFound,
+                let quiet = message.as_deref().filter(|_| *background);
+                let got = match (tty, tab, quiet) {
+                    // Only its terminal will do: a tab showing iTerm's CLI
+                    // view would type into the shell.
+                    (Some(t), _, Some(m)) => match runner.type_line(sys, t, "", m) {
+                        Typed::Yes => Focused::Yes,
+                        Typed::Dry => Focused::Dry { tty: t.clone() },
+                        Typed::NotFound => Focused::NotFound,
+                    },
+                    (None, _, Some(_)) | (None, None, None) => Focused::NotFound,
                     _ => runner.focus(
                         sys,
                         tty.as_deref().unwrap_or(""),
@@ -501,6 +513,9 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                     ""
                 };
                 match got {
+                    Focused::Yes if quiet.is_some() => out.note(&Note::Info(format!(
+                        "{label} is running (pid {pid}): typed your message into its tab, without bringing it forward"
+                    ))),
                     Focused::Yes => out.note(&Note::Info(format!(
                         "{label} is running (pid {pid}): brought its tab forward{typed}"
                     ))),
@@ -514,6 +529,10 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                             "switch it to the chat".to_string()
                         }));
                     }
+                    Focused::Dry { tty } if quiet.is_some() => out.note(&Note::Info(format!(
+                        "dry type: {tty}, without bringing it forward: {}",
+                        quiet.unwrap_or_default()
+                    ))),
                     Focused::Dry { tty } => out.note(&Note::Info(format!(
                         "dry focus: {tty}{}",
                         message

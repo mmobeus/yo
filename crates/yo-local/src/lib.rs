@@ -160,6 +160,7 @@ impl Api for Local {
         let st = state_of(&e.record, &self.ctx.live());
         let o = ResumeOpts {
             message: Some(text.to_string()),
+            background: true,
             ..ResumeOpts::default()
         };
         let plan = plan_reach(&self.ctx, &e, st, &name(&e), &o).map_err(err)?;
