@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use yo_proto::{Done, Error, Listing, Pr, Session, State};
+use yo_proto::{Done, Down, Error, Listing, Pr, Preview, Session, State, Sweep, Verdict, Worktree};
 
 use super::*;
 
@@ -90,7 +90,6 @@ fn draws_the_rows_the_selected_ones_detail_and_the_keys() {
         "ready                  b     api   codex    -      -      -        -                 -",
         "",
         "",
-        "",
         "┌ a · claude ──────────────────────────────────────────────────────────────────────────────────────┐",
         "│title       fix the tests                                                                         │",
         "│last prompt go on (10s ago)                                                                       │",
@@ -103,7 +102,8 @@ fn draws_the_rows_the_selected_ones_detail_and_the_keys() {
         "│                                                                                                  │",
         "└──────────────────────────────────────────────────────────────────────────────────────────────────┘",
         "",
-        view::KEYS,
+        view::KEYS[0],
+        view::KEYS[1],
     ];
     assert_eq!(got, want);
 }
@@ -136,7 +136,33 @@ impl Api for Fake {
         Ok(listing(vec![session("a")]))
     }
     fn focus(&mut self, key: &str) -> Result<Done, Error> {
-        self.0.lock().unwrap().push(format!("focus {key}"));
+        self.said(format!("focus {key}"))
+    }
+    fn send(&mut self, key: &str, text: &str) -> Result<Done, Error> {
+        self.said(format!("send {key} {text}"))
+    }
+    fn resume(&mut self, key: &str) -> Result<Done, Error> {
+        self.said(format!("resume {key}"))
+    }
+    fn down_preview(&mut self, d: &Down) -> Result<Preview, Error> {
+        self.said(format!("down_preview {} {}", d.key, d.children))?;
+        Ok(Preview::default())
+    }
+    fn down(&mut self, d: &Down) -> Result<Done, Error> {
+        self.said(format!("down {} {}", d.key, d.children))
+    }
+    fn sweep_preview(&mut self) -> Result<Sweep, Error> {
+        self.said("sweep_preview".into())?;
+        Ok(Sweep::default())
+    }
+    fn sweep(&mut self, paths: &[String]) -> Result<Done, Error> {
+        self.said(format!("sweep {}", paths.join(",")))
+    }
+}
+
+impl Fake {
+    fn said(&self, what: String) -> Result<Done, Error> {
+        self.0.lock().unwrap().push(what);
         Ok(Done::default())
     }
 }
@@ -159,8 +185,9 @@ fn the_api_thread_looks_after_each_request_and_on_its_own_until_hung_up() {
     let mut focused = false;
     for _ in 0..4 {
         match answers.recv().unwrap() {
-            Reply::Focused(r) => focused = r.is_ok(),
+            Reply::Done(r) => focused = r.is_ok(),
             Reply::Listing(r) => assert_eq!(r.unwrap().rows.len(), 1),
+            r => panic!("{r:?}"),
         }
     }
     drop(answers);
@@ -172,4 +199,157 @@ fn the_api_thread_looks_after_each_request_and_on_its_own_until_hung_up() {
         ["look needs_me=true", "focus a", "look needs_me=true"]
     );
     assert!(got[3..].iter().all(|g| g == "look needs_me=true"));
+}
+
+#[test]
+fn each_request_reaches_its_call_and_its_answer_comes_back() {
+    let asked_for = Arc::new(Mutex::new(Vec::new()));
+    let (ask, asked) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    let api = Box::new(Fake(asked_for.clone()));
+    let d = Down {
+        key: "a".into(),
+        children: true,
+    };
+    for r in [
+        Request::Send("a".into(), "go on".into()),
+        Request::Resume("a".into()),
+        Request::DownPreview(d.clone()),
+        Request::Down(d.clone()),
+        Request::SweepPreview,
+        Request::Sweep(vec!["/w/x".into(), "/w/y".into()]),
+    ] {
+        ask.send(r).unwrap();
+    }
+    drop(ask);
+    // Hung up once they're asked: it answers each, then returns.
+    serve(api, &asked, &answer, Duration::from_secs(60));
+    let got: Vec<String> = asked_for
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|g| !g.starts_with("look"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "send a go on",
+            "resume a",
+            "down_preview a true",
+            "down a true",
+            "sweep_preview",
+            "sweep /w/x,/w/y",
+        ]
+    );
+    let kinds: Vec<&str> = answers
+        .try_iter()
+        .map(|r| match r {
+            Reply::Listing(_) => "listing",
+            Reply::Done(_) => "done",
+            Reply::DownPreview(got, _) if got == d => "down preview",
+            Reply::DownPreview(..) => "another's preview",
+            Reply::SweepPreview(_) => "sweep preview",
+        })
+        .filter(|k| *k != "listing")
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "done",
+            "done",
+            "down preview",
+            "done",
+            "sweep preview",
+            "done"
+        ]
+    );
+}
+
+fn worktree(name: &str, verdict: Verdict) -> Worktree {
+    Worktree {
+        repo: "api".into(),
+        path: format!("/w/{name}"),
+        branch: Some(name.into()),
+        verdict,
+        why: format!("{} it", verdict.as_str()),
+    }
+}
+
+#[test]
+fn draws_a_teardowns_preview_and_its_keys() {
+    let mut app = App::default();
+    app.reply(app::Reply::Listing(Ok(listing(vec![session("a")]))));
+    app.mode = app::Mode::Down {
+        down: Down {
+            key: "a".into(),
+            children: false,
+        },
+        name: "a".into(),
+        preview: None,
+    };
+    let got = screen(&app, 60, 10);
+    assert_eq!(
+        got[1],
+        "┌ down a ──────────────────────────────────────────────────┐"
+    );
+    assert_eq!(
+        got[2],
+        "│looking…                                                  │"
+    );
+    // Nothing to say yes to yet.
+    assert_eq!(got[8], "esc back");
+    if let app::Mode::Down { preview, .. } = &mut app.mode {
+        *preview = Some(Preview {
+            lines: vec![
+                "Tearing down a would:".into(),
+                "  forget it in yo's session ledger (a)".into(),
+            ],
+            go: true,
+        });
+    }
+    let got = screen(&app, 60, 10);
+    assert_eq!(
+        got[2],
+        "│Tearing down a would:                                     │"
+    );
+    assert_eq!(
+        got[3],
+        "│  forget it in yo's session ledger (a)                    │"
+    );
+    assert_eq!(got[8], "y tear down · n/esc cancel");
+}
+
+#[test]
+fn draws_sweeps_worktrees_with_their_boxes() {
+    let mut app = App::default();
+    let mut checked = std::collections::BTreeSet::new();
+    checked.insert("/w/landed".to_string());
+    app.mode = app::Mode::Sweep {
+        sweep: Some(Sweep {
+            rows: vec![
+                worktree("landed", Verdict::Dead),
+                worktree("work", Verdict::Stale),
+                worktree("dirty", Verdict::Keep),
+            ],
+            notes: vec!["could not list PRs for o/api".into()],
+        }),
+        checked,
+        at: 1,
+        asking: false,
+    };
+    let got = screen(&app, 80, 10);
+    let want = [
+        "yo tui  sweep: 1 of 3 worktrees checked",
+        "     VERDICT  REPO  WORKTREE  BRANCH  WHY",
+        "[x]  DEAD     api   landed    landed  DEAD it",
+        "[ ]  STALE    api   work      work    STALE it",
+        "     KEEP     api   dirty     dirty   KEEP it",
+        "",
+        "",
+        "could not list PRs for o/api",
+        view::SWEEP_KEYS[0],
+        view::SWEEP_KEYS[1],
+    ];
+    assert_eq!(got, want);
 }

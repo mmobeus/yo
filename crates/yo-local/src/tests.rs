@@ -10,6 +10,12 @@ use super::*;
 /// Claude (pid 41, in ttys003) and waiting on a permission prompt. Repo
 /// `api` is on GitHub, where `a`'s branch has a merged PR.
 fn local(sessions: &[(&str, &str, &str)]) -> (TempDir, Local) {
+    let (t, l, _) = local_with(sessions);
+    (t, l)
+}
+
+/// [`local`], and its fake `Sys`, to answer more commands.
+fn local_with(sessions: &[(&str, &str, &str)]) -> (TempDir, Local, Arc<FakeSys>) {
     let t = TempDir::new().unwrap();
     let home = t.path();
     fs::create_dir_all(home.join(".config/yo")).unwrap();
@@ -55,8 +61,9 @@ fn local(sessions: &[(&str, &str, &str)]) -> (TempDir, Local) {
     });
     fs::write(claude.join("41.json"), live.to_string()).unwrap();
     sys.add_process(41, "claude", Some("ttys003"));
-    let ctx = Ctx::load(sys, home).unwrap();
-    (t, Local::new(ctx, Box::new(DryLaunch)))
+    let ctx = Ctx::load(sys.clone(), home).unwrap();
+    let cwd = home.to_path_buf();
+    (t, Local::new(ctx, Box::new(DryLaunch), cwd), sys)
 }
 
 #[test]
@@ -126,4 +133,177 @@ fn focus_brings_a_running_session_forward_and_refuses_a_stopped_one() {
     assert_eq!(err.0, "b isn't running (yo resume b reopens it)");
     let err = local.focus("nope").unwrap_err();
     assert_eq!(err.0, "no session 'nope' in the ledger");
+}
+
+#[test]
+fn send_types_into_a_running_session_and_resumes_a_stopped_one_with_it() {
+    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+    let done = local.send("a", "go on").unwrap();
+    assert_eq!(done.notes, ["dry focus: /dev/ttys003, then type: go on"]);
+    let done = local.send("b", "go on").unwrap();
+    let b = t.path().join("b");
+    assert_eq!(done.notes, [format!("resuming b (s-b) in {}", b.display())]);
+    assert_eq!(local.send("b", "  ").unwrap_err().0, "nothing to send");
+    assert_eq!(
+        local.send("nope", "hi").unwrap_err().0,
+        "no session 'nope' in the ledger"
+    );
+}
+
+#[test]
+fn resume_refuses_what_yo_resume_refuses() {
+    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+    assert_eq!(
+        local.resume("a").unwrap_err().0,
+        "a is already running (pid 41)"
+    );
+    let done = local.resume("b").unwrap();
+    let b = t.path().join("b");
+    assert_eq!(done.notes, [format!("resuming b (s-b) in {}", b.display())]);
+    fs::remove_dir(&b).unwrap();
+    assert_eq!(
+        local.resume("b").unwrap_err().0,
+        format!("b's directory is gone: {}", b.display())
+    );
+}
+
+fn down(key: &str, children: bool) -> Down {
+    Down {
+        key: key.into(),
+        children,
+    }
+}
+
+/// The ledger's names, sorted.
+fn names(t: &TempDir) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(t.path().join(".local/state/yo/sessions"))
+        .unwrap()
+        .map(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .replace(".json", "")
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn down_previews_as_its_dry_run_says_and_refuses_what_yes_refuses() {
+    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+    let b = t.path().join("b");
+    let p = local.down_preview(&down("b", false)).unwrap();
+    assert_eq!(
+        p,
+        Preview {
+            lines: vec![
+                "Tearing down b would:".into(),
+                format!(
+                    "  leave {} exactly as it is (not a yo worktree to remove)",
+                    b.display()
+                ),
+                "  forget it in yo's session ledger (b)".into(),
+                "  (no tab recorded for it: none to close)".into(),
+            ],
+            go: true,
+        }
+    );
+    // Previewing changed nothing.
+    assert_eq!(names(&t), ["a", "b"]);
+    // a is waiting on a permission prompt: mid-turn, so still working.
+    let refused = "refusing: a is still working";
+    assert_eq!(
+        local.down_preview(&down("a", false)).unwrap_err().0,
+        refused
+    );
+    assert_eq!(local.down(&down("a", false)).unwrap_err().0, refused);
+    assert_eq!(names(&t), ["a", "b"]);
+    let done = local.down(&down("b", false)).unwrap();
+    assert_eq!(done.notes, ["b torn down."]);
+    assert_eq!(names(&t), ["a"]);
+}
+
+#[test]
+fn down_of_a_sessions_children_skips_the_working_ones() {
+    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+    // c and a both came from b; a is still working.
+    let ledger = t.path().join(".local/state/yo/sessions");
+    let c = serde_json::json!({
+        "worktree": t.path().join("b"), "sessionId": "s-c", "name": "c",
+        "repo": "api", "harness": "claude", "from": "b",
+    });
+    fs::write(ledger.join("c.json"), c.to_string()).unwrap();
+    let mut a: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(ledger.join("a.json")).unwrap()).unwrap();
+    a["from"] = "b".into();
+    fs::write(ledger.join("a.json"), a.to_string()).unwrap();
+    let p = local.down_preview(&down("b", true)).unwrap();
+    assert!(p.go);
+    assert_eq!(p.lines[0], "Tearing down c would:");
+    assert_eq!(
+        p.lines[p.lines.len() - 2..],
+        ["Skipped:", "  a: may still be working"]
+    );
+    let done = local.down(&down("b", true)).unwrap();
+    assert_eq!(done.notes, ["torn down: c.", "skipped: a."]);
+    assert_eq!(names(&t), ["a", "b"]);
+    // None left to tear down.
+    let p = local.down_preview(&down("c", true));
+    assert_eq!(p.unwrap_err().0, "no session 'c' in the ledger");
+    let p = local.down_preview(&down("a", true)).unwrap();
+    assert_eq!(
+        p,
+        Preview {
+            lines: vec!["no sessions in the ledger were started from a.".into()],
+            go: false,
+        }
+    );
+}
+
+#[test]
+fn sweep_lists_every_verdict_and_removes_only_whats_chosen() {
+    let (t, mut local, sys) = local_with(&[]);
+    let clone = t.path().join("api");
+    let gone = t.path().join("api-worktrees/old");
+    let clone_s = clone.to_string_lossy().into_owned();
+    // Without a clone, said so.
+    let s = local.sweep_preview().unwrap();
+    assert_eq!(s.rows, []);
+    assert_eq!(
+        s.notes,
+        [format!("api: no clone at {} — skipped", clone.display())]
+    );
+    fs::create_dir_all(&clone).unwrap();
+    let list = format!(
+        "worktree {clone_s}\nbranch refs/heads/main\n\nworktree {}\nbranch refs/heads/old\n",
+        gone.display()
+    );
+    sys.answer_ok(
+        "git",
+        &["-C", &clone_s, "worktree", "list", "--porcelain"],
+        &list,
+    );
+    let s = local.sweep_preview().unwrap();
+    assert_eq!(
+        s.rows,
+        [Worktree {
+            repo: "api".into(),
+            path: gone.display().to_string(),
+            branch: Some("old".into()),
+            verdict: Verdict::Dead,
+            why: "directory is gone (prunable)".into(),
+        }]
+    );
+    assert_eq!(local.sweep(&[]).unwrap_err().0, "no worktrees chosen");
+    let done = local.sweep(&[gone.display().to_string()]).unwrap();
+    assert!(
+        sys.calls()
+            .iter()
+            .any(|c| c.args.iter().any(|a| a == "remove")),
+        "{done:?}"
+    );
+    // One chosen that sweep doesn't list is kept.
+    let done = local.sweep(&["/elsewhere".into()]).unwrap();
+    assert_eq!(done.notes, ["1 of 1 chosen kept: no longer removable"]);
 }

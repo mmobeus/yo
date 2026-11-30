@@ -6,35 +6,195 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Row, Table, TableState, Wrap};
-use yo_proto::{Session, State};
+use yo_proto::{Preview, Session, State, Sweep, Verdict};
 
-use crate::app::App;
+use crate::app::{App, Mode};
 
-/// The keys, as the footer shows them.
-pub const KEYS: &str = "↑↓/jk move · enter focus · ! needs me · r repo · h harness · q quit";
+/// The keys, as the footer shows them on the list: what acts on the
+/// selected session, then the rest.
+pub const KEYS: [&str; 2] = [
+    "enter focus · m message · u resume · d down · D down its children · S sweep",
+    "↑↓/jk move · ! needs me · r repo · h harness · q quit",
+];
+const SEND_KEYS: [&str; 2] = [
+    "enter send · esc cancel",
+    "typed into its tab if it's running, else it's resumed with it",
+];
+const DOWN_KEYS: [&str; 2] = ["y tear down · n/esc cancel", ""];
+const BACK_KEYS: [&str; 2] = ["esc back", ""];
+pub const SWEEP_KEYS: [&str; 2] = [
+    "space check · a check every DEAD · enter remove the checked · esc back",
+    "↑↓/jk move",
+];
 
 /// The detail pane's height, border included.
 const DETAIL: u16 = 11;
 
 pub fn draw(f: &mut Frame, app: &App) {
-    let [top, list, detail, message, keys] = Layout::vertical([
+    let [top, body, message, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
-        Constraint::Length(DETAIL),
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(2),
     ])
     .areas(f.area());
     f.render_widget(Paragraph::new(heading(app)).bold(), top);
+    let mut line = app.message.clone();
+    let keys_now = match &app.mode {
+        Mode::List => {
+            list_and_detail(f, app, body);
+            KEYS
+        }
+        Mode::Send { name, text, .. } => {
+            list_and_detail(f, app, body);
+            line = Some(format!("message to {name}: {text}▏"));
+            SEND_KEYS
+        }
+        Mode::Down {
+            down,
+            name,
+            preview,
+        } => {
+            let title = if down.children {
+                format!(" down {name}'s children ")
+            } else {
+                format!(" down {name} ")
+            };
+            f.render_widget(preview_pane(preview.as_ref(), title), body);
+            if preview.as_ref().is_some_and(|p| p.go) {
+                DOWN_KEYS
+            } else {
+                BACK_KEYS
+            }
+        }
+        Mode::Sweep {
+            sweep,
+            checked,
+            at,
+            asking,
+        } => {
+            sweep_table(f, sweep.as_ref(), checked, *at, body);
+            if *asking {
+                let n = checked.len();
+                line = Some(format!(
+                    "remove {n} worktree{}? y removes, any other key goes back",
+                    if n == 1 { "" } else { "s" }
+                ));
+            } else if line.is_none() {
+                line = sweep
+                    .as_ref()
+                    .filter(|s| !s.notes.is_empty())
+                    .map(|s| s.notes.join(" · "));
+            }
+            SWEEP_KEYS
+        }
+    };
+    if let Some(m) = line {
+        f.render_widget(Paragraph::new(m), message);
+    }
+    f.render_widget(
+        Paragraph::new(keys_now.map(Line::from).to_vec()).dim(),
+        keys,
+    );
+}
+
+/// The sessions, and the selected one's detail under them.
+fn list_and_detail(f: &mut Frame, app: &App, area: Rect) {
+    let [list, detail] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(DETAIL)]).areas(area);
     sessions(f, app, list);
     if let Some(s) = app.session() {
         let now = app.listing.as_ref().map_or(0, |l| l.now);
         f.render_widget(details(s, now), detail);
     }
-    if let Some(m) = &app.message {
-        f.render_widget(Paragraph::new(m.as_str()), message);
+}
+
+/// What a teardown would do, or that it's being looked at.
+fn preview_pane(p: Option<&Preview>, title: String) -> Paragraph<'static> {
+    let lines: Vec<Line> = match p {
+        Some(p) => p.lines.iter().map(|l| Line::from(l.clone())).collect(),
+        None => vec![Line::from("looking…")],
+    };
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .block(Block::bordered().title(title))
+}
+
+/// The columns of the sweep screen.
+const SWEEP_COLUMNS: [&str; 6] = ["", "VERDICT", "REPO", "WORKTREE", "BRANCH", "WHY"];
+
+/// Sweep's worktrees, each with its box: checked, not, or none (kept).
+fn sweep_table(
+    f: &mut Frame,
+    s: Option<&Sweep>,
+    checked: &std::collections::BTreeSet<String>,
+    at: usize,
+    area: Rect,
+) {
+    let Some(s) = s else {
+        f.render_widget(
+            Paragraph::new("looking… (sweep fetches each repo first)"),
+            area,
+        );
+        return;
+    };
+    if s.rows.is_empty() {
+        f.render_widget(Paragraph::new("no worktrees to sweep"), area);
+        return;
     }
-    f.render_widget(Paragraph::new(KEYS).dim(), keys);
+    let cells: Vec<[String; 6]> = s
+        .rows
+        .iter()
+        .map(|w| {
+            let check = match (w.verdict, checked.contains(&w.path)) {
+                (Verdict::Keep, _) => "   ",
+                (_, true) => "[x]",
+                (_, false) => "[ ]",
+            };
+            [
+                check.to_string(),
+                w.verdict.as_str().to_string(),
+                w.repo.clone(),
+                w.path.rsplit('/').next().unwrap_or_default().to_string(),
+                w.branch.clone().unwrap_or_else(|| "(detached)".into()),
+                w.why.clone(),
+            ]
+        })
+        .collect();
+    let widths = widths(&SWEEP_COLUMNS, &cells);
+    let rows = cells.into_iter().zip(&s.rows).map(|(c, w)| {
+        let style = if w.verdict == Verdict::Keep {
+            Style::new().dim()
+        } else {
+            Style::new()
+        };
+        Row::new(c).style(style)
+    });
+    let table = Table::new(rows, widths)
+        .header(Row::new(SWEEP_COLUMNS).bold())
+        .column_spacing(2)
+        .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    let mut state = TableState::new().with_selected(Some(at));
+    f.render_stateful_widget(table, area, &mut state);
+}
+
+/// Each column as wide as its widest cell, the last taking what's left.
+fn widths<const N: usize>(heads: &[&str; N], cells: &[[String; N]]) -> Vec<Constraint> {
+    heads
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            if i == N - 1 {
+                return Constraint::Fill(1);
+            }
+            let w = cells
+                .iter()
+                .map(|c| c[i].chars().count())
+                .max()
+                .unwrap_or(0);
+            Constraint::Length(u16::try_from(w.max(h.chars().count())).unwrap_or(u16::MAX))
+        })
+        .collect()
 }
 
 /// `yo tui`, the filter, and how many rows of how many.
@@ -50,6 +210,18 @@ fn heading(app: &App) -> String {
         on.push(format!("harness {h}"));
     }
     let mut s = String::from("yo tui");
+    if let Mode::Sweep { sweep, checked, .. } = &app.mode {
+        if let Some(sw) = sweep {
+            s.push_str(&format!(
+                "  sweep: {} of {} worktrees checked",
+                checked.len(),
+                sw.rows.len()
+            ));
+        } else {
+            s.push_str("  sweep");
+        }
+        return s;
+    }
     if let Some(l) = &app.listing {
         s.push_str(&format!("  {} of {} sessions", l.rows.len(), l.records));
     }
@@ -84,21 +256,7 @@ fn sessions(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
     let cells: Vec<[String; 9]> = l.rows.iter().map(|s| cells(s, l.now)).collect();
-    let widths: Vec<Constraint> = COLUMNS
-        .iter()
-        .enumerate()
-        .map(|(i, h)| {
-            if i == COLUMNS.len() - 1 {
-                return Constraint::Fill(1);
-            }
-            let w = cells
-                .iter()
-                .map(|c| c[i].chars().count())
-                .max()
-                .unwrap_or(0);
-            Constraint::Length(u16::try_from(w.max(h.len())).unwrap_or(u16::MAX))
-        })
-        .collect();
+    let widths = widths(&COLUMNS, &cells);
     let rows = cells.into_iter().zip(&l.rows).map(|(c, s)| {
         let style = match s.state {
             State::NeedsYou | State::Stuck => Style::new().yellow().bold(),
