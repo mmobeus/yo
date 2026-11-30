@@ -258,7 +258,8 @@ TUI calls, and grows with it:
   `plan_down_named`, or for the children `plan_down_children_of` the
   selected session, planned as `--yes` plans them (the person's yes was
   the preview's), and only those the preview listed (`Down::only`, from
-  `Preview::keys`); the preview is `down::describe` and
+  `Preview::keys`, is its `only`: a child outside it is skipped there, in
+  the core, as sweep's are by `SweepOpts::only`); the preview is `down::describe` and
   `down::children_lines`, the words `yo down --dry-run` prints, moved into
   yo-core so both say the same;
   `sweep` is `plan_sweep` with `SweepOpts::only`, the checked paths, each
@@ -1357,7 +1358,7 @@ This replaces the phase list in #9. Each phase is useful on its own.
    Left after phase 4, for later:
    - sending a message without bringing its tab forward (#125);
    - an only-these filter on `plan_down_children_of`, as sweep has, so
-     `Down::only` is the core's (#126);
+     `Down::only` is the core's: done (#126);
    - placing a URL's unregistered repo from the TUI (the CLI asks where it
      goes; the TUI refuses, pointing to a shell), and asking a launch's
      questions (Codex's trust) there rather than answering no.

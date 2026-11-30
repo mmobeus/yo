@@ -451,6 +451,40 @@ fn children_that_may_be_working_or_would_lose_work_are_skipped() {
 }
 
 #[test]
+fn children_of_a_session_are_only_those_asked_for() {
+    let t = T::new();
+    let shows = Shows::new(&[]);
+    let mut e = named(&t, Some("busy"));
+    e.record.from = Some("home".into());
+    t.ctx().ledger().write(&mut e).unwrap();
+    let of = |only: Option<&[String]>| {
+        plan_down_children_of(&t.ctx(), &shows, "home", DownOpts::default(), only).unwrap()
+    };
+    // Working: skipped for that, asked for or not.
+    for only in [None, Some(&[][..])] {
+        let Children { go, skipped } = of(only);
+        assert!(go.is_empty());
+        assert_eq!(skipped[0].why, Skip::Working(None));
+    }
+    // Done: gone if asked for (or with no list), skipped if not.
+    fs::remove_file(t.home.join(".claude/sessions/30.json")).unwrap();
+    for only in [None, Some(&[KEY.to_string()][..])] {
+        let Children { go, skipped } = of(only);
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(go[0].0.name, "feat");
+    }
+    let Children { go, skipped } = of(Some(&["other".to_string()]));
+    assert!(go.is_empty());
+    assert_eq!(
+        skipped,
+        [Skipped {
+            name: "feat".into(),
+            why: Skip::Refused("not in the preview".into())
+        }]
+    );
+}
+
+#[test]
 fn started_from_matches_a_session_however_it_is_named() {
     let t = T::new();
     let rec = |name: &str, id: &str, from: Option<&str>| {
