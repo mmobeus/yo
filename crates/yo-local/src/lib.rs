@@ -366,6 +366,15 @@ impl Api for Local {
         // creates, as `yo` with a flag does, rather than reaching a session
         // of that name.
         let input = given(&s.input).unwrap_or_else(|| "-".into());
+        // `yo` reads a first argument that's a repo's or a profile's name as
+        // that repo or profile, which would take the form's place and make
+        // the brief the name: refused, rather than read that way.
+        let reg = &self.ctx.registry;
+        if reg.repo(&input).is_some() || reg.profile(&input).is_some() {
+            return Err(Error(format!(
+                "'{input}' is a repo's or profile's name: name the session something else"
+            )));
+        }
         let req = CreateRequest {
             cwd: self.cwd.clone(),
             repo: given(&s.repo),

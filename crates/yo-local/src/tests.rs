@@ -428,6 +428,8 @@ fn starter() -> (TempDir, Local) {
     });
     fs::write(home.join(".config/yo/config.json"), config.to_string()).unwrap();
     let sys = Arc::new(FakeSys::new(home));
+    // A session id each.
+    sys.push_ids((1..=9).map(|i| format!("00000000-0000-4000-8000-00000000000{i}")));
     let ctx = Ctx::load(sys, home).unwrap();
     let cwd = home.to_path_buf();
     (t, Local::new(ctx, Box::new(DryLaunch), cwd))
@@ -492,6 +494,13 @@ fn start_refuses_what_yo_refuses_and_what_it_cant_ask() {
         .unwrap_err()
         .0;
     assert!(e.starts_with("--repo must be one of: api | web"), "{e}");
+    // A repo's or profile's name isn't taken as the session's.
+    for n in ["web", "work"] {
+        assert_eq!(
+            local.start(&start(n, "go")).unwrap_err().0,
+            format!("'{n}' is a repo's or profile's name: name the session something else")
+        );
+    }
     // An unregistered repo's issue: not placed from here.
     let e = local
         .start(&start("https://github.com/o/other/issues/3", "go"))
@@ -502,4 +511,40 @@ fn start_refuses_what_yo_refuses_and_what_it_cant_ask() {
         "o/other isn't registered: start it once from a shell (yo https://github.com/o/other/issues/3), where yo asks where it goes"
     );
     assert!(local.ctx.ledger().all().is_empty());
+}
+
+#[test]
+fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates() {
+    let (_t, mut local) = starter();
+    for input in [None, Some("  ".to_string())] {
+        let done = local
+            .start(&Start {
+                input,
+                brief: "go".into(),
+                ..Start::default()
+            })
+            .unwrap();
+        assert!(
+            done.notes.last().unwrap().starts_with("started "),
+            "{done:?}"
+        );
+    }
+    // A name already in the ledger: a new session, as `yo` with a flag
+    // starts one, not a reach of the old.
+    let named = Start {
+        repo: Some("api".into()),
+        input: Some("again".into()),
+        brief: "go".into(),
+        ..Start::default()
+    };
+    local.start(&named).unwrap();
+    local.start(&named).unwrap();
+    let all = local.ctx.ledger().all();
+    let again = all
+        .iter()
+        .filter(|e| e.record.name.as_deref() == Some("again"))
+        .count();
+    // Unnamed ones went to the default repo, with names of their own.
+    assert_eq!((all.len(), again), (4, 2));
+    assert!(all.iter().all(|e| e.record.repo.as_deref() == Some("api")));
 }
