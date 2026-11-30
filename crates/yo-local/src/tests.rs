@@ -516,9 +516,17 @@ fn start_refuses_what_yo_refuses_and_what_it_cant_ask() {
 #[test]
 fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates() {
     let (_t, mut local) = starter();
-    for input in [None, Some("  ".to_string())] {
+    // The first with its repo given: only a name-less `yo` falls back to
+    // the default repo, so with a repo given the brief taken as a name
+    // would still start; the checks on the records below catch it.
+    for (input, repo) in [
+        (None, Some("api".into())),
+        (None, None),
+        (Some("  ".into()), None),
+    ] {
         let done = local
             .start(&Start {
+                repo,
                 input,
                 brief: "go".into(),
                 ..Start::default()
@@ -545,6 +553,19 @@ fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates() {
         .filter(|e| e.record.name.as_deref() == Some("again"))
         .count();
     // Unnamed ones went to the default repo, with names of their own.
-    assert_eq!((all.len(), again), (4, 2));
+    assert_eq!((all.len(), again), (5, 2));
     assert!(all.iter().all(|e| e.record.repo.as_deref() == Some("api")));
+    // Every one kept `go` as its brief: an unnamed one was given `-`, so
+    // the brief wasn't taken for its name.
+    assert!(all.iter().all(|e| e.record.brief.as_deref() == Some("go")));
+    let unnamed: Vec<_> = all
+        .iter()
+        .filter_map(|e| e.record.name.as_deref())
+        .filter(|n| *n != "again")
+        .collect();
+    assert_eq!(unnamed.len(), 3, "{all:?}");
+    assert!(
+        unnamed.iter().all(|n| *n != "go" && *n != "-"),
+        "{unnamed:?}"
+    );
 }
