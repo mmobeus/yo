@@ -413,3 +413,93 @@ fn down_of_children_tears_down_only_those_previewed_and_says_which_failed() {
     assert_eq!(done.notes[2], "skipped: z.");
     assert_eq!(names(&t), ["b", "w", "z"]);
 }
+
+/// A machine with repo `api` (worked on in place, so nothing's fetched)
+/// and repo `web` in profile `work`, with nothing in the ledger.
+fn starter() -> (TempDir, Local) {
+    let t = TempDir::new().unwrap();
+    let home = t.path();
+    fs::create_dir_all(home.join(".config/yo")).unwrap();
+    fs::create_dir_all(home.join("api")).unwrap();
+    let config = serde_json::json!({
+        "defaults": {"harness": "codex", "defaultRepo": "api"},
+        "repos": {"api": {"path": home.join("api"), "mode": "here"}},
+        "profiles": {"work": {"repos": {"web": {"path": home.join("web")}}}},
+    });
+    fs::write(home.join(".config/yo/config.json"), config.to_string()).unwrap();
+    let sys = Arc::new(FakeSys::new(home));
+    let ctx = Ctx::load(sys, home).unwrap();
+    let cwd = home.to_path_buf();
+    (t, Local::new(ctx, Box::new(DryLaunch), cwd))
+}
+
+#[test]
+fn start_options_are_the_configs_with_the_default_harness_first() {
+    let (_t, mut local) = starter();
+    let o = local.start_options().unwrap();
+    assert_eq!(o.repos, ["api", "web"]);
+    assert_eq!(o.profiles, ["work"]);
+    assert_eq!(o.harnesses, ["codex", "claude"]);
+    assert_eq!(o.default_repo.as_deref(), Some("api"));
+}
+
+#[test]
+fn start_creates_the_session_as_yo_does_with_its_brief_whole() {
+    let (_t, mut local) = starter();
+    let brief = "first line\n\nsecond line, \"quoted\"\n";
+    let done = local
+        .start(&Start {
+            repo: Some("api".into()),
+            harness: Some("claude".into()),
+            title: Some("A title".into()),
+            input: Some(" tuistart ".into()),
+            brief: brief.into(),
+            ..Start::default()
+        })
+        .unwrap();
+    assert_eq!(done.notes.last().unwrap(), "started tuistart.", "{done:?}");
+    let all = local.ctx.ledger().all();
+    let [e] = &all[..] else { panic!("{all:?}") };
+    let r = &e.record;
+    assert_eq!(r.name.as_deref(), Some("tuistart"));
+    assert_eq!(r.brief.as_deref(), Some(brief));
+    assert_eq!(r.harness.as_deref(), Some("claude"));
+    assert_eq!(r.repo.as_deref(), Some("api"));
+    assert_eq!(r.title.as_deref(), Some("A title"));
+    // It's in the next look.
+    let l = local.sessions(&Filter::default()).unwrap();
+    assert_eq!(l.rows[0].name.as_deref(), Some("tuistart"));
+}
+
+#[test]
+fn start_refuses_what_yo_refuses_and_what_it_cant_ask() {
+    let (_t, mut local) = starter();
+    let start = |input: &str, brief: &str| Start {
+        input: Some(input.into()),
+        brief: brief.into(),
+        ..Start::default()
+    };
+    assert_eq!(
+        local.start(&start("x", " \n")).unwrap_err().0,
+        "no brief: nothing started"
+    );
+    // yo-core's own refusal.
+    let e = local
+        .start(&Start {
+            repo: Some("nope".into()),
+            ..start("x", "go")
+        })
+        .unwrap_err()
+        .0;
+    assert!(e.starts_with("--repo must be one of: api | web"), "{e}");
+    // An unregistered repo's issue: not placed from here.
+    let e = local
+        .start(&start("https://github.com/o/other/issues/3", "go"))
+        .unwrap_err()
+        .0;
+    assert_eq!(
+        e,
+        "o/other isn't registered: start it once from a shell (yo https://github.com/o/other/issues/3), where yo asks where it goes"
+    );
+    assert!(local.ctx.ledger().all().is_empty());
+}

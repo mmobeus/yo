@@ -13,6 +13,7 @@ use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use yo_proto::{Api, Filter};
 
 mod app;
+mod editor;
 mod view;
 
 use app::{App, Reply, Request};
@@ -46,6 +47,12 @@ fn frames(
         while let Ok(r) = answers.try_recv() {
             app.reply(r);
         }
+        if app.editing.is_some() {
+            let brief = suspended(terminal, || editor::edit(&editor::command(), &seed(&app)))?;
+            if let Some(r) = app.edited(brief) {
+                let _ = ask.send(r);
+            }
+        }
         terminal.draw(|f| view::draw(f, &app))?;
         if event::poll(TICK)?
             && let Event::Key(k) = event::read()?
@@ -56,6 +63,31 @@ fn frames(
         }
     }
     Ok(())
+}
+
+/// The brief the editor opens with: one kept from a start that failed.
+fn seed(app: &App) -> String {
+    app.editing
+        .as_ref()
+        .and_then(|(_, f)| f.brief.clone())
+        .map(|b| b + "\n")
+        .unwrap_or_default()
+}
+
+/// Runs `f` with the terminal given back as it was (out of raw mode and the
+/// alternate screen), then takes it again and redraws from scratch, at its
+/// size now (the editor's window may have been resized).
+fn suspended<T>(term: &mut ratatui::DefaultTerminal, f: impl FnOnce() -> T) -> io::Result<T> {
+    use ratatui::crossterm::{execute, terminal};
+    ratatui::restore();
+    let out = f();
+    terminal::enable_raw_mode()?;
+    execute!(io::stdout(), terminal::EnterAlternateScreen)?;
+    // Not `clear`, which asks the terminal where its cursor is: resizing
+    // clears it all, and redraws everything, without asking.
+    let size = term.size()?;
+    term.resize(size.into())?;
+    Ok(out)
 }
 
 /// The API's thread: a look every `every`, and one after each request,
@@ -83,6 +115,8 @@ fn serve(
             Ok(Request::Down(d)) => Some(Reply::Done(api.down(&d))),
             Ok(Request::SweepPreview) => Some(Reply::SweepPreview(api.sweep_preview())),
             Ok(Request::Sweep(paths)) => Some(Reply::Done(api.sweep(&paths))),
+            Ok(Request::StartOptions) => Some(Reply::StartOptions(api.start_options())),
+            Ok(Request::Start(s)) => Some(Reply::Started(api.start(&s))),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };

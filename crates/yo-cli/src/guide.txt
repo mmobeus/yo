@@ -261,8 +261,11 @@ Usage:
                        message, u resumes it, d tears it down and D the
                        sessions it started (shown first, y to go ahead, and
                        refusing what yo down --yes refuses); S sweeps the
-                       worktrees you check; ! shows only those that need you,
-                       r and h one repo or harness at a time; q quits.
+                       worktrees you check; n starts a session from a form
+                       (repo or profile, harness, model, title, name or
+                       URL), its brief written in $EDITOR; ! shows only
+                       those that need you, r and h one repo or harness at
+                       a time; q quits.
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,
