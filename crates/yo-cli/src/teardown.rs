@@ -5,8 +5,8 @@ use std::path::Path;
 
 use yo_core::Ctx;
 use yo_core::down::{
-    Children, DownOpts, Found, describe, note_lines, plan_down, plan_down_children,
-    plan_down_named, skipped_lines, worktree_lines,
+    Children, DownOpts, Found, children_lines, describe, note_lines, plan_down, plan_down_children,
+    plan_down_named, worktree_lines,
 };
 use yo_core::plan::{Action, Note, Plan, Report, execute};
 use yo_core::runner::{LaunchSpec, Launched};
@@ -244,7 +244,7 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
 /// would lose uncommitted work.
 fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
     let runner = runner(ctx);
-    let Children { go, skipped } = plan_down_children(
+    let c = plan_down_children(
         ctx,
         &*runner,
         DownOpts {
@@ -252,20 +252,12 @@ fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
             discard: d.discard,
         },
     )?;
-    if go.is_empty() && skipped.is_empty() {
+    if c.go.is_empty() && c.skipped.is_empty() {
         writeln!(out, "no sessions in the ledger were started from this one.")?;
         return Ok(0);
     }
-    for (other, plan) in &go {
-        if d.dry_run {
-            writeln!(out, "Tearing down {} would:", other.name)?;
-        } else {
-            writeln!(out, "To tear down {}:", other.name)?;
-        }
-        say(out, &describe(other, plan))?;
-        writeln!(out)?;
-    }
-    say(out, &skipped_lines(&skipped))?;
+    say(out, &children_lines(&c, d.dry_run))?;
+    let Children { go, .. } = c;
     if go.is_empty() {
         writeln!(out, "nothing to tear down.")?;
         return Ok(0);

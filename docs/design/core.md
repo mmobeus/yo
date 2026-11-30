@@ -255,8 +255,10 @@ TUI calls, and grows with it:
   (`reach::check_resume`, moved out of yo-cli for it); `down` is
   `plan_down_named`, or for the children `plan_down_children_of` the
   selected session, planned as `--yes` plans them (the person's yes was
-  the preview's), and the preview is `down::describe`, the words
-  `yo down --dry-run` prints, moved into yo-core so both say the same;
+  the preview's), and only those the preview listed (`Down::only`, from
+  `Preview::keys`); the preview is `down::describe` and
+  `down::children_lines`, the words `yo down --dry-run` prints, moved into
+  yo-core so both say the same;
   `sweep` is `plan_sweep` with `SweepOpts::only`, the checked paths, each
   classified again. A question a plan would ask at a terminal (Codex's
   trust) is answered no: nobody can be asked from inside the TUI's

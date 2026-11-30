@@ -155,6 +155,7 @@ impl App {
                 let down = Down {
                     key,
                     children: c == 'D',
+                    only: None,
                 };
                 self.message = None;
                 self.mode = Mode::Down {
@@ -227,7 +228,9 @@ impl App {
             KeyCode::Esc | KeyCode::Char('n' | 'q') => None,
             KeyCode::Char('y') if preview.as_ref().is_some_and(|p| p.go) => {
                 self.message = Some(format!("tearing down {name}…"));
-                Some(Request::Down(down))
+                // Only what the preview showed.
+                let only = preview.map(|p| p.keys).filter(|_| down.children);
+                Some(Request::Down(Down { only, ..down }))
             }
             _ => {
                 self.mode = Mode::Down {
@@ -501,6 +504,7 @@ mod tests {
         let b = |children| Down {
             key: "b".into(),
             children,
+            only: None,
         };
         assert_eq!(
             press(&mut app, KeyCode::Char('d')),
@@ -513,6 +517,7 @@ mod tests {
             Ok(Preview {
                 lines: vec!["Tearing down b would:".into()],
                 go: true,
+                keys: vec!["b".into()],
             }),
         ));
         assert_eq!(
@@ -521,6 +526,24 @@ mod tests {
         );
         assert_eq!(app.mode, Mode::List);
 
+        // Children: y tears down only those the preview showed.
+        press(&mut app, KeyCode::Char('D'));
+        app.reply(Reply::DownPreview(
+            b(true),
+            Ok(Preview {
+                lines: vec!["Tearing down c would:".into()],
+                go: true,
+                keys: vec!["c".into()],
+            }),
+        ));
+        assert_eq!(
+            press(&mut app, KeyCode::Char('y')),
+            Some(Request::Down(Down {
+                only: Some(vec!["c".into()]),
+                ..b(true)
+            }))
+        );
+
         // Children, with nothing to tear down: only back.
         press(&mut app, KeyCode::Char('D'));
         app.reply(Reply::DownPreview(
@@ -528,6 +551,7 @@ mod tests {
             Ok(Preview {
                 lines: vec!["nothing to tear down.".into()],
                 go: false,
+                keys: vec![],
             }),
         ));
         assert_eq!(press(&mut app, KeyCode::Char('y')), None);

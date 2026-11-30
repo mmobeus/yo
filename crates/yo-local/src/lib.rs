@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use yo_core::Ctx;
 use yo_core::down::{
-    Children, DownOpts, Found, describe, plan_down_children_of, plan_down_named, skipped_lines,
+    Children, DownOpts, Found, Skip, Skipped, children_lines, describe, plan_down_children_of,
+    plan_down_named,
 };
 use yo_core::ledger::{Entry, state_of};
 use yo_core::plan::{Action, Note, Plan, Report, execute};
@@ -179,33 +180,33 @@ impl Api for Local {
             Planned::One(other, plan) => {
                 let mut lines = vec![format!("Tearing down {} would:", other.name)];
                 lines.extend(describe(&other, &plan));
-                Ok(Preview { lines, go: true })
+                Ok(Preview {
+                    lines,
+                    go: true,
+                    keys: vec![other.key.0.clone()],
+                })
             }
-            Planned::Children(name, Children { go, skipped }) => {
-                if go.is_empty() && skipped.is_empty() {
+            Planned::Children(name, c) => {
+                if c.go.is_empty() && c.skipped.is_empty() {
                     return Ok(Preview {
                         lines: vec![format!(
                             "no sessions in the ledger were started from {name}."
                         )],
                         go: false,
+                        keys: Vec::new(),
                     });
                 }
-                let mut lines = Vec::new();
-                for (other, plan) in &go {
-                    lines.push(format!("Tearing down {} would:", other.name));
-                    lines.extend(describe(other, plan));
-                    lines.push(String::new());
-                }
-                lines.extend(skipped_lines(&skipped));
+                let mut lines = children_lines(&c, true);
                 while lines.last().is_some_and(String::is_empty) {
                     lines.pop();
                 }
-                if go.is_empty() {
+                if c.go.is_empty() {
                     lines.push("nothing to tear down.".into());
                 }
                 Ok(Preview {
                     lines,
-                    go: !go.is_empty(),
+                    go: !c.go.is_empty(),
+                    keys: c.go.iter().map(|(o, _)| o.key.0.clone()).collect(),
                 })
             }
         }
@@ -221,7 +222,16 @@ impl Api for Local {
                 notes.push(format!("{} torn down.", other.name));
                 Ok(Done { notes })
             }
-            Planned::Children(name, Children { go, skipped }) => {
+            Planned::Children(name, Children { go, mut skipped }) => {
+                // Only those the preview showed; a child it didn't is left,
+                // and said so.
+                let (go, unseen): (Vec<_>, Vec<_>) = go
+                    .into_iter()
+                    .partition(|(o, _)| d.only.as_ref().is_none_or(|keys| keys.contains(&o.key.0)));
+                skipped.extend(unseen.into_iter().map(|(o, _)| Skipped {
+                    name: o.name,
+                    why: Skip::Refused("not in the preview".into()),
+                }));
                 if go.is_empty() {
                     return Err(Error(format!(
                         "nothing to tear down among {name}'s sessions"

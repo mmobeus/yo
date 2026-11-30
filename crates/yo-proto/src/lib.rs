@@ -162,6 +162,10 @@ pub struct Down {
     pub key: String,
     /// The sessions it started, rather than it.
     pub children: bool,
+    /// With `children`: only these (by key), those the preview said it
+    /// would tear down ([`Preview::keys`]), so one it skipped, or one
+    /// started since, isn't torn down unseen. `None`: every one that can be.
+    pub only: Option<Vec<String>>,
 }
 
 /// What a change would do, in lines for a person.
@@ -171,6 +175,8 @@ pub struct Preview {
     /// Whether there's anything to do: `false` when it would do nothing
     /// (every child skipped, say), and the lines say why.
     pub go: bool,
+    /// The sessions it would tear down, by key: for [`Down::only`].
+    pub keys: Vec<String>,
 }
 
 /// Every repo's worktrees, as `yo sweep` lists them.

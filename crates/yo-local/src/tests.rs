@@ -171,7 +171,46 @@ fn down(key: &str, children: bool) -> Down {
     Down {
         key: key.into(),
         children,
+        only: None,
     }
+}
+
+/// A session `name` from `from`, in a yo worktree of `api` (not running),
+/// with `status` its `git status --porcelain`.
+fn in_worktree(t: &TempDir, sys: &FakeSys, name: &str, from: &str, status: &str) -> PathBuf {
+    let home = t.path();
+    let clone = home.join("api");
+    fs::create_dir_all(clone.join(".git")).unwrap();
+    let wt = home.join("api-worktrees").join(name);
+    fs::create_dir_all(&wt).unwrap();
+    let rec = serde_json::json!({
+        "worktree": wt, "sessionId": format!("s-{name}"), "name": name,
+        "repo": "api", "harness": "claude", "from": from,
+    });
+    let ledger = home.join(".local/state/yo/sessions");
+    fs::write(ledger.join(format!("{name}.json")), rec.to_string()).unwrap();
+    let w = wt.display().to_string();
+    let git = |args: &[&str], out: &str| {
+        let mut a = vec!["-C", w.as_str()];
+        a.extend_from_slice(args);
+        sys.answer_ok("git", &a, out);
+    };
+    git(&["rev-parse", "--show-toplevel"], &w);
+    git(
+        &["rev-parse", "--git-common-dir"],
+        &clone.join(".git").display().to_string(),
+    );
+    git(&["rev-parse", "--abbrev-ref", "HEAD"], name);
+    git(&["status", "--porcelain"], status);
+    git(&["log", "--oneline", "origin/main..HEAD"], "");
+    wt
+}
+
+/// Whether anything was asked to remove a worktree.
+fn removed_any(sys: &FakeSys) -> bool {
+    sys.calls()
+        .iter()
+        .any(|c| c.program == "git" && c.args.iter().any(|a| a == "remove"))
 }
 
 /// The ledger's names, sorted.
@@ -207,6 +246,7 @@ fn down_previews_as_its_dry_run_says_and_refuses_what_yes_refuses() {
                 "  (no tab recorded for it: none to close)".into(),
             ],
             go: true,
+            keys: vec!["b".into()],
         }
     );
     // Previewing changed nothing.
@@ -257,6 +297,7 @@ fn down_of_a_sessions_children_skips_the_working_ones() {
         Preview {
             lines: vec!["no sessions in the ledger were started from a.".into()],
             go: false,
+            keys: vec![],
         }
     );
 }
@@ -285,6 +326,8 @@ fn sweep_lists_every_verdict_and_removes_only_whats_chosen() {
         &list,
     );
     let s = local.sweep_preview().unwrap();
+    // Listing removed nothing.
+    assert!(!removed_any(&sys));
     assert_eq!(
         s.rows,
         [Worktree {
@@ -297,13 +340,76 @@ fn sweep_lists_every_verdict_and_removes_only_whats_chosen() {
     );
     assert_eq!(local.sweep(&[]).unwrap_err().0, "no worktrees chosen");
     let done = local.sweep(&[gone.display().to_string()]).unwrap();
-    assert!(
-        sys.calls()
-            .iter()
-            .any(|c| c.args.iter().any(|a| a == "remove")),
-        "{done:?}"
-    );
+    assert!(removed_any(&sys), "{done:?}");
     // One chosen that sweep doesn't list is kept.
     let done = local.sweep(&["/elsewhere".into()]).unwrap();
     assert_eq!(done.notes, ["1 of 1 chosen kept: no longer removable"]);
+}
+
+#[test]
+fn uncommitted_work_is_never_lost_from_here() {
+    let (t, mut local, sys) = local_with(&[("b", "api", "claude")]);
+    let wt = in_worktree(&t, &sys, "w", "b", "?? notes.txt");
+    let lost = "refusing: these uncommitted changes would be lost:";
+    let e = local.down_preview(&down("w", false)).unwrap_err().0;
+    assert!(e.starts_with(lost) && e.contains("?? notes.txt"), "{e}");
+    let e = local.down(&down("w", false)).unwrap_err().0;
+    assert!(e.starts_with(lost), "{e}");
+    // As a child, it's skipped.
+    let p = local.down_preview(&down("b", true)).unwrap();
+    assert!(!p.go);
+    assert_eq!(
+        p.lines,
+        [
+            "Skipped:",
+            "  w: uncommitted changes (--discard to lose them):",
+            "        ?? notes.txt",
+            "nothing to tear down.",
+        ]
+    );
+    assert_eq!(
+        local.down(&down("b", true)).unwrap_err().0,
+        "nothing to tear down among b's sessions"
+    );
+    assert!(!removed_any(&sys));
+    assert!(wt.is_dir());
+    assert_eq!(names(&t), ["b", "w"]);
+}
+
+#[test]
+fn down_of_children_tears_down_only_those_previewed_and_says_which_failed() {
+    let (t, mut local, sys) = local_with(&[("b", "api", "claude"), ("c", "api", "claude")]);
+    let ledger = t.path().join(".local/state/yo/sessions");
+    let from_b = |name: &str| {
+        let path = ledger.join(format!("{name}.json"));
+        let mut rec: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        rec["from"] = "b".into();
+        fs::write(&path, rec.to_string()).unwrap();
+    };
+    from_b("c");
+    // Clean, but git won't remove it (the fake has no answer for that).
+    in_worktree(&t, &sys, "w", "b", "");
+    let p = local.down_preview(&down("b", true)).unwrap();
+    assert_eq!(p.keys, ["c", "w"]);
+    // Started from b after the preview.
+    fs::write(
+        ledger.join("z.json"),
+        serde_json::json!({
+            "worktree": t.path().join("c"), "sessionId": "s-z", "name": "z",
+            "repo": "api", "harness": "claude", "from": "b",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let done = local
+        .down(&Down {
+            only: Some(p.keys),
+            ..down("b", true)
+        })
+        .unwrap();
+    assert_eq!(done.notes[0], "torn down: c.");
+    assert!(done.notes[1].starts_with("not torn down: w ("), "{done:?}");
+    assert_eq!(done.notes[2], "skipped: z.");
+    assert_eq!(names(&t), ["b", "w", "z"]);
 }

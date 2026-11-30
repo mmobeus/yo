@@ -210,6 +210,7 @@ fn each_request_reaches_its_call_and_its_answer_comes_back() {
     let d = Down {
         key: "a".into(),
         children: true,
+        only: None,
     };
     for r in [
         Request::Send("a".into(), "go on".into()),
@@ -284,6 +285,7 @@ fn draws_a_teardowns_preview_and_its_keys() {
         down: Down {
             key: "a".into(),
             children: false,
+            only: None,
         },
         name: "a".into(),
         preview: None,
@@ -306,6 +308,7 @@ fn draws_a_teardowns_preview_and_its_keys() {
                 "  forget it in yo's session ledger (a)".into(),
             ],
             go: true,
+            keys: vec!["a".into()],
         });
     }
     let got = screen(&app, 60, 10);

@@ -338,6 +338,8 @@ pub enum OtherTab {
 /// What `down NAME` found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Other {
+    /// Its ledger key.
+    pub key: Key,
     pub name: String,
     pub found: Found,
     pub activity: Activity,
@@ -474,6 +476,7 @@ fn plan_named(
     }
     Ok((
         Other {
+            key: e.key.clone(),
             name,
             found,
             activity,
@@ -834,6 +837,23 @@ pub fn describe(o: &Other, plan: &Plan) -> Vec<String> {
         OtherTab::CantTell => "  leave its tab as it is: yo can't see iTerm2's tabs (close it by hand if it's open)".into(),
     });
     l.extend(note_lines(&plan.notes));
+    l
+}
+
+/// What `down --children` would do (`dry`) or is about to do: each child
+/// to tear down, [`describe`]d under its heading, then those skipped.
+pub fn children_lines(c: &Children, dry: bool) -> Vec<String> {
+    let mut l = Vec::new();
+    for (other, plan) in &c.go {
+        l.push(if dry {
+            format!("Tearing down {} would:", other.name)
+        } else {
+            format!("To tear down {}:", other.name)
+        });
+        l.extend(describe(other, plan));
+        l.push(String::new());
+    }
+    l.extend(skipped_lines(&c.skipped));
     l
 }
 

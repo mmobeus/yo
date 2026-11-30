@@ -145,7 +145,7 @@ it's typed in, which it takes over until you quit, and needs one.
 | `m` | type a one-line message, and Enter sends it as `yo NAME 'message'` does: typed into a running session's tab (which comes to the front), or a stopped session is resumed with it as its next prompt. Esc cancels |
 | `u` | resume a session that isn't running, as `yo resume NAME` does, refusing what that refuses (one still running, with its tab or without, or whose directory is gone) |
 | `d` | tear the selected session down: a pane shows what `yo down NAME --dry-run` says, and `y` does it. It's planned as `yo down NAME --yes` is (the `y` is your yes), so a session still working, one yo can't tell is idle and can't quit, and uncommitted work are refused, with the reason in the footer. To lose uncommitted work, use `yo down NAME --discard` in a shell |
-| `D` | tear down the sessions the selected one started, as `yo down --children` does from inside it: those that may still be working, or have uncommitted work, are skipped and listed |
+| `D` | tear down the sessions the selected one started, as `yo down --children` does from inside it: those that may still be working, or have uncommitted work, are skipped and listed. `y` tears down only those the pane listed, so one skipped then, or started since, is left |
 | `S` | sweep: every registered repo's worktrees as `yo sweep` classifies them (`DEAD`, `STALE`, `SUSP`, `KEEP`), none checked. Space checks or unchecks one (not a `KEEP`), `a` checks every `DEAD` one, Enter asks, and `y` removes those checked, each classified again first, so one a session took up since is kept. Branches are kept. Esc goes back |
 | `!` | only those that need you, or all again |
 | `r` | only one repo's, each in turn among the sessions' repos, then all again |
