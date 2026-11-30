@@ -1,11 +1,14 @@
 //! What each session is doing: ledger records, read against the live
 //! sessions and what the runner shows. Derived, never stored.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::Ctx;
 use crate::events::{EventLog, TEXT, WORD, clean};
 use crate::git::current_branch;
+use crate::github::{Pr, pr_index};
 use crate::harness::{self, LiveSession, LiveStatus};
 use crate::ledger::{Adopted, Entry, State, state_of, waiting};
 use crate::machine::MachineId;
@@ -83,6 +86,10 @@ pub struct SessionStatus {
     pub codename: Option<String>,
     /// The worktree's branch: only once [`add_branches`] has asked git.
     pub branch: Option<String>,
+    /// Its branch's PR: only once a [`Lister`] has asked gh ([`Want::prs`]).
+    /// Not in `-o json`, which doesn't ask.
+    #[serde(skip)]
+    pub pr: Option<Pr>,
     /// The session it reports back to (`--from`).
     pub started_by: Option<String>,
     pub session_id: Option<String>,
@@ -143,6 +150,9 @@ pub struct Want {
     pub branches: bool,
     /// Each row's last prompt, tool, activity and usage, from the event log.
     pub focus: bool,
+    /// Each row's PR, from gh (and its branch, from git): one listing per
+    /// repo, asked again at most every [`PRS_EVERY`] seconds.
+    pub prs: bool,
 }
 
 /// One look at the sessions.
@@ -161,6 +171,10 @@ pub struct Listing {
 /// longer than the rest; also asked when what's running changes.
 const TABS_EVERY: u32 = 5;
 
+/// How long a repo's PR listing is kept (seconds): gh goes over the
+/// network.
+pub const PRS_EVERY: i64 = 60;
+
 /// Gathers the sessions' rows, look after look, for `yo sessions` (one
 /// look), `--watch` and the TUI (many): learns the ids harnesses have
 /// reported, records live sessions the ledger hasn't, and keeps the
@@ -170,6 +184,9 @@ pub struct Lister {
     looks: u32,
     tabs: Option<Tabs>,
     pids: Vec<u32>,
+    /// Each GitHub repo's PRs by branch (`None`: gh couldn't list them),
+    /// and when they were asked for.
+    prs: BTreeMap<String, (i64, Option<BTreeMap<String, Pr>>)>,
 }
 
 impl Lister {
@@ -206,8 +223,11 @@ impl Lister {
         };
         let mut rows = statuses(ctx, &entries, &live, self.tabs.as_ref());
         rows.retain(|s| want.filter.keeps(s));
-        if want.branches {
+        if want.branches || want.prs {
             add_branches(ctx, &mut rows);
+        }
+        if want.prs {
+            self.add_prs(ctx, &mut rows);
         }
         if want.focus {
             add_focus(ctx, &mut rows);
@@ -217,6 +237,71 @@ impl Lister {
             records: entries.len(),
             adopted,
         }
+    }
+}
+
+impl Lister {
+    /// Each row's PR, by its repo's GitHub name and its branch.
+    fn add_prs(&mut self, ctx: &Ctx, rows: &mut [SessionStatus]) {
+        let now = ctx.sys.unix_now();
+        for s in rows {
+            let (Some(key), Some(branch)) = (&s.repo, &s.branch) else {
+                continue;
+            };
+            let Some(gh) = ctx
+                .registry
+                .repo(key)
+                .and_then(|r| ctx.registry.github_for(&*ctx.sys, r))
+            else {
+                continue;
+            };
+            let fresh = self
+                .prs
+                .get(&gh)
+                .is_some_and(|(at, _)| now - at < PRS_EVERY);
+            if !fresh {
+                let idx = pr_index(&*ctx.sys, &gh);
+                self.prs.insert(gh.clone(), (now, idx));
+            }
+            s.pr = self
+                .prs
+                .get(&gh)
+                .and_then(|(_, idx)| idx.as_ref()?.get(branch).cloned());
+        }
+    }
+}
+
+impl SessionStatus {
+    /// The state as `yo sessions` and `yo tui` say it: the state, what it
+    /// waits for, and where it is.
+    pub fn state_words(&self) -> String {
+        let mut w = match self.state {
+            Status::NeedsYou => "needs you",
+            Status::Stuck => "waiting?",
+            Status::Idle => "idle",
+            Status::Working => "working",
+            Status::Running => "running",
+            Status::Ready => "ready",
+            Status::Ended => "ended",
+            Status::Gone => "gone",
+            Status::NoId => "no-id",
+        }
+        .to_string();
+        if let Some(why) = &self.waiting_for {
+            let why = match why.as_str() {
+                "permission prompt" => "permission",
+                "input needed" => "input",
+                other => other,
+            };
+            w.push_str(": ");
+            w.push_str(why);
+        }
+        if self.no_tab {
+            w.push_str(" (no tab)");
+        } else if self.daemon {
+            w.push_str(" (daemon)");
+        }
+        w
     }
 }
 
@@ -387,6 +472,7 @@ fn status(
         agent: text(&r.agent),
         codename: text(&r.codename),
         branch: None,
+        pr: None,
         started_by: text(&r.from),
         session_id: text(&r.session_id),
         worktree: r.worktree.clone(),
@@ -782,6 +868,81 @@ mod tests {
         run_claude(&t, &sys, 42, "b");
         lister.look(&ctx, &runner, &want);
         assert_eq!(runner.0.get(), 3);
+    }
+
+    #[test]
+    fn a_lister_asks_gh_for_each_repos_prs_at_most_once_a_minute() {
+        let t = TempDir::new().unwrap();
+        let home = t.path();
+        fs::create_dir_all(home.join(".config/yo")).unwrap();
+        let config = serde_json::json!({"repos": {
+            "api": {"path": home.join("api"), "github": "o/api"},
+            "web": {"path": home.join("web")},
+        }});
+        fs::write(home.join(".config/yo/config.json"), config.to_string()).unwrap();
+        let ledger = home.join(".local/state/yo/sessions");
+        fs::create_dir_all(&ledger).unwrap();
+        let sys = Arc::new(FakeSys::new(home));
+        for (name, repo, branch) in [
+            ("a", "api", "issue_1"),
+            ("b", "api", "issue_2"),
+            ("c", "web", "x"),
+        ] {
+            let dir = home.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let rec = serde_json::json!({"worktree": dir, "sessionId": format!("s-{name}"), "name": name, "repo": repo});
+            fs::write(ledger.join(format!("{name}.json")), rec.to_string()).unwrap();
+            let dir = dir.to_string_lossy().into_owned();
+            sys.answer_ok("git", &["-C", &dir, "branch", "--show-current"], branch);
+        }
+        let list = [
+            "pr",
+            "list",
+            "--repo",
+            "o/api",
+            "--state",
+            "all",
+            "--limit",
+            "800",
+            "--json",
+            "number,headRefName,state",
+        ];
+        sys.answer_ok(
+            "gh",
+            &list,
+            r#"[{"number": 7, "headRefName": "issue_1", "state": "OPEN"}]"#,
+        );
+        sys.set_now(1000);
+        let ctx = Ctx::load(sys.clone(), home).unwrap();
+        let want = Want {
+            prs: true,
+            ..Want::default()
+        };
+        let mut lister = Lister::new();
+        let prs = |l: &Listing| -> Vec<(String, Option<u64>)> {
+            l.rows
+                .iter()
+                .map(|s| (s.name.clone().unwrap(), s.pr.as_ref().map(|p| p.number)))
+                .collect()
+        };
+        let asked = || sys.calls().iter().filter(|c| c.program == "gh").count();
+        let got = lister.look(&ctx, &Counting::default(), &want);
+        // web has no GitHub name to ask by.
+        assert_eq!(
+            prs(&got),
+            [
+                ("a".into(), Some(7)),
+                ("b".into(), None),
+                ("c".into(), None)
+            ]
+        );
+        assert_eq!(asked(), 1);
+        sys.set_now(1000 + PRS_EVERY as u64 - 1);
+        lister.look(&ctx, &Counting::default(), &want);
+        assert_eq!(asked(), 1);
+        sys.set_now(1000 + PRS_EVERY as u64);
+        lister.look(&ctx, &Counting::default(), &want);
+        assert_eq!(asked(), 2);
     }
 
     #[test]

@@ -376,8 +376,8 @@ fn the_most_decisive_pr_per_branch() {
         ),
     );
     let ctx = Ctx::load(Arc::new(sys), t.path()).unwrap();
-    let idx = pr_index(&ctx, "acme/api").unwrap();
+    let idx = github::pr_index(&*ctx.sys, "acme/api").unwrap();
     let got: Vec<(&str, u64)> = idx.iter().map(|(k, p)| (k.as_str(), p.number)).collect();
     assert_eq!(got, [("a", 2), ("b", 3), ("c", 5)]);
-    assert!(pr_index(&ctx, "other/x").is_none());
+    assert!(github::pr_index(&*ctx.sys, "other/x").is_none());
 }
