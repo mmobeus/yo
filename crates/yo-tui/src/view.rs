@@ -27,6 +27,14 @@ pub const SWEEP_KEYS: [&str; 2] = [
     "↑↓/jk move",
 ];
 
+/// The message's height: a refusal can run long (the files it would lose).
+const MESSAGE: u16 = 2;
+
+/// A message of several lines (and their indents) as one, to wrap.
+fn one_line(m: &str) -> String {
+    m.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The detail pane's height, border included.
 const DETAIL: u16 = 11;
 
@@ -34,7 +42,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     let [top, body, message, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
-        Constraint::Length(1),
+        Constraint::Length(MESSAGE),
         Constraint::Length(2),
     ])
     .areas(f.area());
@@ -90,7 +98,10 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
     };
     if let Some(m) = line {
-        f.render_widget(Paragraph::new(m), message);
+        f.render_widget(
+            Paragraph::new(one_line(&m)).wrap(Wrap { trim: true }),
+            message,
+        );
     }
     f.render_widget(
         Paragraph::new(keys_now.map(Line::from).to_vec()).dim(),

@@ -89,7 +89,6 @@ fn draws_the_rows_the_selected_ones_detail_and_the_keys() {
         "needs you: permission  a     api   claude   1m     $1.50  42%      Bash: cargo test  fix the tests",
         "ready                  b     api   codex    -      -      -        -                 -",
         "",
-        "",
         "┌ a · claude ──────────────────────────────────────────────────────────────────────────────────────┐",
         "│title       fix the tests                                                                         │",
         "│last prompt go on (10s ago)                                                                       │",
@@ -101,6 +100,7 @@ fn draws_the_rows_the_selected_ones_detail_and_the_keys() {
         "│brief       make them pass                                                                        │",
         "│                                                                                                  │",
         "└──────────────────────────────────────────────────────────────────────────────────────────────────┘",
+        "",
         "",
         view::KEYS[0],
         view::KEYS[1],
@@ -346,10 +346,27 @@ fn draws_sweeps_worktrees_with_their_boxes() {
         "[ ]  STALE    api   work      work    STALE it",
         "     KEEP     api   dirty     dirty   KEEP it",
         "",
-        "",
         "could not list PRs for o/api",
+        "",
         view::SWEEP_KEYS[0],
         view::SWEEP_KEYS[1],
     ];
     assert_eq!(got, want);
+}
+
+#[test]
+fn a_refusal_of_several_lines_is_shown_whole() {
+    let mut app = App::default();
+    app.reply(app::Reply::Listing(Ok(listing(vec![session("a")]))));
+    app.reply(app::Reply::Done(Err(Error(
+        "refusing: these would be lost:\n        ?? notes.txt\n    Commit them.".into(),
+    ))));
+    let got = screen(&app, 40, 20);
+    assert_eq!(
+        got[16..18],
+        [
+            "refusing: these would be lost: ??",
+            "notes.txt Commit them."
+        ]
+    );
 }

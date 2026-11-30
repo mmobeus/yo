@@ -24,7 +24,7 @@ as `--flag=value` or `--flag value`.
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
-| `yo tui` | the sessions, live, to move through and look into; Enter brings one's tab to the front ([`yo tui`](#yo-tui)) |
+| `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
@@ -142,10 +142,20 @@ it's typed in, which it takes over until you quit, and needs one.
 | --- | --- |
 | ↑ ↓, `j` `k` | move |
 | Enter | bring the selected session's tab to the front, as `yo NAME` does a running one. One that isn't running is left alone, with a line saying `yo resume` reopens it |
+| `m` | type a one-line message, and Enter sends it as `yo NAME 'message'` does: typed into a running session's tab (which comes to the front), or a stopped session is resumed with it as its next prompt. Esc cancels |
+| `u` | resume a session that isn't running, as `yo resume NAME` does, refusing what that refuses (one still running, with its tab or without, or whose directory is gone) |
+| `d` | tear the selected session down: a pane shows what `yo down NAME --dry-run` says, and `y` does it. It's planned as `yo down NAME --yes` is (the `y` is your yes), so a session still working, one yo can't tell is idle and can't quit, and uncommitted work are refused, with the reason in the footer. To lose uncommitted work, use `yo down NAME --discard` in a shell |
+| `D` | tear down the sessions the selected one started, as `yo down --children` does from inside it: those that may still be working, or have uncommitted work, are skipped and listed |
+| `S` | sweep: every registered repo's worktrees as `yo sweep` classifies them (`DEAD`, `STALE`, `SUSP`, `KEEP`), none checked. Space checks or unchecks one (not a `KEEP`), `a` checks every `DEAD` one, Enter asks, and `y` removes those checked, each classified again first, so one a session took up since is kept. Branches are kept. Esc goes back |
 | `!` | only those that need you, or all again |
 | `r` | only one repo's, each in turn among the sessions' repos, then all again |
 | `h` | only one harness's, the same way |
-| `q`, Esc, ctrl-c | quit |
+| `q`, Esc, ctrl-c | quit (Esc goes back from a pane, the message line or sweep; ctrl-c always quits) |
+
+Each change is planned again when you say yes, not taken from what the pane
+showed, and what it did (or why not) is said in the line above the keys.
+yo asks nothing while it runs: a question a launch would ask at a terminal
+(Codex's trust for a worktree) is answered no, and Codex asks it itself.
 
 The columns are `--watch`'s: `state`, `name`, `repo`, `harness`, `since`,
 `cost`, `context`, `tool` (cut at 50 characters; the pane has it all) and
