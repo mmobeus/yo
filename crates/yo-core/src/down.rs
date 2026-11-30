@@ -24,8 +24,9 @@
 //! is refused. A recorded tab is closed only
 //! once yo confirms it's still that session's: tab ids are a window's id
 //! and a small number, so after iTerm restarts, an old record's tab may be
-//! someone else's. [`children`] finds the sessions this one started, for
-//! `yo down --children`.
+//! someone else's. [`plan_down_children`] tears down the sessions this one
+//! started (`yo down --children`), and [`plan_down_children_of`] those
+//! another started (`yo tui`).
 //!
 //! A session in a server shared with others ([`LiveSession::shared`]) is
 //! never ended: `down` says it's left running and goes on. `down NAME
@@ -337,6 +338,8 @@ pub enum OtherTab {
 /// What `down NAME` found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Other {
+    /// Its ledger key.
+    pub key: Key,
     pub name: String,
     pub found: Found,
     pub activity: Activity,
@@ -473,6 +476,7 @@ fn plan_named(
     }
     Ok((
         Other {
+            key: e.key.clone(),
             name,
             found,
             activity,
@@ -638,7 +642,8 @@ pub struct Children {
     pub skipped: Vec<Skipped>,
 }
 
-/// `down --children`: the sessions this one started ([`children`]), each
+/// `down --children`: the sessions this one started
+/// ([`crate::session::started_from`]), each
 /// planned as `down NAME` would (one yo can't tell is working quit the
 /// same way), but those that may still be working, or would lose
 /// uncommitted work without `o.discard`, or that `down` refuses, are
@@ -647,39 +652,66 @@ pub struct Children {
 /// planning changes nothing, and a broken ledger isn't a child to skip.
 pub fn plan_down_children(ctx: &Ctx, runner: &dyn Runner, o: DownOpts) -> Result<Children> {
     let mut c = Children::default();
+    for e in children(ctx)? {
+        plan_child(ctx, runner, e, o, &mut c)?;
+    }
+    Ok(c)
+}
+
+/// [`plan_down_children`] for the sessions `session` (a name or an id)
+/// started, from outside it (`yo tui`'s down of a session's children).
+pub fn plan_down_children_of(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    session: &str,
+    o: DownOpts,
+) -> Result<Children> {
+    let mut c = Children::default();
+    for e in crate::session::started_from(ctx, session) {
+        plan_child(ctx, runner, e, o, &mut c)?;
+    }
+    Ok(c)
+}
+
+/// One child, planned or skipped.
+fn plan_child(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    e: Entry,
+    o: DownOpts,
+    c: &mut Children,
+) -> Result<()> {
     // Uncommitted work is checked here, not refused.
     let each = DownOpts {
         yes: o.yes,
         discard: true,
     };
-    for e in children(ctx)? {
-        let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
-        let why = match plan_named(ctx, runner, &e, each, false) {
-            Ok((o, _)) if o.activity == Activity::Busy => Skip::Working(None),
-            Ok((
-                Other {
-                    cant_quit: Some(why),
-                    ..
-                },
-                _,
-            )) => Skip::Working(Some(why)),
-            Ok((
-                Other {
-                    found: Found::Worktree { dirty, .. },
-                    ..
-                },
-                _,
-            )) if !dirty.is_empty() && !o.discard => Skip::Uncommitted(dirty),
-            Ok(p) => {
-                c.go.push(p);
-                continue;
-            }
-            Err(Error::Refused(m)) => Skip::Refused(m),
-            Err(err) => return Err(err),
-        };
-        c.skipped.push(Skipped { name, why });
-    }
-    Ok(c)
+    let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
+    let why = match plan_named(ctx, runner, &e, each, false) {
+        Ok((o, _)) if o.activity == Activity::Busy => Skip::Working(None),
+        Ok((
+            Other {
+                cant_quit: Some(why),
+                ..
+            },
+            _,
+        )) => Skip::Working(Some(why)),
+        Ok((
+            Other {
+                found: Found::Worktree { dirty, .. },
+                ..
+            },
+            _,
+        )) if !dirty.is_empty() && !o.discard => Skip::Uncommitted(dirty),
+        Ok(p) => {
+            c.go.push(p);
+            return Ok(());
+        }
+        Err(Error::Refused(m)) => Skip::Refused(m),
+        Err(err) => return Err(err),
+    };
+    c.skipped.push(Skipped { name, why });
+    Ok(())
 }
 
 /// The sessions this one started ([`crate::session::started_from`]).
@@ -691,6 +723,163 @@ pub fn children(ctx: &Ctx) -> Result<Vec<Entry>> {
         ));
     };
     Ok(crate::session::started_from(ctx, &id))
+}
+
+/// What `down` says of a worktree it would remove: where it is, and what's
+/// lost or kept. A line each, indented, as the CLI prints them and the TUI
+/// shows them.
+pub fn worktree_lines(
+    repo: &str,
+    worktree: &Path,
+    branch: &str,
+    dirty: &[String],
+    unpushed: &[String],
+    base: &str,
+) -> Vec<String> {
+    let mut l = vec![
+        format!("  repo:     {repo}"),
+        format!("  worktree: {}", worktree.display()),
+        format!("  branch:   {branch}   (KEPT — not deleted)"),
+    ];
+    if !dirty.is_empty() {
+        l.push(String::new());
+        l.push("  !!  UNCOMMITTED / untracked changes — these will be LOST:".into());
+        l.extend(dirty.iter().map(|d| format!("        {d}")));
+    }
+    if !unpushed.is_empty() {
+        l.push(String::new());
+        l.push(format!(
+            "  *   commits not on {base} (preserved on branch '{branch}'):"
+        ));
+        l.extend(unpushed.iter().map(|u| format!("        {u}")));
+    }
+    l
+}
+
+/// A plan's notes, a line each, indented.
+pub fn note_lines(notes: &[Note]) -> Vec<String> {
+    notes
+        .iter()
+        .map(|n| {
+            let (Note::Info(t) | Note::Detail(t) | Note::Warn(t)) = n;
+            format!("  {t}")
+        })
+        .collect()
+}
+
+/// What happens to another session, as `down NAME` and `--children` say
+/// it (their dry run), a line each, indented.
+pub fn describe(o: &Other, plan: &Plan) -> Vec<String> {
+    let mut l = Vec::new();
+    match &o.found {
+        Found::Worktree {
+            repo,
+            worktree,
+            branch,
+            dirty,
+            unpushed,
+            base,
+        } => {
+            l.extend(worktree_lines(
+                repo, worktree, branch, dirty, unpushed, base,
+            ));
+            l.push(String::new());
+        }
+        Found::InPlace { dir, .. } => l.push(format!(
+            "  leave {} exactly as it is (not a yo worktree to remove)",
+            dir.display()
+        )),
+    }
+    if let Some(k) = plan.actions.iter().find_map(|a| match a {
+        Action::DropRecord(k) => Some(k),
+        _ => None,
+    }) {
+        l.push(format!("  forget it in yo's session ledger ({})", k.0));
+    }
+    let quit = plan.actions.iter().find_map(|a| match a {
+        Action::QuitSession {
+            harness, pid, keys, ..
+        } => Some((harness, pid, &keys.line)),
+        _ => None,
+    });
+    if let Some((harness, pid, line)) = quit {
+        let how = match o.activity {
+            Activity::Idle => "idle",
+            Activity::Busy => "STILL WORKING",
+            _ => "yo can't tell whether it's still working",
+        };
+        l.push(format!(
+            "  quit its {harness} session (pid {pid}) with {line}, typed into its tab ({how})"
+        ));
+    } else if let Some((harness, pid)) = plan.actions.iter().find_map(|a| match a {
+        Action::EndSession { harness, pid, .. } => Some((harness, pid)),
+        _ => None,
+    }) {
+        let how = match o.activity {
+            Activity::Idle => "idle",
+            Activity::Busy => "STILL WORKING",
+            _ => "running; yo can't tell whether it's still working",
+        };
+        l.push(format!("  end its {harness} session (pid {pid}), {how}"));
+        if let Some(why) = &o.cant_quit {
+            l.push(format!("    (yo can't quit it gently instead: {why})"));
+        }
+    } else if o.activity == Activity::Unknown && !o.shared {
+        l.push("  (it may still be running: no session id recorded yet, so yo can't tell)".into());
+    }
+    l.push(match &o.tab {
+        OtherTab::Close(t) => format!("  close its iTerm2 tab ({t})"),
+        OtherTab::NoneRecorded => "  (no tab recorded for it: none to close)".into(),
+        OtherTab::NotOpen => "  (its tab is already closed)".into(),
+        OtherTab::Unconfirmed(t) => format!(
+            "  leave tab {t} open: it no longer shows this session's title or terminal (close it by hand if it's this one's)"
+        ),
+        OtherTab::CantTell => "  leave its tab as it is: yo can't see iTerm2's tabs (close it by hand if it's open)".into(),
+    });
+    l.extend(note_lines(&plan.notes));
+    l
+}
+
+/// What `down --children` would do (`dry`) or is about to do: each child
+/// to tear down, [`describe`]d under its heading, then those skipped.
+pub fn children_lines(c: &Children, dry: bool) -> Vec<String> {
+    let mut l = Vec::new();
+    for (other, plan) in &c.go {
+        l.push(if dry {
+            format!("Tearing down {} would:", other.name)
+        } else {
+            format!("To tear down {}:", other.name)
+        });
+        l.extend(describe(other, plan));
+        l.push(String::new());
+    }
+    l.extend(skipped_lines(&c.skipped));
+    l
+}
+
+/// The children `--children` leaves alone, and why, under `Skipped:`;
+/// nothing when there are none.
+pub fn skipped_lines(skipped: &[Skipped]) -> Vec<String> {
+    if skipped.is_empty() {
+        return Vec::new();
+    }
+    let mut l = vec!["Skipped:".to_string()];
+    for Skipped { name, why } in skipped {
+        match why {
+            Skip::Working(None) => l.push(format!("  {name}: may still be working")),
+            Skip::Working(Some(why)) => l.push(format!(
+                "  {name}: may still be working, and yo can't quit it: {why}"
+            )),
+            Skip::Uncommitted(files) => {
+                l.push(format!(
+                    "  {name}: uncommitted changes (--discard to lose them):"
+                ));
+                l.extend(files.iter().map(|f| format!("        {f}")));
+            }
+            Skip::Refused(m) => l.push(format!("  {name}: {}", m.replace('\n', "\n  "))),
+        }
+    }
+    l
 }
 
 #[cfg(test)]

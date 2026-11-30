@@ -1,8 +1,14 @@
 //! The yo API: its trait and types, shared by the daemon and its clients.
 //!
-//! Minimal, shaped by what `yo tui` calls: a look at the sessions, and
-//! bringing one's tab to the front. Its implementations are `yo-local` (in
-//! process, over yo-core) and, once the daemon exists, `yo-client`.
+//! Minimal, shaped by what `yo tui` calls: a look at the sessions, bringing
+//! one's tab to the front, sending one a message, resuming one, tearing
+//! one down (or those it started), and sweeping worktrees. Its
+//! implementations are `yo-local` (in process, over yo-core) and, once the
+//! daemon exists, `yo-client`.
+//!
+//! What changes anything is asked for in two calls where a person should
+//! see it first: a preview, then the change, which plans again rather than
+//! trusting the preview, so what's refused then is refused still.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +21,32 @@ pub trait Api: Send {
 
     /// Brings a running session's tab to the front, by its key.
     fn focus(&mut self, key: &str) -> Result<Done, Error>;
+
+    /// Sends `text` to a session, as `yo NAME 'text'` does: typed into its
+    /// tab if it's running, else it's resumed with `text` as its next
+    /// prompt.
+    fn send(&mut self, key: &str, text: &str) -> Result<Done, Error>;
+
+    /// Reopens a session that isn't running, as `yo resume NAME` does,
+    /// refusing what that refuses.
+    fn resume(&mut self, key: &str) -> Result<Done, Error>;
+
+    /// What [`Api::down`] would do, as `yo down NAME --dry-run` (or
+    /// `--children`) says it. Planned as `--yes` plans it, since the
+    /// person's yes comes before it runs: a session still working, or
+    /// uncommitted work, is refused (an error), and children like those are
+    /// skipped.
+    fn down_preview(&mut self, down: &Down) -> Result<Preview, Error>;
+
+    /// Tears down what [`Api::down_preview`] showed, planned again first.
+    fn down(&mut self, down: &Down) -> Result<Done, Error>;
+
+    /// Every repo's worktrees, as `yo sweep` classifies them.
+    fn sweep_preview(&mut self) -> Result<Sweep, Error>;
+
+    /// Removes these worktrees (by [`Worktree::path`]), each classified
+    /// again first: one that's [`Verdict::Keep`] by now is left.
+    fn sweep(&mut self, paths: &[String]) -> Result<Done, Error>;
 }
 
 /// What went wrong, in words for a person.
@@ -120,4 +152,77 @@ pub struct Pr {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Done {
     pub notes: Vec<String>,
+}
+
+/// What to tear down.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Down {
+    /// The session, by its key.
+    pub key: String,
+    /// The sessions it started, rather than it.
+    pub children: bool,
+    /// With `children`: only these (by key), those the preview said it
+    /// would tear down ([`Preview::keys`]), so one it skipped, or one
+    /// started since, isn't torn down unseen. `None`: every one that can be.
+    pub only: Option<Vec<String>>,
+}
+
+/// What a change would do, in lines for a person.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    pub lines: Vec<String>,
+    /// Whether there's anything to do: `false` when it would do nothing
+    /// (every child skipped, say), and the lines say why.
+    pub go: bool,
+    /// The sessions it would tear down, by key: for [`Down::only`].
+    pub keys: Vec<String>,
+}
+
+/// Every repo's worktrees, as `yo sweep` lists them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sweep {
+    /// By repo, then by verdict.
+    pub rows: Vec<Worktree>,
+    /// What sweep said besides (a repo whose PRs it couldn't list, or
+    /// with no clone).
+    pub notes: Vec<String>,
+}
+
+/// One worktree, as sweep classified it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktree {
+    pub repo: String,
+    pub path: String,
+    /// `None` when detached.
+    pub branch: Option<String>,
+    pub verdict: Verdict,
+    /// Why, as `yo sweep` says it.
+    pub why: String,
+}
+
+/// What sweep makes of a worktree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    /// Its work landed: `yo sweep --apply` removes it.
+    Dead,
+    /// Unmerged work: `--include-stale`.
+    Stale,
+    /// A session `resume-all` would bring back: `--include-suspended`.
+    Suspended,
+    /// Never removed.
+    Keep,
+}
+
+impl Verdict {
+    /// As `yo sweep` says it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Dead => "DEAD",
+            Verdict::Stale => "STALE",
+            Verdict::Suspended => "SUSP",
+            Verdict::Keep => "KEEP",
+        }
+    }
 }

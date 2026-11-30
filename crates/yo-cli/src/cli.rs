@@ -41,8 +41,8 @@ pub enum Command {
     /// first.
     #[command(visible_alias = "ls")]
     Sessions(Sessions),
-    /// The sessions, live, to move through and look into: Enter brings a
-    /// session's tab to the front.
+    /// The sessions, live, to move through and act on: focus, message,
+    /// resume, tear down, sweep.
     Tui,
     /// Reopen a session (no query: list them).
     Resume(Resume),

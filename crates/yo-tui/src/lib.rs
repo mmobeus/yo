@@ -68,15 +68,28 @@ fn serve(
 ) {
     let mut filter = Filter::default();
     loop {
-        match asked.recv_timeout(every) {
-            Ok(Request::Look(f)) => filter = f,
-            Ok(Request::Focus(key)) => {
-                if answer.send(Reply::Focused(api.focus(&key))).is_err() {
-                    return;
-                }
+        let reply = match asked.recv_timeout(every) {
+            Ok(Request::Look(f)) => {
+                filter = f;
+                None
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Request::Focus(key)) => Some(Reply::Done(api.focus(&key))),
+            Ok(Request::Send(key, text)) => Some(Reply::Done(api.send(&key, &text))),
+            Ok(Request::Resume(key)) => Some(Reply::Done(api.resume(&key))),
+            Ok(Request::DownPreview(d)) => {
+                let p = api.down_preview(&d);
+                Some(Reply::DownPreview(d, p))
+            }
+            Ok(Request::Down(d)) => Some(Reply::Done(api.down(&d))),
+            Ok(Request::SweepPreview) => Some(Reply::SweepPreview(api.sweep_preview())),
+            Ok(Request::Sweep(paths)) => Some(Reply::Done(api.sweep(&paths))),
+            Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if let Some(r) = reply
+            && answer.send(r).is_err()
+        {
+            return;
         }
         if answer.send(Reply::Listing(api.sessions(&filter))).is_err() {
             return;

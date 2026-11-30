@@ -19,7 +19,7 @@
 | after 1 | distribution: Homebrew, and `yo setup` replacing `install.sh` | done (#34; PRs #36, #37, and mmobeus/homebrew-tap#1): `yo setup` installs the `claude/` files from copies built into yo (or links them, `--link`), and `install.sh` is retired; a `v*` tag releases both macOS binaries as the tag's version and dispatches to the tap (`cargo xtask release`; from #43 the tag is the version, with `release/X.Y` hotfix branches on demand); `brew install mmobeus/tap/yo` installs them, from v0.1.0 |
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
-| 4 | `yo tui` | in progress (#119): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). Steps 2 (act on a session, #121) and 3 (start one, #122) not started |
+| 4 | `yo tui` | in progress (#119): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. Step 3 (start one, #122) not started |
 | 5 | the daemon, ACP runner and relay | not started |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
@@ -231,11 +231,16 @@ Wails was considered and rejected.
   its own: two would have to be released, found and kept at the same
   version. `yo-tui` is a library, so a split stays cheap if that changes.
 
-As built in phase 4, step 1 (#120), the yo API is what the TUI calls, and
-grows with it:
+As built in phase 4, steps 1 and 2 (#120, #121), the yo API is what the
+TUI calls, and grows with it:
 
 - **`yo-proto`** holds `Api` (`sessions(&Filter) -> Listing`, `focus(key)
-  -> Done`) and its serde types. A `Session` is a row of `yo sessions` with
+  -> Done`; from step 2, `send(key, text)`, `resume(key)`,
+  `down_preview(&Down) -> Preview` and `down(&Down)`, `sweep_preview() ->
+  Sweep` and `sweep(paths)`) and its serde types. A change a person should
+  see first is two calls, a preview and the change, and the change plans
+  again rather than trusting the preview, so what's refused by then is
+  refused still. A `Session` is a row of `yo sessions` with
   what the detail pane shows, its state words (`needs you: permission`)
   already said by yo-core, so every view says them the same way. A
   `Listing` carries the repos and harnesses among all the records, for
@@ -244,12 +249,28 @@ grows with it:
 - **`yo-local`** holds one `status::Lister`, the context and the runner
   `yo-cli` chose (so `YO_DRY_LAUNCH` holds), and maps the core's rows to the
   API's. `focus` goes through `reach::plan_focus_key`, the same plan
-  `yo NAME` runs for a running session, and returns its notes.
+  `yo NAME` runs for a running session, and returns its notes. Each
+  action runs the plan its command runs: `send` is `yo NAME 'text'`'s
+  `plan_reach`; `resume` refuses what `yo resume` does
+  (`reach::check_resume`, moved out of yo-cli for it); `down` is
+  `plan_down_named`, or for the children `plan_down_children_of` the
+  selected session, planned as `--yes` plans them (the person's yes was
+  the preview's), and only those the preview listed (`Down::only`, from
+  `Preview::keys`); the preview is `down::describe` and
+  `down::children_lines`, the words `yo down --dry-run` prints, moved into
+  yo-core so both say the same;
+  `sweep` is `plan_sweep` with `SweepOpts::only`, the checked paths, each
+  classified again. A question a plan would ask at a terminal (Codex's
+  trust) is answered no: nobody can be asked from inside the TUI's
+  screen.
 - **`yo-tui`** sees only the trait: `yo-cli` builds a `yo_local::Local`
   and hands it over. The API runs on a thread of its own, so keys never wait
   for a look (asking gh for PRs takes a second); the TUI asks it to look
-  again with a new filter, or to focus, and it looks again every 2 seconds
-  on its own. `cargo xtask arch` holds the TUI to `yo-proto`.
+  again with a new filter, or to act, and it looks again after each and
+  every 2 seconds on its own. Its modes (the list, a message being typed,
+  a teardown's preview, sweep's checkboxes) are only what's on screen;
+  whether an action is allowed is the API's to say. `cargo xtask arch`
+  holds the TUI to `yo-proto`.
 
 ## Crates
 
@@ -1313,7 +1334,12 @@ This replaces the phase list in #9. Each phase is useful on its own.
    PRs or briefs, so the TUI is still yo's to build, and its rows come from
    what yo reads already. One for step 2: `codex queue --thread ID
    --message TEXT` queues a message for a Codex session without typing into
-   its tab.
+   its tab. Tried in step 2 on a yo session (`--no-daemon`), it does reach
+   the running TUI: the turn starts within a second (`turn_trigger:
+   "queue"` in the rollout). Step 2 still types, as `yo NAME 'text'` does,
+   so a message reaches Claude and Codex the same way and its tab comes
+   forward where the answer shows; sending without focusing (`codex
+   queue`, and for Claude whatever the daemon gives) is a follow-up.
 5. **The daemon, the ACP runner and the relay:** background sessions for
    Claude and Codex, opening them in a tab to take over, the relay and its
    inbox. `yo-client` lands here, and the TUI uses it when a daemon is

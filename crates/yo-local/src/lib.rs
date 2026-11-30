@@ -1,29 +1,113 @@
 //! The yo API in process, over yo-core: what `yo tui` uses with no daemon.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use yo_core::Ctx;
-use yo_core::plan::{Action, Note, Report, execute};
-use yo_core::reach::plan_focus_key;
+use yo_core::down::{
+    Children, DownOpts, Found, Skip, Skipped, children_lines, describe, plan_down_children_of,
+    plan_down_named,
+};
+use yo_core::ledger::{Entry, state_of};
+use yo_core::plan::{Action, Note, Plan, Report, execute};
+use yo_core::reach::{
+    ResumeOpts, check_resume, ensure_guest, entry, plan_focus_key, plan_reach, plan_resume,
+};
 use yo_core::runner::{LaunchSpec, Launched, Runner};
 use yo_core::status::{self, Lister, SessionStatus, Status, Want};
-use yo_proto::{Api, Done, Error, Filter, Listing, Pr, Session, State};
+use yo_core::sweep::{self, SweepOpts, plan_sweep};
+use yo_proto::{
+    Api, Done, Down, Error, Filter, Listing, Pr, Preview, Session, State, Sweep, Verdict, Worktree,
+};
 
 /// The yo API over this machine's ledger, harnesses and runner.
 pub struct Local {
     ctx: Ctx,
     runner: Box<dyn Runner + Send>,
     lister: Lister,
+    /// Where it was started: sweep never removes the worktree it's in.
+    cwd: PathBuf,
 }
 
 impl Local {
-    pub fn new(ctx: Ctx, runner: Box<dyn Runner + Send>) -> Local {
+    pub fn new(ctx: Ctx, runner: Box<dyn Runner + Send>, cwd: PathBuf) -> Local {
         Local {
             ctx,
             runner,
             lister: Lister::new(),
+            cwd,
         }
     }
+
+    /// `plan`, run, and what it said.
+    fn run(&self, plan: &Plan) -> Result<Vec<String>, Error> {
+        let mut notes = Notes::default();
+        execute(&self.ctx, plan, &*self.runner, &mut notes).map_err(err)?;
+        Ok(notes.0)
+    }
+
+    /// The session `key` names, with its guest repo registered again if
+    /// that's gone (as `yo NAME` and `yo resume` do), and what that said.
+    fn reachable(&mut self, key: &str) -> Result<(Entry, Vec<String>), Error> {
+        let e = entry(&self.ctx, key).map_err(err)?;
+        let notes = ensure_guest(&mut self.ctx, &e).map_err(err)?;
+        Ok((e, notes.iter().map(words).collect()))
+    }
+
+    /// `yo down NAME --yes`'s plan, before anything's asked.
+    fn plan_down(&self, d: &Down) -> Result<Planned, Error> {
+        let e = entry(&self.ctx, &d.key).map_err(err)?;
+        let name = name(&e);
+        if d.children {
+            // A name or an id: whichever it goes by.
+            let who = e
+                .record
+                .name
+                .clone()
+                .or_else(|| e.record.id().map(str::to_string))
+                .unwrap_or_else(|| e.key.0.clone());
+            let c = plan_down_children_of(&self.ctx, &*self.runner, &who, YES).map_err(err)?;
+            Ok(Planned::Children(name, c))
+        } else {
+            let (other, plan) = plan_down_named(&self.ctx, &*self.runner, &e, YES).map_err(err)?;
+            Ok(Planned::One(Box::new(other), plan))
+        }
+    }
+
+    /// Records live sessions the ledger hasn't, so one yo didn't start
+    /// holds its worktree through the ledger too (as `yo sweep` does).
+    fn sync(&self) {
+        let _ = self
+            .ctx
+            .ledger()
+            .sync(&self.ctx.sync_clones(), &self.ctx.live());
+    }
+}
+
+/// How the yo API plans a teardown: as `--yes` does, since the person has
+/// said yes to the preview already, so what `--yes` refuses is refused
+/// here too. Uncommitted work is never lost from here.
+const YES: DownOpts = DownOpts {
+    yes: true,
+    discard: false,
+};
+
+enum Planned {
+    One(Box<yo_core::down::Other>, Plan),
+    Children(String, Children),
+}
+
+fn err(e: yo_core::Error) -> Error {
+    Error(e.to_string())
+}
+
+fn words(n: &Note) -> String {
+    let (Note::Info(s) | Note::Detail(s) | Note::Warn(s)) = n;
+    s.clone()
+}
+
+fn name(e: &Entry) -> String {
+    e.record.name.clone().unwrap_or_else(|| e.key.0.clone())
 }
 
 impl Api for Local {
@@ -59,10 +143,193 @@ impl Api for Local {
     }
 
     fn focus(&mut self, key: &str) -> Result<Done, Error> {
-        let plan = plan_focus_key(&self.ctx, key).map_err(|e| Error(e.to_string()))?;
-        let mut notes = Notes::default();
-        execute(&self.ctx, &plan, &*self.runner, &mut notes).map_err(|e| Error(e.to_string()))?;
-        Ok(Done { notes: notes.0 })
+        let plan = plan_focus_key(&self.ctx, key).map_err(err)?;
+        Ok(Done {
+            notes: self.run(&plan)?,
+        })
+    }
+
+    fn send(&mut self, key: &str, text: &str) -> Result<Done, Error> {
+        if text.trim().is_empty() {
+            return Err(Error("nothing to send".into()));
+        }
+        let (e, mut notes) = self.reachable(key)?;
+        let st = state_of(&e.record, &self.ctx.live());
+        let o = ResumeOpts {
+            message: Some(text.to_string()),
+            ..ResumeOpts::default()
+        };
+        let plan = plan_reach(&self.ctx, &e, st, &name(&e), &o).map_err(err)?;
+        notes.extend(self.run(&plan)?);
+        Ok(Done { notes })
+    }
+
+    fn resume(&mut self, key: &str) -> Result<Done, Error> {
+        let e = entry(&self.ctx, key).map_err(err)?;
+        let live = self.ctx.live();
+        let shown = || (!live.is_empty()).then(|| self.runner.tabs(&*self.ctx.sys))?;
+        check_resume(&self.ctx, &e, &live, shown).map_err(err)?;
+        let (e, mut notes) = self.reachable(key)?;
+        let plan = plan_resume(&self.ctx, &e, &ResumeOpts::default()).map_err(err)?;
+        notes.extend(self.run(&plan)?);
+        Ok(Done { notes })
+    }
+
+    fn down_preview(&mut self, d: &Down) -> Result<Preview, Error> {
+        match self.plan_down(d)? {
+            Planned::One(other, plan) => {
+                let mut lines = vec![format!("Tearing down {} would:", other.name)];
+                lines.extend(describe(&other, &plan));
+                Ok(Preview {
+                    lines,
+                    go: true,
+                    keys: vec![other.key.0.clone()],
+                })
+            }
+            Planned::Children(name, c) => {
+                if c.go.is_empty() && c.skipped.is_empty() {
+                    return Ok(Preview {
+                        lines: vec![format!(
+                            "no sessions in the ledger were started from {name}."
+                        )],
+                        go: false,
+                        keys: Vec::new(),
+                    });
+                }
+                let mut lines = children_lines(&c, true);
+                while lines.last().is_some_and(String::is_empty) {
+                    lines.pop();
+                }
+                if c.go.is_empty() {
+                    lines.push("nothing to tear down.".into());
+                }
+                Ok(Preview {
+                    lines,
+                    go: !c.go.is_empty(),
+                    keys: c.go.iter().map(|(o, _)| o.key.0.clone()).collect(),
+                })
+            }
+        }
+    }
+
+    fn down(&mut self, d: &Down) -> Result<Done, Error> {
+        match self.plan_down(d)? {
+            Planned::One(other, plan) => {
+                let mut notes = self.run(&plan)?;
+                if let Found::Worktree { branch, .. } = &other.found {
+                    notes.push(format!("worktree removed; branch '{branch}' kept."));
+                }
+                notes.push(format!("{} torn down.", other.name));
+                Ok(Done { notes })
+            }
+            Planned::Children(name, Children { go, mut skipped }) => {
+                // Only those the preview showed; a child it didn't is left,
+                // and said so.
+                let (go, unseen): (Vec<_>, Vec<_>) = go
+                    .into_iter()
+                    .partition(|(o, _)| d.only.as_ref().is_none_or(|keys| keys.contains(&o.key.0)));
+                skipped.extend(unseen.into_iter().map(|(o, _)| Skipped {
+                    name: o.name,
+                    why: Skip::Refused("not in the preview".into()),
+                }));
+                if go.is_empty() {
+                    return Err(Error(format!(
+                        "nothing to tear down among {name}'s sessions"
+                    )));
+                }
+                // One that fails doesn't stop the rest.
+                let (mut done, mut failed, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+                for (other, plan) in &go {
+                    match self.run(plan) {
+                        Ok(n) => {
+                            notes.extend(n);
+                            done.push(other.name.clone());
+                        }
+                        Err(e) => failed.push(format!("{} ({e})", other.name)),
+                    }
+                }
+                if !done.is_empty() {
+                    notes.push(format!("torn down: {}.", done.join(", ")));
+                }
+                if !failed.is_empty() {
+                    notes.push(format!("not torn down: {}.", failed.join(", ")));
+                }
+                let left: Vec<&str> = skipped.iter().map(|s| s.name.as_str()).collect();
+                if !left.is_empty() {
+                    notes.push(format!("skipped: {}.", left.join(", ")));
+                }
+                Ok(Done { notes })
+            }
+        }
+    }
+
+    fn sweep_preview(&mut self) -> Result<Sweep, Error> {
+        self.sync();
+        // Every verdict, for the person to choose among; nothing's removed.
+        let o = SweepOpts {
+            include_stale: true,
+            include_suspended: true,
+            ..SweepOpts::default()
+        };
+        let (reports, notes, _) = plan_sweep(&self.ctx, &self.cwd, &o).map_err(err)?;
+        let mut out = Sweep {
+            rows: Vec::new(),
+            notes: notes.iter().map(words).collect(),
+        };
+        for r in reports {
+            if r.missing {
+                let at = self
+                    .ctx
+                    .registry
+                    .repo(&r.key)
+                    .map(|x| x.path.display().to_string());
+                out.notes.push(format!(
+                    "{}: no clone at {} — skipped",
+                    r.key,
+                    at.unwrap_or_default()
+                ));
+                continue;
+            }
+            out.rows.extend(r.rows.into_iter().map(|row| Worktree {
+                repo: r.key.clone(),
+                path: row.worktree.path.display().to_string(),
+                branch: row.worktree.branch.filter(|_| !row.worktree.detached),
+                verdict: match row.verdict {
+                    sweep::Verdict::Dead => Verdict::Dead,
+                    sweep::Verdict::Stale => Verdict::Stale,
+                    sweep::Verdict::Suspended => Verdict::Suspended,
+                    sweep::Verdict::Keep => Verdict::Keep,
+                },
+                why: row.why,
+            }));
+        }
+        Ok(out)
+    }
+
+    fn sweep(&mut self, paths: &[String]) -> Result<Done, Error> {
+        if paths.is_empty() {
+            return Err(Error("no worktrees chosen".into()));
+        }
+        self.sync();
+        let o = SweepOpts {
+            only: Some(paths.iter().map(PathBuf::from).collect()),
+            ..SweepOpts::default()
+        };
+        let (_, _, plan) = plan_sweep(&self.ctx, &self.cwd, &o).map_err(err)?;
+        let going = plan
+            .actions
+            .iter()
+            .filter(|a| matches!(a, Action::SweepWorktree { .. }))
+            .count();
+        let mut notes = self.run(&plan)?;
+        if going < paths.len() {
+            notes.push(format!(
+                "{} of {} chosen kept: no longer removable",
+                paths.len() - going,
+                paths.len()
+            ));
+        }
+        Ok(Done { notes })
     }
 }
 
@@ -72,8 +339,7 @@ struct Notes(Vec<String>);
 
 impl Report for Notes {
     fn note(&mut self, note: &Note) {
-        let (Note::Info(s) | Note::Detail(s) | Note::Warn(s)) = note;
-        self.0.push(s.clone());
+        self.0.push(words(note));
     }
     fn doing(&mut self, _: &Action) {}
     fn launched(&mut self, _: &LaunchSpec, _: &Launched) {}

@@ -119,7 +119,11 @@ fn go(
                 return Err("yo tui needs a terminal".into());
             }
             let runner = runner(&ctx);
-            yo_tui::run(Box::new(yo_local::Local::new(ctx, runner)))?;
+            yo_tui::run(Box::new(yo_local::Local::new(
+                ctx,
+                runner,
+                cwd.to_path_buf(),
+            )))?;
             return Ok(0);
         }
         Some(Command::Sessions(s)) if s.watch => {

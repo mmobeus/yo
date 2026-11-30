@@ -291,6 +291,30 @@ fn applying_removes_only_what_was_planned_and_never_forces() {
 }
 
 #[test]
+fn only_the_chosen_worktrees_and_never_one_kept() {
+    let t = setup();
+    let cwd = t.wt("cwd").join("deep");
+    let only = |names: &[&str]| SweepOpts {
+        only: Some(names.iter().map(|n| t.wt(n)).collect()),
+        ..SweepOpts::default()
+    };
+    // Stale and suspended ones too, without their flags, once chosen; a
+    // dead one not chosen stays.
+    let (_, _, plan) = plan_sweep(&t.ctx, &cwd, &only(&["work", "held", "landed"])).unwrap();
+    assert_eq!(swept(&plan), ["held", "landed", "work"]);
+    // Chosen, but kept now: dirty, a live session's, an agent's home, the
+    // current directory.
+    let (_, _, plan) = plan_sweep(&t.ctx, &cwd, &only(&["dirty", "live", "home", "cwd"])).unwrap();
+    assert_eq!(swept(&plan), Vec::<String>::new());
+    assert!(
+        !plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::PruneWorktrees { .. }))
+    );
+}
+
+#[test]
 fn unknown_repos_are_refused() {
     let t = setup();
     let r = plan_sweep(

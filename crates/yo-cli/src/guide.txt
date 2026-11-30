@@ -257,9 +257,12 @@ Usage:
   yo tui               The same list, live, to move through (j/k, arrows),
                        with a pane for the selected session (brief, last
                        prompt and tool, branch and PR, cost and context).
-                       Enter brings its tab to the front; ! shows only those
-                       that need you, r and h one repo or harness at a time;
-                       q quits.
+                       Enter brings its tab to the front; m sends it a
+                       message, u resumes it, d tears it down and D the
+                       sessions it started (shown first, y to go ahead, and
+                       refusing what yo down --yes refuses); S sweeps the
+                       worktrees you check; ! shows only those that need you,
+                       r and h one repo or harness at a time; q quits.
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,
