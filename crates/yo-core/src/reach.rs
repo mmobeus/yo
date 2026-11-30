@@ -103,18 +103,54 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
 /// Enter): only one that's running, since reaching a stopped one would
 /// resume it.
 pub fn plan_focus_key(ctx: &Ctx, key: &str) -> Result<Plan> {
-    let e = ctx
-        .ledger()
-        .all()
-        .into_iter()
-        .find(|e| e.key.0 == key)
-        .ok_or_else(|| Error::Refused(format!("no session '{key}' in the ledger")))?;
+    let e = entry(ctx, key)?;
     let label = e.record.name.clone().unwrap_or_else(|| key.to_string());
     match state_of(&e.record, &ctx.live()) {
         st @ State::Running { .. } => plan_reach(ctx, &e, st, &label, &ResumeOpts::default()),
         _ => Err(Error::Refused(format!(
             "{label} isn't running (yo resume {label} reopens it)"
         ))),
+    }
+}
+
+/// The ledger session `key` names exactly (the yo API's keys).
+pub fn entry(ctx: &Ctx, key: &str) -> Result<Entry> {
+    ctx.ledger()
+        .all()
+        .into_iter()
+        .find(|e| e.key.0 == key)
+        .ok_or_else(|| Error::Refused(format!("no session '{key}' in the ledger")))
+}
+
+/// Why `yo resume` won't reopen `e`, if it won't: it's running (with its
+/// tab or without), its directory is gone, or it has no id. `shown` (what
+/// the runner shows) is asked only for a running one.
+pub fn check_resume(
+    ctx: &Ctx,
+    e: &Entry,
+    live: &[LiveSession],
+    shown: impl FnOnce() -> Option<Tabs>,
+) -> Result<()> {
+    let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
+    match state_of(&e.record, live) {
+        State::Running { pid } => {
+            if tabless(ctx, &e.record, live, shown().as_ref()).is_some() {
+                return Err(Error::Refused(format!(
+                    "{name} is still running (pid {pid}), but its tab was closed; end it with kill -HUP {pid}, then yo resume {name}"
+                )));
+            }
+            Err(Error::Refused(format!(
+                "{name} is already running (pid {pid})"
+            )))
+        }
+        State::Gone => Err(Error::Refused(format!(
+            "{name}'s directory is gone: {}",
+            e.record.worktree.display()
+        ))),
+        State::NoId => Err(Error::Refused(format!(
+            "{name} has no recorded session id to resume"
+        ))),
+        State::Ready | State::Ended => Ok(()),
     }
 }
 

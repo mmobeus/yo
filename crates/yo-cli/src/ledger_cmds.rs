@@ -7,7 +7,7 @@ use yo_core::Ctx;
 use yo_core::git;
 use yo_core::ledger::{Entry, State, state_of};
 use yo_core::plan::execute;
-use yo_core::reach::{ResumeOpts, await_tabless, ensure_guest, plan_resume, tabless};
+use yo_core::reach::{ResumeOpts, await_tabless, check_resume, ensure_guest, plan_resume, tabless};
 use yo_core::runner::iterm::Iterm;
 use yo_core::session::{self, Found, classify};
 use yo_core::status::Lister;
@@ -76,28 +76,8 @@ pub fn resume(ctx: &mut Ctx, r: &Resume, cwd: &Path, out: &mut dyn Write) -> Res
             session::record(ctx, &id, &dir, &harness, None, false)?
         }
     };
-    let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
     let live = ctx.live();
-    match state_of(&e.record, &live) {
-        State::Running { pid } => {
-            if tabless(ctx, &e.record, &live, shown(ctx, &live).as_ref()).is_some() {
-                return Err(format!(
-                    "{name} is still running (pid {pid}), but its tab was closed; end it with kill -HUP {pid}, then yo resume {name}"
-                )
-                .into());
-            }
-            return Err(format!("{name} is already running (pid {pid})").into());
-        }
-        State::Gone => {
-            return Err(format!(
-                "{name}'s directory is gone: {}",
-                e.record.worktree.display()
-            )
-            .into());
-        }
-        State::NoId => return Err(format!("{name} has no recorded session id to resume").into()),
-        State::Ready | State::Ended => {}
-    }
+    check_resume(ctx, &e, &live, || shown(ctx, &live))?;
     say(out, &ensure_guest(ctx, &e)?);
     let plan = plan_resume(
         ctx,

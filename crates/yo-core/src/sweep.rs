@@ -48,6 +48,11 @@ pub struct SweepOpts {
     pub include_suspended: bool,
     /// Only these repos (empty: all).
     pub repos: Vec<String>,
+    /// Only these worktrees, by path, each removed if its verdict now
+    /// isn't [`Verdict::Keep`], whatever the include flags say (`yo tui`'s
+    /// checked rows). Classified afresh, so one a session took up since it
+    /// was checked is kept.
+    pub only: Option<Vec<PathBuf>>,
 }
 
 /// One worktree, as `git worktree list --porcelain` gives it.
@@ -289,11 +294,12 @@ pub fn plan_sweep(
             .collect();
         let mut any = false;
         for row in &rows {
-            let take = match row.verdict {
-                Verdict::Dead => true,
-                Verdict::Stale => o.include_stale,
-                Verdict::Suspended => o.include_suspended,
-                Verdict::Keep => false,
+            let take = match (&o.only, row.verdict) {
+                (_, Verdict::Keep) => false,
+                (Some(only), _) => only.contains(&row.worktree.path),
+                (None, Verdict::Dead) => true,
+                (None, Verdict::Stale) => o.include_stale,
+                (None, Verdict::Suspended) => o.include_suspended,
             };
             if take {
                 any = true;

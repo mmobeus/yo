@@ -5,8 +5,8 @@ use std::path::Path;
 
 use yo_core::Ctx;
 use yo_core::down::{
-    Activity, Children, DownOpts, Found, Other, OtherTab, Skip, Skipped, plan_down,
-    plan_down_children, plan_down_named,
+    Children, DownOpts, Found, describe, note_lines, plan_down, plan_down_children,
+    plan_down_named, skipped_lines, worktree_lines,
 };
 use yo_core::plan::{Action, Note, Plan, Report, execute};
 use yo_core::runner::{LaunchSpec, Launched};
@@ -19,11 +19,10 @@ use crate::run::runner;
 
 type Res = Result<i32, Box<dyn std::error::Error>>;
 
-/// What planning found, under the summary (so a dry run shows it too).
-fn say_notes(out: &mut dyn Write, notes: &[Note]) -> std::io::Result<()> {
-    for n in notes {
-        let (Note::Info(t) | Note::Detail(t) | Note::Warn(t)) = n;
-        writeln!(out, "  {t}")?;
+/// Lines from the core's wording, each on its own line.
+fn say(out: &mut dyn Write, lines: &[String]) -> std::io::Result<()> {
+    for l in lines {
+        writeln!(out, "{l}")?;
     }
     Ok(())
 }
@@ -34,40 +33,6 @@ fn confirm(ctx: &Ctx, out: &mut dyn Write, q: &str) -> bool {
     let _ = out.flush();
     let ans = ctx.sys.read_answer().unwrap_or_default();
     matches!(ans.trim(), "y" | "Y" | "yes" | "YES")
-}
-
-/// A worktree `down` would remove: where it is, and what's lost or kept.
-fn say_worktree(
-    out: &mut dyn Write,
-    repo: &str,
-    worktree: &Path,
-    branch: &str,
-    dirty: &[String],
-    unpushed: &[String],
-    base: &str,
-) -> std::io::Result<()> {
-    writeln!(out, "  repo:     {repo}")?;
-    writeln!(out, "  worktree: {}", worktree.display())?;
-    writeln!(out, "  branch:   {branch}   (KEPT — not deleted)")?;
-    if !dirty.is_empty() {
-        writeln!(
-            out,
-            "\n  !!  UNCOMMITTED / untracked changes — these will be LOST:"
-        )?;
-        for l in dirty {
-            writeln!(out, "        {l}")?;
-        }
-    }
-    if !unpushed.is_empty() {
-        writeln!(
-            out,
-            "\n  *   commits not on {base} (preserved on branch '{branch}'):"
-        )?;
-        for l in unpushed {
-            writeln!(out, "        {l}")?;
-        }
-    }
-    Ok(())
 }
 
 pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
@@ -132,7 +97,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
                 )?,
             }
             writeln!(out, "{tab}")?;
-            say_notes(out, &plan.notes)?;
+            say(out, &note_lines(&plan.notes))?;
             let q = if shared {
                 "Forget this session?"
             } else if ending.is_some() {
@@ -151,9 +116,12 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             base,
         } => {
             writeln!(out, "{}", lead("work session"))?;
-            say_worktree(out, repo, worktree, branch, dirty, unpushed, base)?;
+            say(
+                out,
+                &worktree_lines(repo, worktree, branch, dirty, unpushed, base),
+            )?;
             writeln!(out, "\n{tab}")?;
-            say_notes(out, &plan.notes)?;
+            say(out, &note_lines(&plan.notes))?;
             (
                 if shared {
                     "Remove the worktree?"
@@ -214,84 +182,6 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
     Ok(0)
 }
 
-/// What happens to another session, as `down NAME` and `--children` say
-/// it, each line indented.
-fn say_other(out: &mut dyn Write, o: &Other, plan: &Plan) -> std::io::Result<()> {
-    match &o.found {
-        Found::Worktree {
-            repo,
-            worktree,
-            branch,
-            dirty,
-            unpushed,
-            base,
-        } => {
-            say_worktree(out, repo, worktree, branch, dirty, unpushed, base)?;
-            writeln!(out)?;
-        }
-        Found::InPlace { dir, .. } => writeln!(
-            out,
-            "  leave {} exactly as it is (not a yo worktree to remove)",
-            dir.display()
-        )?,
-    }
-    if let Some(k) = plan.actions.iter().find_map(|a| match a {
-        Action::DropRecord(k) => Some(k),
-        _ => None,
-    }) {
-        writeln!(out, "  forget it in yo's session ledger ({})", k.0)?;
-    }
-    let quit = plan.actions.iter().find_map(|a| match a {
-        Action::QuitSession {
-            harness, pid, keys, ..
-        } => Some((harness, pid, &keys.line)),
-        _ => None,
-    });
-    if let Some((harness, pid, line)) = quit {
-        let how = match o.activity {
-            Activity::Idle => "idle",
-            Activity::Busy => "STILL WORKING",
-            _ => "yo can't tell whether it's still working",
-        };
-        writeln!(
-            out,
-            "  quit its {harness} session (pid {pid}) with {line}, typed into its tab ({how})"
-        )?;
-    } else if let Some((harness, pid)) = plan.actions.iter().find_map(|a| match a {
-        Action::EndSession { harness, pid, .. } => Some((harness, pid)),
-        _ => None,
-    }) {
-        let how = match o.activity {
-            Activity::Idle => "idle",
-            Activity::Busy => "STILL WORKING",
-            _ => "running; yo can't tell whether it's still working",
-        };
-        writeln!(out, "  end its {harness} session (pid {pid}), {how}")?;
-        if let Some(why) = &o.cant_quit {
-            writeln!(out, "    (yo can't quit it gently instead: {why})")?;
-        }
-    } else if o.activity == Activity::Unknown && !o.shared {
-        writeln!(
-            out,
-            "  (it may still be running: no session id recorded yet, so yo can't tell)"
-        )?;
-    }
-    match &o.tab {
-        OtherTab::Close(t) => writeln!(out, "  close its iTerm2 tab ({t})")?,
-        OtherTab::NoneRecorded => writeln!(out, "  (no tab recorded for it: none to close)")?,
-        OtherTab::NotOpen => writeln!(out, "  (its tab is already closed)")?,
-        OtherTab::Unconfirmed(t) => writeln!(
-            out,
-            "  leave tab {t} open: it no longer shows this session's title or terminal (close it by hand if it's this one's)"
-        )?,
-        OtherTab::CantTell => writeln!(
-            out,
-            "  leave its tab as it is: yo can't see iTerm2's tabs (close it by hand if it's open)"
-        )?,
-    }
-    say_notes(out, &plan.notes)
-}
-
 /// `yo down NAME`: tears down another session, from outside it.
 fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> Res {
     let q = as_dir(cwd, q);
@@ -318,7 +208,7 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
     } else {
         writeln!(out, "About to tear down {name}:")?;
     }
-    say_other(out, &other, &plan)?;
+    say(out, &describe(&other, &plan))?;
     let dirty = matches!(&other.found, Found::Worktree { dirty, .. } if !dirty.is_empty());
     if d.dry_run {
         if dirty {
@@ -372,31 +262,10 @@ fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
         } else {
             writeln!(out, "To tear down {}:", other.name)?;
         }
-        say_other(out, other, plan)?;
+        say(out, &describe(other, plan))?;
         writeln!(out)?;
     }
-    if !skipped.is_empty() {
-        writeln!(out, "Skipped:")?;
-        for Skipped { name, why } in &skipped {
-            match why {
-                Skip::Working(None) => writeln!(out, "  {name}: may still be working")?,
-                Skip::Working(Some(why)) => writeln!(
-                    out,
-                    "  {name}: may still be working, and yo can't quit it: {why}"
-                )?,
-                Skip::Uncommitted(files) => {
-                    writeln!(
-                        out,
-                        "  {name}: uncommitted changes (--discard to lose them):"
-                    )?;
-                    for f in files {
-                        writeln!(out, "        {f}")?;
-                    }
-                }
-                Skip::Refused(m) => writeln!(out, "  {name}: {}", m.replace('\n', "\n  "))?,
-            }
-        }
-    }
+    say(out, &skipped_lines(&skipped))?;
     if go.is_empty() {
         writeln!(out, "nothing to tear down.")?;
         return Ok(0);
@@ -463,6 +332,7 @@ pub fn sweep(ctx: &Ctx, s: &Sweep, cwd: &Path, out: &mut dyn Write, err: &mut dy
             include_stale: s.include_stale,
             include_suspended: s.include_suspended,
             repos: s.repos.clone(),
+            only: None,
         },
     )?;
     for n in &notes {
