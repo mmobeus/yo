@@ -113,6 +113,15 @@ fn go(
             let typed = Iterm::type_when_free(&*sys, *pid, tty, &retype);
             return Ok(i32::from(!typed));
         }
+        Some(Command::Tui) => {
+            let ctx = Ctx::load(sys, cwd)?;
+            if !ctx.sys.interactive() {
+                return Err("yo tui needs a terminal".into());
+            }
+            let runner = runner(&ctx);
+            yo_tui::run(Box::new(yo_local::Local::new(ctx, runner)))?;
+            return Ok(0);
+        }
         Some(Command::Sessions(s)) if s.watch => {
             // Each look learns the ids itself.
             return watch(&Ctx::load(sys, cwd)?, s, out);
@@ -206,7 +215,7 @@ fn loaded(sys: Arc<dyn Sys>, cwd: &Path, dry: bool) -> yo_core::Result<Ctx> {
 
 /// The runner commands use: iTerm, or with `YO_DRY_LAUNCH` one that only
 /// says what it would do.
-pub fn runner(ctx: &Ctx) -> Box<dyn Runner> {
+pub fn runner(ctx: &Ctx) -> Box<dyn Runner + Send> {
     if ctx.sys.env_nonempty("YO_DRY_LAUNCH").is_some() {
         Box::new(DryLaunch)
     } else {

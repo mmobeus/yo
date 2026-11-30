@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 yo-proto.workspace = true
+ratatui.workspace = true
 
 [lints]
 workspace = true

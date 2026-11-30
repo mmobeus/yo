@@ -254,6 +254,12 @@ Usage:
                        the list every 2 seconds until ctrl-c. A Claude session
                        that stops to ask you something raises a macOS
                        notification ("notify": false turns it off).
+  yo tui               The same list, live, to move through (j/k, arrows),
+                       with a pane for the selected session (brief, last
+                       prompt and tool, branch and PR, cost and context).
+                       Enter brings its tab to the front; ! shows only those
+                       that need you, r and h one repo or harness at a time;
+                       q quits.
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,

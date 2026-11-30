@@ -1,1 +1,88 @@
-//! yo tui.
+//! `yo tui`: the interactive view of yo's sessions, over the yo API.
+//!
+//! The API runs on a thread of its own (a look can take a second, when it
+//! asks gh for PRs), so keys never wait for it: the screen is redrawn from
+//! what the latest look said.
+
+use std::io;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::Duration;
+
+use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use yo_proto::{Api, Filter};
+
+mod app;
+mod view;
+
+use app::{App, Reply, Request};
+
+/// How often it looks again, as `yo sessions --watch` does.
+const EVERY: Duration = Duration::from_secs(2);
+
+/// How long a frame waits for a key before checking for a reply.
+const TICK: Duration = Duration::from_millis(100);
+
+/// Runs `yo tui` in this terminal until `q`.
+pub fn run(api: Box<dyn Api>) -> io::Result<()> {
+    let (ask, asked) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    // Not joined: once the TUI is done, its next send fails and it returns.
+    thread::spawn(move || serve(api, &asked, &answer, EVERY));
+    let _ = ask.send(Request::Look(Filter::default()));
+    let mut terminal = ratatui::try_init()?;
+    let res = frames(&mut terminal, &ask, &answers);
+    ratatui::restore();
+    res
+}
+
+fn frames(
+    terminal: &mut ratatui::DefaultTerminal,
+    ask: &Sender<Request>,
+    answers: &Receiver<Reply>,
+) -> io::Result<()> {
+    let mut app = App::default();
+    while !app.quit {
+        while let Ok(r) = answers.try_recv() {
+            app.reply(r);
+        }
+        terminal.draw(|f| view::draw(f, &app))?;
+        if event::poll(TICK)?
+            && let Event::Key(k) = event::read()?
+            && k.kind == KeyEventKind::Press
+            && let Some(r) = app.key(k)
+        {
+            let _ = ask.send(r);
+        }
+    }
+    Ok(())
+}
+
+/// The API's thread: a look every `every`, and one after each request,
+/// until the TUI hangs up.
+fn serve(
+    mut api: Box<dyn Api>,
+    asked: &Receiver<Request>,
+    answer: &Sender<Reply>,
+    every: Duration,
+) {
+    let mut filter = Filter::default();
+    loop {
+        match asked.recv_timeout(every) {
+            Ok(Request::Look(f)) => filter = f,
+            Ok(Request::Focus(key)) => {
+                if answer.send(Reply::Focused(api.focus(&key))).is_err() {
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if answer.send(Reply::Listing(api.sessions(&filter))).is_err() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
