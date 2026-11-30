@@ -410,6 +410,16 @@ const FORBIDDEN: &[(&str, &[&str], &str)] = &[
         &["yo-core", "yo-local", "yo-daemon"],
         "the app holds no yo logic; it uses only yo-client and yo-proto",
     ),
+    (
+        "yo-tui",
+        &["yo-core", "yo-local", "yo-client", "yo-daemon"],
+        "the TUI sees only the yo API (yo-proto); yo-cli hands it an implementation",
+    ),
+    (
+        "yo-proto",
+        &["yo-core"],
+        "the yo API's types stand alone, for the app and the daemon's clients",
+    ),
 ];
 
 fn arch(root: &Path) -> Result<(), String> {

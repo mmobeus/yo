@@ -1,0 +1,223 @@
+//! Drawing a frame: the filter, the sessions, the selected one's detail,
+//! and the keys.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph, Row, Table, TableState, Wrap};
+use yo_proto::{Session, State};
+
+use crate::app::App;
+
+/// The keys, as the footer shows them.
+pub const KEYS: &str = "↑↓/jk move · enter focus · ! needs me · r repo · h harness · q quit";
+
+/// The detail pane's height, border included.
+const DETAIL: u16 = 11;
+
+pub fn draw(f: &mut Frame, app: &App) {
+    let [top, list, detail, message, keys] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(DETAIL),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(f.area());
+    f.render_widget(Paragraph::new(heading(app)).bold(), top);
+    sessions(f, app, list);
+    if let Some(s) = app.session() {
+        let now = app.listing.as_ref().map_or(0, |l| l.now);
+        f.render_widget(details(s, now), detail);
+    }
+    if let Some(m) = &app.message {
+        f.render_widget(Paragraph::new(m.as_str()), message);
+    }
+    f.render_widget(Paragraph::new(KEYS).dim(), keys);
+}
+
+/// `yo tui`, the filter, and how many rows of how many.
+fn heading(app: &App) -> String {
+    let mut on = Vec::new();
+    if app.filter.needs_me {
+        on.push("needs me".to_string());
+    }
+    if let Some(r) = &app.filter.repo {
+        on.push(format!("repo {r}"));
+    }
+    if let Some(h) = &app.filter.harness {
+        on.push(format!("harness {h}"));
+    }
+    let mut s = String::from("yo tui");
+    if let Some(l) = &app.listing {
+        s.push_str(&format!("  {} of {} sessions", l.rows.len(), l.records));
+    }
+    if !on.is_empty() {
+        s.push_str(&format!("  ({})", on.join(", ")));
+    }
+    s
+}
+
+/// The columns of `yo sessions --watch`.
+const COLUMNS: [&str; 9] = [
+    "STATE", "NAME", "REPO", "HARNESS", "SINCE", "COST", "CONTEXT", "TOOL", "TITLE",
+];
+
+fn sessions(f: &mut Frame, app: &App, area: Rect) {
+    let Some(l) = &app.listing else {
+        let what = app.error.as_deref().unwrap_or("looking…");
+        f.render_widget(Paragraph::new(what), area);
+        return;
+    };
+    let empty = if l.records == 0 {
+        Some("no sessions in the ledger")
+    } else if l.rows.is_empty() && app.filter.needs_me {
+        Some("no sessions need you")
+    } else if l.rows.is_empty() {
+        Some("no sessions match")
+    } else {
+        None
+    };
+    if let Some(what) = empty {
+        f.render_widget(Paragraph::new(what), area);
+        return;
+    }
+    let cells: Vec<[String; 9]> = l.rows.iter().map(|s| cells(s, l.now)).collect();
+    let widths: Vec<Constraint> = COLUMNS
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            if i == COLUMNS.len() - 1 {
+                return Constraint::Fill(1);
+            }
+            let w = cells
+                .iter()
+                .map(|c| c[i].chars().count())
+                .max()
+                .unwrap_or(0);
+            Constraint::Length(u16::try_from(w.max(h.len())).unwrap_or(u16::MAX))
+        })
+        .collect();
+    let rows = cells.into_iter().zip(&l.rows).map(|(c, s)| {
+        let style = match s.state {
+            State::NeedsYou | State::Stuck => Style::new().yellow().bold(),
+            State::Ready | State::Ended | State::Gone | State::NoId => Style::new().dim(),
+            _ => Style::new(),
+        };
+        Row::new(c).style(style)
+    });
+    let table = Table::new(rows, widths)
+        .header(Row::new(COLUMNS).bold())
+        .column_spacing(2)
+        .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    let mut state = TableState::new().with_selected(Some(app.selected));
+    f.render_stateful_widget(table, area, &mut state);
+}
+
+fn cells(s: &Session, now: i64) -> [String; 9] {
+    let dash = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());
+    [
+        s.state_words.clone(),
+        dash(&s.name),
+        match (&s.repo, &s.profile) {
+            (Some(r), _) => r.clone(),
+            (None, Some(p)) => format!("({p})"),
+            (None, None) => "-".into(),
+        },
+        s.harness.clone(),
+        ago(s.since, now),
+        cost(s),
+        context(s),
+        cut(&tool(s), CELL),
+        dash(&s.title),
+    ]
+}
+
+/// The widest a tool cell gets, as in `yo sessions`; the detail pane has
+/// all of it.
+const CELL: usize = 50;
+
+/// `s`, cut to `max` characters with an ellipsis.
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut c: String = s.chars().take(max.saturating_sub(1)).collect();
+    c.push('…');
+    c
+}
+
+fn cost(s: &Session) -> String {
+    s.cost_usd
+        .map_or_else(|| "-".into(), |c| format!("${c:.2}"))
+}
+
+fn context(s: &Session) -> String {
+    s.context_pct
+        .map_or_else(|| "-".into(), |p| format!("{p:.0}%"))
+}
+
+fn tool(s: &Session) -> String {
+    match (&s.last_tool, &s.last_tool_summary) {
+        (Some(t), Some(about)) => format!("{t}: {about}"),
+        (Some(t), None) => t.clone(),
+        (None, _) => "-".into(),
+    }
+}
+
+/// The selected session: what it's for, what it last did, and where.
+fn details(s: &Session, now: i64) -> Paragraph<'static> {
+    let line =
+        |k: &str, v: String| Line::from(vec![Span::from(format!("{k:<12}")).dim(), Span::from(v)]);
+    let dash = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());
+    let pr =
+        s.pr.as_ref()
+            .map_or_else(|| "-".into(), |p| format!("#{} ({})", p.number, p.state));
+    let usage = format!("{} spent, context {} full", cost(s), context(s));
+    let lines = vec![
+        line("title", dash(&s.title)),
+        line(
+            "last prompt",
+            match s.last_activity {
+                Some(_) => format!(
+                    "{} ({} ago)",
+                    dash(&s.last_prompt),
+                    ago(s.last_activity, now)
+                ),
+                None => dash(&s.last_prompt),
+            },
+        ),
+        line("last tool", tool(s)),
+        line("branch", format!("{}  PR {pr}", dash(&s.branch))),
+        line("usage", usage),
+        line("worktree", s.worktree.clone()),
+        line("started by", dash(&s.started_by)),
+        // Last, as the one that may run long: it has what room is left.
+        line("brief", dash(&s.brief).replace('\n', " ")),
+    ];
+    let name = s.name.clone().unwrap_or_else(|| s.key.clone());
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .block(Block::bordered().title(format!(" {name} · {} ", s.harness)))
+}
+
+/// How long ago, in its largest whole unit, as `yo sessions` says it.
+fn ago(t: Option<i64>, now: i64) -> String {
+    let Some(t) = t else { return "-".into() };
+    match (now - t).max(0) {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_long_cell_is_cut_with_an_ellipsis() {
+        assert_eq!(super::cut("Write: /a/long/path", 10), "Write: /a…");
+        assert_eq!(super::cut("Bash: ls", 8), "Bash: ls");
+    }
+}

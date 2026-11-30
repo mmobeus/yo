@@ -10,13 +10,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
-
+use crate::github::{self, Pr};
 use crate::harness::LiveSession;
 use crate::ledger::{Entry, Key};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Repo;
-use crate::sys::CommandSpec;
 use crate::{Ctx, Error, Result, git};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,12 +76,6 @@ pub struct RepoReport {
     pub missing: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Pr {
-    number: u64,
-    state: String,
-}
-
 /// Every worktree but the primary clone.
 fn worktrees(ctx: &Ctx, clone: &Path) -> Vec<Worktree> {
     let out = git::git(&*ctx.sys, clone, &["worktree", "list", "--porcelain"]).unwrap_or_default();
@@ -109,56 +101,6 @@ fn worktrees(ctx: &Ctx, clone: &Path) -> Vec<Worktree> {
 
 fn real(p: &Path) -> PathBuf {
     fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
-}
-
-/// Branch name -> its most decisive PR, from one listing per repo. A
-/// squash merge leaves the merged PR as the only witness the work landed;
-/// an open PR on a reused branch outranks anything earlier.
-fn pr_index(ctx: &Ctx, owner_repo: &str) -> Option<BTreeMap<String, Pr>> {
-    let spec = CommandSpec::new("gh").args([
-        "pr",
-        "list",
-        "--repo",
-        owner_repo,
-        "--state",
-        "all",
-        "--limit",
-        "800",
-        "--json",
-        "number,headRefName,state",
-    ]);
-    let out = ctx.sys.cmd().run(&spec).ok().filter(|o| o.success())?;
-    let list: Vec<Value> = serde_json::from_slice(&out.stdout).ok()?;
-    let rank = |s: &str| match s {
-        "MERGED" => 3,
-        "CLOSED" => 2,
-        "OPEN" => 1,
-        _ => 0,
-    };
-    let mut idx: BTreeMap<String, Pr> = BTreeMap::new();
-    for pr in list {
-        let (Some(head), Some(number), Some(state)) = (
-            pr.get("headRefName").and_then(Value::as_str),
-            pr.get("number").and_then(Value::as_u64),
-            pr.get("state").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let replace = match idx.get(head) {
-            None => true,
-            Some(prev) => prev.state != "OPEN" && rank(state) > rank(&prev.state),
-        };
-        if replace {
-            idx.insert(
-                head.to_string(),
-                Pr {
-                    number,
-                    state: state.to_string(),
-                },
-            );
-        }
-    }
-    Some(idx)
 }
 
 struct Ask<'a> {
@@ -319,7 +261,7 @@ pub fn plan_sweep(
         }
         let _ = git::git(sys, &r.path, &["fetch", "--quiet", &remote]);
         let prs = gh.as_deref().and_then(|g| {
-            let idx = pr_index(ctx, g);
+            let idx = github::pr_index(&*ctx.sys, g);
             if idx.is_none() {
                 notes.push(Note::Warn(format!("could not list PRs for {g}")));
             }

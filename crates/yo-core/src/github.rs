@@ -1,6 +1,10 @@
 //! GitHub names out of URLs and checkout paths, and the gh CLI for PR and
 //! issue titles.
 
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
 use crate::sys::{CommandSpec, Sys};
 
 /// A PR or an issue, as a URL names it.
@@ -152,4 +156,62 @@ mod tests {
         assert_eq!(owner_repo_from_path("/h/src/acme/api"), None);
         assert_eq!(owner_repo_from_path("/h/github.com/acme"), None);
     }
+}
+
+/// A branch's PR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pr {
+    pub number: u64,
+    /// As gh says it: `OPEN`, `MERGED` or `CLOSED`.
+    pub state: String,
+}
+
+/// Branch name -> its most decisive PR, from one listing per repo. A
+/// squash merge leaves the merged PR as the only witness the work landed;
+/// an open PR on a reused branch outranks anything earlier.
+pub fn pr_index(sys: &dyn Sys, owner_repo: &str) -> Option<BTreeMap<String, Pr>> {
+    let spec = CommandSpec::new("gh").args([
+        "pr",
+        "list",
+        "--repo",
+        owner_repo,
+        "--state",
+        "all",
+        "--limit",
+        "800",
+        "--json",
+        "number,headRefName,state",
+    ]);
+    let out = sys.cmd().run(&spec).ok().filter(|o| o.success())?;
+    let list: Vec<Value> = serde_json::from_slice(&out.stdout).ok()?;
+    let rank = |s: &str| match s {
+        "MERGED" => 3,
+        "CLOSED" => 2,
+        "OPEN" => 1,
+        _ => 0,
+    };
+    let mut idx: BTreeMap<String, Pr> = BTreeMap::new();
+    for pr in list {
+        let (Some(head), Some(number), Some(state)) = (
+            pr.get("headRefName").and_then(Value::as_str),
+            pr.get("number").and_then(Value::as_u64),
+            pr.get("state").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let replace = match idx.get(head) {
+            None => true,
+            Some(prev) => prev.state != "OPEN" && rank(state) > rank(&prev.state),
+        };
+        if replace {
+            idx.insert(
+                head.to_string(),
+                Pr {
+                    number,
+                    state: state.to_string(),
+                },
+            );
+        }
+    }
+    Some(idx)
 }

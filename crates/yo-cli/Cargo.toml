@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 yo-core.workspace = true
+yo-local.workspace = true
+yo-tui.workspace = true
 clap = { version = "4", features = ["derive"] }
 serde_json.workspace = true
 

@@ -20,6 +20,7 @@ yo-tui = { path = "crates/yo-tui" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

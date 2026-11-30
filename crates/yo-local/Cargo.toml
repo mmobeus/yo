@@ -11,5 +11,9 @@ license.workspace = true
 yo-core.workspace = true
 yo-proto.workspace = true
 
+[dev-dependencies]
+yo-core = { workspace = true, features = ["fake"] }
+serde_json.workspace = true
+
 [lints]
 workspace = true

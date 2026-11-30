@@ -24,6 +24,7 @@ as `--flag=value` or `--flag value`.
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
+| `yo tui` | the sessions, live, to move through and look into; Enter brings one's tab to the front ([`yo tui`](#yo-tui)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
@@ -128,6 +129,32 @@ It asks iTerm which tabs are open every 10 seconds, or when what's running
 changes, so `(no tab)` can lag by that much. Like `yo sessions`, it records
 running sessions it finds in a registered clone's worktrees, without saying
 so.
+
+### `yo tui`
+
+The same rows as `yo sessions`, in the same order, looked at again every 2
+seconds, with a pane under them for the selected session: its title, last
+prompt (and how long ago), last tool, branch and PR, cost and context,
+worktree, the session it reports to, and its brief. It runs in the terminal
+it's typed in, which it takes over until you quit, and needs one.
+
+| key | what it does |
+| --- | --- |
+| ↑ ↓, `j` `k` | move |
+| Enter | bring the selected session's tab to the front, as `yo NAME` does a running one. One that isn't running is left alone, with a line saying `yo resume` reopens it |
+| `!` | only those that need you, or all again |
+| `r` | only one repo's, each in turn among the sessions' repos, then all again |
+| `h` | only one harness's, the same way |
+| `q`, Esc, ctrl-c | quit |
+
+The columns are `--watch`'s: `state`, `name`, `repo`, `harness`, `since`,
+`cost`, `context`, `tool` (cut at 50 characters; the pane has it all) and
+`title`. A session's PR is its branch's, from `gh pr list` (open first,
+then merged, then closed), asked once a minute per GitHub repo; a repo gh
+can't list, or yo has no GitHub name for, shows none. Like `--watch`, it
+asks iTerm which tabs are open every 10 seconds or when what's running
+changes, and records running sessions it finds in a registered clone's
+worktrees without saying so.
 
 ### The event log
 

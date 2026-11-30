@@ -557,6 +557,14 @@ fn watch_fits_the_terminal_and_needs_one() {
 }
 
 #[test]
+fn tui_needs_a_terminal() {
+    let (t, sys) = sandbox(None);
+    let got = yo(&sys, t.path(), &["tui"]);
+    assert_eq!((got.code, got.out.as_str()), (1, ""));
+    assert_eq!(got.err, "yo: yo tui needs a terminal\n");
+}
+
+#[test]
 fn the_hook_goes_by_both_names() {
     use crate::cli::Command;
     for args in [["yo", "_hook", "codex"], ["yo", "_session-hook", "codex"]] {

@@ -129,6 +129,7 @@ pub fn want(args: &Sessions) -> Want {
         },
         branches: json || columns.contains(&Column::Branch),
         focus: json || columns.iter().any(|c| focus.contains(c)),
+        prs: false,
     }
 }
 
@@ -299,7 +300,7 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
     let dash = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());
     let ago = |t: Option<i64>| t.map_or_else(|| "-".into(), |t| age(now - t));
     match c {
-        Column::State => state_words(s),
+        Column::State => s.state_words(),
         Column::Name => dash(&s.name),
         Column::Repo => match (&s.repo, &s.profile) {
             (Some(r), _) => r.clone(),
@@ -332,36 +333,6 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
             .as_deref()
             .map_or_else(|| "-".into(), |p| clean(p, CELL)),
     }
-}
-
-/// The state column: the state, what it waits for, and where it is.
-fn state_words(s: &SessionStatus) -> String {
-    let mut w = match s.state {
-        Status::NeedsYou => "needs you",
-        Status::Stuck => "waiting?",
-        Status::Idle => "idle",
-        Status::Working => "working",
-        Status::Running => "running",
-        Status::Ready => "ready",
-        Status::Ended => "ended",
-        Status::Gone => "gone",
-        Status::NoId => "no-id",
-    }
-    .to_string();
-    if let Some(why) = &s.waiting_for {
-        let why = match why.as_str() {
-            "permission prompt" => "permission",
-            "input needed" => "input",
-            other => other,
-        };
-        let _ = write!(w, ": {why}");
-    }
-    if s.no_tab {
-        w.push_str(" (no tab)");
-    } else if s.daemon {
-        w.push_str(" (daemon)");
-    }
-    w
 }
 
 /// How long ago, in its largest whole unit.

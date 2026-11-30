@@ -99,6 +99,25 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
     }
 }
 
+/// The ledger session `key` names, brought to the front (`yo tui`'s
+/// Enter): only one that's running, since reaching a stopped one would
+/// resume it.
+pub fn plan_focus_key(ctx: &Ctx, key: &str) -> Result<Plan> {
+    let e = ctx
+        .ledger()
+        .all()
+        .into_iter()
+        .find(|e| e.key.0 == key)
+        .ok_or_else(|| Error::Refused(format!("no session '{key}' in the ledger")))?;
+    let label = e.record.name.clone().unwrap_or_else(|| key.to_string());
+    match state_of(&e.record, &ctx.live()) {
+        st @ State::Running { .. } => plan_reach(ctx, &e, st, &label, &ResumeOpts::default()),
+        _ => Err(Error::Refused(format!(
+            "{label} isn't running (yo resume {label} reopens it)"
+        ))),
+    }
+}
+
 /// The pid of `rec`'s session, if it's running but its tab is gone (what
 /// the runner shows, `shown`, holds neither its terminal nor its tab).
 pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: Option<&Tabs>) -> Option<u32> {
