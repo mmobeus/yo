@@ -136,7 +136,9 @@ brief, last prompt and tool, branch and PR, cost and context. `r` and `h`
 narrow it to a repo or a harness. It acts on the selected session too: `m`
 sends it a message, `u` resumes it, `d` tears it down (and `D` the sessions
 it started), each shown before you say `y`, and `S` sweeps worktrees you
-check off; see [`yo tui`](reference.md#yo-tui).
+check off. `n` starts a new session from a short form, with its brief
+written in your editor, which makes a brief of many lines easy; see
+[`yo tui`](reference.md#yo-tui).
 
 What each was last doing and has used comes from an event log yo keeps for
 Claude sessions (`--columns=state,name,activity,cost,prompt` picks among it).

@@ -2,7 +2,8 @@
 //!
 //! Minimal, shaped by what `yo tui` calls: a look at the sessions, bringing
 //! one's tab to the front, sending one a message, resuming one, tearing
-//! one down (or those it started), and sweeping worktrees. Its
+//! one down (or those it started), sweeping worktrees, and starting one.
+//! Its
 //! implementations are `yo-local` (in process, over yo-core) and, once the
 //! daemon exists, `yo-client`.
 //!
@@ -47,6 +48,15 @@ pub trait Api: Send {
     /// Removes these worktrees (by [`Worktree::path`]), each classified
     /// again first: one that's [`Verdict::Keep`] by now is left.
     fn sweep(&mut self, paths: &[String]) -> Result<Done, Error>;
+
+    /// What a new session can be started with: the config's repos,
+    /// profiles and harnesses.
+    fn start_options(&mut self) -> Result<StartOptions, Error>;
+
+    /// Starts a session, as `yo --repo=REPO NAME 'brief'` (with the
+    /// other flags [`Start`] has) does: planned and refused by the same
+    /// code.
+    fn start(&mut self, start: &Start) -> Result<Done, Error>;
 }
 
 /// What went wrong, in words for a person.
@@ -225,4 +235,39 @@ impl Verdict {
             Verdict::Keep => "KEEP",
         }
     }
+}
+
+/// What a new session can be started with, from the config.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartOptions {
+    /// The repos' keys, in the config's order.
+    pub repos: Vec<String>,
+    pub profiles: Vec<String>,
+    /// The harnesses yo knows, the default first.
+    pub harnesses: Vec<String>,
+    /// The repo an unnamed session goes to (`defaults.defaultRepo`).
+    pub default_repo: Option<String>,
+}
+
+/// A session to start: `yo`'s flags and arguments.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Start {
+    /// `--repo`; with neither it nor `profile`, the repo is inferred as
+    /// `yo` infers it, from where the API runs.
+    pub repo: Option<String>,
+    /// `--profile`.
+    pub profile: Option<String>,
+    /// `--harness`; `None` is what the config says.
+    pub harness: Option<String>,
+    /// `--model`.
+    pub model: Option<String>,
+    /// `--title`.
+    pub title: Option<String>,
+    /// The session's name, or an issue's or PR's URL; `None` for an
+    /// unnamed session.
+    pub input: Option<String>,
+    /// Its first message. After a URL's own, as `yo URL 'extra'` adds it.
+    pub brief: String,
 }

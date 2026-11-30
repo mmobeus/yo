@@ -8,13 +8,17 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Row, Table, TableState, Wrap};
 use yo_proto::{Preview, Session, State, Sweep, Verdict};
 
-use crate::app::{App, Mode};
+use crate::app::{App, Field, Form, Mode, Place, places};
 
 /// The keys, as the footer shows them on the list: what acts on the
 /// selected session, then the rest.
 pub const KEYS: [&str; 2] = [
     "enter focus · m message · u resume · d down · D down its children · S sweep",
-    "↑↓/jk move · ! needs me · r repo · h harness · q quit",
+    "n new session · ↑↓/jk move · ! needs me · r repo · h harness · q quit",
+];
+pub const START_KEYS: [&str; 2] = [
+    "enter write the brief in your editor, then start · esc cancel",
+    "tab/↑↓ field · ←→ choose · type to fill in",
 ];
 const SEND_KEYS: [&str; 2] = [
     "enter send · esc cancel",
@@ -96,6 +100,14 @@ pub fn draw(f: &mut Frame, app: &App) {
             }
             SWEEP_KEYS
         }
+        Mode::Start { options, form } => {
+            f.render_widget(start_form(options.as_ref(), form), body);
+            if options.is_some() {
+                START_KEYS
+            } else {
+                BACK_KEYS
+            }
+        }
     };
     if let Some(m) = line {
         f.render_widget(
@@ -129,6 +141,54 @@ fn preview_pane(p: Option<&Preview>, title: String) -> Paragraph<'static> {
     Paragraph::new(lines)
         .wrap(Wrap { trim: false })
         .block(Block::bordered().title(title))
+}
+
+/// The new session's form: each field, the one being filled in marked.
+fn start_form(o: Option<&yo_proto::StartOptions>, form: &Form) -> Paragraph<'static> {
+    let block = Block::bordered().title(" new session ");
+    let Some(o) = o else {
+        return Paragraph::new("looking…").block(block);
+    };
+    let place = match places(o).get(form.place) {
+        Some(Place::Repo(r)) => format!("repo {r}"),
+        Some(Place::Profile(p)) => format!("profile {p}"),
+        _ => "(as yo infers it, from where yo tui runs)".into(),
+    };
+    let harness = form
+        .harness
+        .checked_sub(1)
+        .and_then(|i| o.harnesses.get(i))
+        .map_or_else(|| "(the config's)".into(), Clone::clone);
+    let row = |field: Field, label: &str, value: String| {
+        let on = form.field == field;
+        let value = match field {
+            Field::Place | Field::Harness if on => format!("‹ {value} ›"),
+            _ if on => format!("{value}▏"),
+            _ => value,
+        };
+        let mark = if on { "> " } else { "  " };
+        let line = Line::from(vec![
+            Span::from(format!("{mark}{label:<14}")).dim(),
+            Span::from(value),
+        ]);
+        if on { line.bold() } else { line }
+    };
+    let brief = form.brief.as_ref().map_or_else(
+        || "written next, in your editor".into(),
+        |b| format!("kept, {} lines: enter opens it again", b.lines().count()),
+    );
+    Paragraph::new(vec![
+        row(Field::Place, "repo/profile", place),
+        row(Field::Harness, "harness", harness),
+        row(Field::Model, "model", form.model.clone()),
+        row(Field::Title, "title", form.title.clone()),
+        row(Field::Input, "name or URL", form.input.clone()),
+        Line::from(vec![
+            Span::from(format!("  {:<14}", "brief")).dim(),
+            Span::from(brief).dim(),
+        ]),
+    ])
+    .block(block)
 }
 
 /// The columns of the sweep screen.

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use yo_core::Ctx;
+use yo_core::create::{CreateRequest, plan_create, unplaced};
 use yo_core::down::{
     Children, DownOpts, Found, Skip, Skipped, children_lines, describe, plan_down_children_of,
     plan_down_named,
@@ -17,7 +18,8 @@ use yo_core::runner::{LaunchSpec, Launched, Runner};
 use yo_core::status::{self, Lister, SessionStatus, Status, Want};
 use yo_core::sweep::{self, SweepOpts, plan_sweep};
 use yo_proto::{
-    Api, Done, Down, Error, Filter, Listing, Pr, Preview, Session, State, Sweep, Verdict, Worktree,
+    Api, Done, Down, Error, Filter, Listing, Pr, Preview, Session, Start, StartOptions, State,
+    Sweep, Verdict, Worktree,
 };
 
 /// The yo API over this machine's ledger, harnesses and runner.
@@ -328,6 +330,77 @@ impl Api for Local {
                 paths.len() - going,
                 paths.len()
             ));
+        }
+        Ok(Done { notes })
+    }
+
+    fn start_options(&mut self) -> Result<StartOptions, Error> {
+        let reg = &self.ctx.registry;
+        let default = &reg.defaults.harness;
+        let mut harnesses: Vec<String> = self
+            .ctx
+            .harnesses
+            .iter()
+            .map(|h| h.name().to_string())
+            .collect();
+        harnesses.sort_by_key(|h| h != default);
+        Ok(StartOptions {
+            repos: reg.repos().iter().map(|r| r.key.clone()).collect(),
+            profiles: reg.profiles().iter().map(|p| p.name.clone()).collect(),
+            harnesses,
+            default_repo: reg.default_repo().map(|r| r.key.clone()),
+        })
+    }
+
+    fn start(&mut self, s: &Start) -> Result<Done, Error> {
+        if s.brief.trim().is_empty() {
+            return Err(Error("no brief: nothing started".into()));
+        }
+        let given = |v: &Option<String>| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        // `yo [flags] INPUT 'brief'`, `-` for an unnamed one. It always
+        // creates, as `yo` with a flag does, rather than reaching a session
+        // of that name.
+        let input = given(&s.input).unwrap_or_else(|| "-".into());
+        // `yo` reads a first argument that's a repo's or a profile's name as
+        // that repo or profile, which would take the form's place and make
+        // the brief the name: refused, rather than read that way.
+        let reg = &self.ctx.registry;
+        if reg.repo(&input).is_some() || reg.profile(&input).is_some() {
+            return Err(Error(format!(
+                "'{input}' is a repo's or profile's name: name the session something else"
+            )));
+        }
+        let req = CreateRequest {
+            cwd: self.cwd.clone(),
+            repo: given(&s.repo),
+            profile: given(&s.profile),
+            harness: given(&s.harness),
+            model: given(&s.model),
+            title: given(&s.title),
+            args: vec![input.clone(), s.brief.clone()],
+            ..CreateRequest::default()
+        };
+        // The CLI asks on the terminal where an unregistered repo goes, and
+        // the TUI owns this one: placing it (a clone, maybe) is left to a
+        // shell, where that's asked.
+        if let Some(owner_repo) = unplaced(&self.ctx, &req).map_err(err)? {
+            return Err(Error(format!(
+                "{owner_repo} isn't registered: start it once from a shell (yo {input}), where yo asks where it goes"
+            )));
+        }
+        let plan = plan_create(&self.ctx, &req).map_err(err)?;
+        let started = plan.actions.iter().find_map(|a| match a {
+            Action::PutRecord(e) => Some(name(e)),
+            _ => None,
+        });
+        let mut notes = self.run(&plan)?;
+        if let Some(n) = started {
+            notes.push(format!("started {n}."));
         }
         Ok(Done { notes })
     }

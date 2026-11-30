@@ -1,11 +1,13 @@
 //! What the TUI holds between frames, and what each key does to it. It
-//! keeps no yo logic: what to send, resume, tear down or sweep, and whether
-//! that's allowed, is the API's to say.
+//! keeps no yo logic: what to send, resume, tear down, sweep or start, and
+//! whether that's allowed, is the API's to say.
 
 use std::collections::BTreeSet;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use yo_proto::{Done, Down, Error, Filter, Listing, Preview, Session, Sweep, Verdict};
+use yo_proto::{
+    Done, Down, Error, Filter, Listing, Preview, Session, Start, StartOptions, Sweep, Verdict,
+};
 
 /// What the TUI asks the API for (on the worker's thread).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub enum Request {
     SweepPreview,
     /// Remove these worktrees.
     Sweep(Vec<String>),
+    StartOptions,
+    Start(Start),
 }
 
 /// What came back.
@@ -32,6 +36,9 @@ pub enum Reply {
     Done(Result<Done, Error>),
     DownPreview(Down, Result<Preview, Error>),
     SweepPreview(Result<Sweep, Error>),
+    StartOptions(Result<StartOptions, Error>),
+    /// What a start did.
+    Started(Result<Done, Error>),
 }
 
 /// What the keys act on: the list, or something over it.
@@ -59,6 +66,130 @@ pub enum Mode {
         at: usize,
         asking: bool,
     },
+    /// The new session's form, over what it can be started with (`None`
+    /// until they come).
+    Start {
+        options: Option<StartOptions>,
+        form: Form,
+    },
+}
+
+/// What a new session is started with, as the form has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Form {
+    pub field: Field,
+    /// Which of [`places`]: inferred, a repo or a profile.
+    pub place: usize,
+    /// 0 for the config's, else `options.harnesses[harness - 1]`.
+    pub harness: usize,
+    pub model: String,
+    pub title: String,
+    /// A name, or an issue's or PR's URL.
+    pub input: String,
+    /// The brief, kept from a start that failed, to edit again.
+    pub brief: Option<String>,
+}
+
+/// The form's fields, in order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Field {
+    #[default]
+    Place,
+    Harness,
+    Model,
+    Title,
+    Input,
+}
+
+impl Field {
+    pub const ALL: [Field; 5] = [
+        Field::Place,
+        Field::Harness,
+        Field::Model,
+        Field::Title,
+        Field::Input,
+    ];
+
+    fn step(self, by: isize) -> Field {
+        let at = Field::ALL.iter().position(|f| *f == self).unwrap_or(0);
+        let n = Field::ALL.len().cast_signed();
+        Field::ALL[(at.cast_signed() + by).rem_euclid(n).cast_unsigned()]
+    }
+}
+
+/// Where a session can go, as the form offers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Neither `--repo` nor `--profile`: as `yo` infers it.
+    Inferred,
+    Repo(String),
+    Profile(String),
+}
+
+/// Every place, inferred first.
+pub fn places(o: &StartOptions) -> Vec<Place> {
+    std::iter::once(Place::Inferred)
+        .chain(o.repos.iter().cloned().map(Place::Repo))
+        .chain(o.profiles.iter().cloned().map(Place::Profile))
+        .collect()
+}
+
+impl Form {
+    /// A new form: the default repo, if there is one.
+    fn new(o: &StartOptions) -> Form {
+        let place = o
+            .default_repo
+            .as_ref()
+            .and_then(|d| places(o).iter().position(|p| *p == Place::Repo(d.clone())))
+            .unwrap_or(0);
+        Form {
+            place,
+            ..Form::default()
+        }
+    }
+
+    /// The start this form asks for, with `brief`.
+    pub fn start(&self, o: &StartOptions, brief: String) -> Start {
+        let text = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let (repo, profile) = match places(o).get(self.place) {
+            Some(Place::Repo(r)) => (Some(r.clone()), None),
+            Some(Place::Profile(p)) => (None, Some(p.clone())),
+            _ => (None, None),
+        };
+        Start {
+            repo,
+            profile,
+            harness: self
+                .harness
+                .checked_sub(1)
+                .and_then(|i| o.harnesses.get(i).cloned()),
+            model: text(&self.model),
+            title: text(&self.title),
+            input: text(&self.input),
+            brief,
+        }
+    }
+
+    /// The field being typed into, if it's text.
+    fn text(&mut self) -> Option<&mut String> {
+        match self.field {
+            Field::Model => Some(&mut self.model),
+            Field::Title => Some(&mut self.title),
+            Field::Input => Some(&mut self.input),
+            Field::Place | Field::Harness => None,
+        }
+    }
+
+    /// The next (or previous) choice in a field that has them.
+    fn choose(&mut self, o: &StartOptions, by: isize) {
+        let (at, n) = match self.field {
+            Field::Place => (&mut self.place, places(o).len()),
+            Field::Harness => (&mut self.harness, o.harnesses.len() + 1),
+            _ => return,
+        };
+        let n = n.cast_signed();
+        *at = ((*at).cast_signed() + by).rem_euclid(n).cast_unsigned();
+    }
 }
 
 #[derive(Debug, Default)]
@@ -75,6 +206,12 @@ pub struct App {
     /// What the last request said, for the footer.
     pub message: Option<String>,
     pub quit: bool,
+    /// A form whose brief is to be written in the editor, next frame (the
+    /// terminal is the editor's while it runs).
+    pub editing: Option<(StartOptions, Form)>,
+    /// A start asked for, until it's answered: one that fails brings its
+    /// form back, brief and all.
+    starting: Option<(StartOptions, Form)>,
 }
 
 impl App {
@@ -123,6 +260,7 @@ impl App {
                 at,
                 asking,
             } => self.sweep_key(k.code, sweep, checked, at, asking),
+            Mode::Start { options, form } => self.start_key(k.code, options, form),
         }
     }
 
@@ -174,6 +312,14 @@ impl App {
                     asking: false,
                 };
                 return Some(Request::SweepPreview);
+            }
+            KeyCode::Char('n') => {
+                self.message = None;
+                self.mode = Mode::Start {
+                    options: None,
+                    form: Form::default(),
+                };
+                return Some(Request::StartOptions);
             }
             KeyCode::Char('!') => {
                 self.filter.needs_me = !self.filter.needs_me;
@@ -297,6 +443,64 @@ impl App {
         None
     }
 
+    fn start_key(
+        &mut self,
+        code: KeyCode,
+        options: Option<StartOptions>,
+        mut form: Form,
+    ) -> Option<Request> {
+        match (code, &options) {
+            (KeyCode::Esc, _) => return None,
+            (KeyCode::Enter, Some(o)) => {
+                self.message = None;
+                self.editing = Some((o.clone(), form));
+                return None;
+            }
+            (KeyCode::Tab | KeyCode::Down, _) => form.field = form.field.step(1),
+            (KeyCode::BackTab | KeyCode::Up, _) => form.field = form.field.step(-1),
+            (KeyCode::Right, Some(o)) => form.choose(o, 1),
+            (KeyCode::Left, Some(o)) => form.choose(o, -1),
+            (KeyCode::Backspace, _) => {
+                if let Some(t) = form.text() {
+                    t.pop();
+                }
+            }
+            (KeyCode::Char(c), _) => {
+                if let Some(t) = form.text() {
+                    t.push(c);
+                }
+            }
+            _ => {}
+        }
+        self.mode = Mode::Start { options, form };
+        None
+    }
+
+    /// The brief came back from the editor (`None`: nothing written), or
+    /// it couldn't be run: start with it, or back to the form, saying why.
+    pub fn edited(&mut self, brief: Result<Option<String>, String>) -> Option<Request> {
+        let (options, mut form) = self.editing.take()?;
+        match brief {
+            Ok(Some(b)) => {
+                let start = form.start(&options, b.clone());
+                self.message = Some(format!(
+                    "starting {}…",
+                    start.input.as_deref().unwrap_or("a session")
+                ));
+                form.brief = Some(b);
+                self.starting = Some((options, form));
+                return Some(Request::Start(start));
+            }
+            Ok(None) => self.message = Some("no brief written: nothing started".into()),
+            Err(e) => self.message = Some(e),
+        }
+        self.mode = Mode::Start {
+            options: Some(options),
+            form,
+        };
+        None
+    }
+
     /// The worker's answer.
     pub fn reply(&mut self, r: Reply) {
         match r {
@@ -322,6 +526,40 @@ impl App {
                         Err(e) => {
                             self.mode = Mode::List;
                             self.message = Some(e.0);
+                        }
+                    }
+                }
+            }
+            Reply::StartOptions(r) => {
+                if let Mode::Start { options, form } = &mut self.mode
+                    && options.is_none()
+                {
+                    match r {
+                        // What's been typed already stays.
+                        Ok(o) => {
+                            form.place = Form::new(&o).place;
+                            *options = Some(o);
+                        }
+                        Err(e) => {
+                            self.mode = Mode::List;
+                            self.message = Some(e.0);
+                        }
+                    }
+                }
+            }
+            Reply::Started(r) => {
+                let tried = self.starting.take();
+                match r {
+                    Ok(d) => self.message = Some(d.notes.join(" · ")),
+                    Err(e) => {
+                        self.message = Some(e.0);
+                        // Back to the form, unless something else is on
+                        // screen by now.
+                        if let (Mode::List, Some((o, form))) = (&self.mode, tried) {
+                            self.mode = Mode::Start {
+                                options: Some(o),
+                                form,
+                            };
                         }
                     }
                 }
@@ -637,6 +875,134 @@ mod tests {
         app.reply(Reply::SweepPreview(Err(Error("unknown repo(s): x".into()))));
         assert_eq!(app.mode, Mode::List);
         assert_eq!(app.message.as_deref(), Some("unknown repo(s): x"));
+    }
+
+    fn options() -> StartOptions {
+        StartOptions {
+            repos: vec!["api".into(), "web".into()],
+            profiles: vec!["work".into()],
+            harnesses: vec!["codex".into(), "claude".into()],
+            default_repo: Some("web".into()),
+        }
+    }
+
+    /// `n`, with the options come back.
+    fn form() -> App {
+        let mut app = two();
+        assert_eq!(
+            press(&mut app, KeyCode::Char('n')),
+            Some(Request::StartOptions)
+        );
+        app.reply(Reply::StartOptions(Ok(options())));
+        app
+    }
+
+    fn the_form(app: &App) -> &Form {
+        match &app.mode {
+            Mode::Start { form, .. } => form,
+            m => panic!("{m:?}"),
+        }
+    }
+
+    #[test]
+    fn n_fills_in_a_form_and_its_brief_comes_from_the_editor() {
+        let mut app = two();
+        press(&mut app, KeyCode::Char('n'));
+        // Before the options come, enter does nothing, and typing is kept.
+        press(&mut app, KeyCode::Enter);
+        assert!(app.editing.is_none());
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
+        typed(&mut app, "op");
+        app.reply(Reply::StartOptions(Ok(options())));
+        assert_eq!(the_form(&app).model, "op");
+        typed(&mut app, "us");
+        press(&mut app, KeyCode::BackTab);
+        press(&mut app, KeyCode::BackTab);
+        // It starts on the default repo.
+        assert_eq!(
+            places(&options())[the_form(&app).place],
+            Place::Repo("web".into())
+        );
+        // ← to api; → twice past web to the profile.
+        press(&mut app, KeyCode::Left);
+        assert_eq!(the_form(&app).place, 1);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Right);
+        // Letters on a choice do nothing; the list's keys aren't keys here.
+        typed(&mut app, "q");
+        assert!(!app.quit);
+        press(&mut app, KeyCode::Tab);
+        // The config's harness, then codex, then claude.
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Tab);
+        typed(&mut app, "Do X");
+        press(&mut app, KeyCode::Tab);
+        typed(&mut app, "issue_9x");
+        press(&mut app, KeyCode::Backspace);
+        // Tab from the last field wraps; shift-tab back.
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(the_form(&app).field, Field::Place);
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(the_form(&app).field, Field::Input);
+        assert_eq!(press(&mut app, KeyCode::Enter), None);
+        assert!(app.editing.is_some());
+        assert_eq!(
+            app.edited(Ok(Some("line one\nline two".into()))),
+            Some(Request::Start(Start {
+                repo: None,
+                profile: Some("work".into()),
+                harness: Some("claude".into()),
+                model: Some("opus".into()),
+                title: Some("Do X".into()),
+                input: Some("issue_9".into()),
+                brief: "line one\nline two".into(),
+            }))
+        );
+        assert_eq!(app.mode, Mode::List);
+        assert_eq!(app.message.as_deref(), Some("starting issue_9…"));
+        app.reply(Reply::Started(Ok(Done {
+            notes: vec!["started issue_9.".into()],
+        })));
+        assert_eq!(app.message.as_deref(), Some("started issue_9."));
+        assert_eq!(app.mode, Mode::List);
+    }
+
+    #[test]
+    fn nothing_written_or_a_refusal_goes_back_to_the_form_brief_kept() {
+        let mut app = form();
+        press(&mut app, KeyCode::Enter);
+        // Nothing written: back to the form, nothing asked.
+        assert_eq!(app.edited(Ok(None)), None);
+        assert_eq!(
+            app.message.as_deref(),
+            Some("no brief written: nothing started")
+        );
+        assert!(app.editing.is_none());
+        // The editor failed: the same.
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.edited(Err("vi exited with 1".into())), None);
+        assert_eq!(app.message.as_deref(), Some("vi exited with 1"));
+        assert!(matches!(app.mode, Mode::Start { .. }));
+        // Refused: the form again, with the brief to edit again.
+        press(&mut app, KeyCode::Enter);
+        let r = app.edited(Ok(Some("the brief".into())));
+        assert!(matches!(r, Some(Request::Start(_))));
+        app.reply(Reply::Started(Err(Error(
+            "--repo must be one of: api".into(),
+        ))));
+        assert_eq!(app.message.as_deref(), Some("--repo must be one of: api"));
+        assert_eq!(the_form(&app).brief.as_deref(), Some("the brief"));
+        // Esc leaves it.
+        press(&mut app, KeyCode::Esc);
+        assert_eq!((&app.mode, app.quit), (&Mode::List, false));
+        // Options that can't be had: back to the list, saying why.
+        press(&mut app, KeyCode::Char('n'));
+        app.reply(Reply::StartOptions(Err(Error("no config".into()))));
+        assert_eq!(app.mode, Mode::List);
+        assert_eq!(app.message.as_deref(), Some("no config"));
     }
 
     #[test]

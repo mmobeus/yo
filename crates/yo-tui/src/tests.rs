@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use yo_proto::{Done, Down, Error, Listing, Pr, Preview, Session, State, Sweep, Verdict, Worktree};
+use yo_proto::{
+    Done, Down, Error, Listing, Pr, Preview, Session, Start, StartOptions, State, Sweep, Verdict,
+    Worktree,
+};
 
 use super::*;
 
@@ -158,6 +161,13 @@ impl Api for Fake {
     fn sweep(&mut self, paths: &[String]) -> Result<Done, Error> {
         self.said(format!("sweep {}", paths.join(",")))
     }
+    fn start_options(&mut self) -> Result<StartOptions, Error> {
+        self.said("start_options".into())?;
+        Ok(StartOptions::default())
+    }
+    fn start(&mut self, s: &Start) -> Result<Done, Error> {
+        self.said(format!("start {:?} {:?}", s.input, s.brief))
+    }
 }
 
 impl Fake {
@@ -219,6 +229,12 @@ fn each_request_reaches_its_call_and_its_answer_comes_back() {
         Request::Down(d.clone()),
         Request::SweepPreview,
         Request::Sweep(vec!["/w/x".into(), "/w/y".into()]),
+        Request::StartOptions,
+        Request::Start(Start {
+            input: Some("n".into()),
+            brief: "two\nlines".into(),
+            ..Start::default()
+        }),
     ] {
         ask.send(r).unwrap();
     }
@@ -241,6 +257,8 @@ fn each_request_reaches_its_call_and_its_answer_comes_back() {
             "down a true",
             "sweep_preview",
             "sweep /w/x,/w/y",
+            "start_options",
+            "start Some(\"n\") \"two\\nlines\"",
         ]
     );
     let kinds: Vec<&str> = answers
@@ -251,6 +269,8 @@ fn each_request_reaches_its_call_and_its_answer_comes_back() {
             Reply::DownPreview(got, _) if got == d => "down preview",
             Reply::DownPreview(..) => "another's preview",
             Reply::SweepPreview(_) => "sweep preview",
+            Reply::StartOptions(_) => "start options",
+            Reply::Started(_) => "started",
         })
         .filter(|k| *k != "listing")
         .collect();
@@ -262,7 +282,9 @@ fn each_request_reaches_its_call_and_its_answer_comes_back() {
             "down preview",
             "done",
             "sweep preview",
-            "done"
+            "done",
+            "start options",
+            "started",
         ]
     );
 }
@@ -370,6 +392,50 @@ fn a_refusal_of_several_lines_is_shown_whole() {
         [
             "refusing: these would be lost: ??",
             "notes.txt Commit them."
+        ]
+    );
+}
+
+#[test]
+fn draws_the_new_sessions_form() {
+    use crate::app::{Field, Form, Mode};
+    let mut app = App::default();
+    app.reply(Reply::Listing(Ok(listing(vec![session("a")]))));
+    let options = StartOptions {
+        repos: vec!["api".into()],
+        profiles: vec!["work".into()],
+        harnesses: vec!["claude".into(), "codex".into()],
+        default_repo: None,
+    };
+    app.mode = Mode::Start {
+        options: Some(options),
+        form: Form {
+            field: Field::Input,
+            place: 1,
+            harness: 2,
+            title: "A title".into(),
+            input: "issue_5".into(),
+            ..Form::default()
+        },
+    };
+    let s = screen(&app, 70, 14);
+    assert_eq!(
+        s[1..8],
+        [
+            "┌ new session ───────────────────────────────────────────────────────┐",
+            "│  repo/profile  repo api                                            │",
+            "│  harness       codex                                               │",
+            "│  model                                                             │",
+            "│  title         A title                                             │",
+            "│> name or URL   issue_5▏                                            │",
+            "│  brief         written next, in your editor                        │",
+        ]
+    );
+    assert_eq!(
+        s[12..],
+        [
+            "enter write the brief in your editor, then start · esc cancel",
+            "tab/↑↓ field · ←→ choose · type to fill in",
         ]
     );
 }
