@@ -366,6 +366,13 @@ fn up(
                     let running = matches!(st, State::Running { .. });
                     (plan_reach(&ctx, &e, st, &label, &opts)?, !running)
                 }
+                // Starting one would open its tab in front.
+                HomeTarget::New if up.no_focus => {
+                    return Err(format!(
+                        "--no-focus is for messaging a session; {name}'s home has none. Start one with `yo {name} 'message'`"
+                    )
+                    .into());
+                }
                 HomeTarget::New => {
                     writeln!(
                         out,

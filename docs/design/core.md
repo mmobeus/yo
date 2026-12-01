@@ -1371,7 +1371,10 @@ This replaces the phase list in #9. Each phase is useful on its own.
    the message isn't delivered, and yo says so rather than bringing the
    tab forward. A delivery that needs no tab is phase 5's: ACP
    `session/prompt` for both, and the relay (see [messages](#messages)).
-   A stopped session is still resumed in a tab.
+   A stopped session is still resumed in a tab. Nothing is started,
+   though: a NAME with no session, an agent's home or a `NAME-home` repo
+   with none, is refused with how to start it (#133), the agent's in
+   `agent::plan_home`, as a plan with `background` set.
 
    Left after phase 4, for later:
    - an only-these filter on `plan_down_children_of`, as sweep has, so

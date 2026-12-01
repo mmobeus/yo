@@ -1723,6 +1723,113 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
     );
 }
 
+/// Agent cindy (repo api) and repo ops-home, each with its home session
+/// recorded: cindy's running as pid 41 on ttys009, ops's as pid 42 on
+/// ttys010, iTerm listing both tabs.
+fn homes() -> (TempDir, Arc<FakeSys>) {
+    let (t, sys) = sandbox(Some(
+        r#"{"repos": {"api": {"path": "~/src/api"}, "ops-home": {"path": "~/src/ops", "mode": "here"}},
+            "agents": {"cindy": {"repo": "api"}}}"#,
+    ));
+    let home = t.path();
+    let ledger = home.join(".local/state/yo/sessions");
+    fs::create_dir_all(&ledger).unwrap();
+    let sessions = home.join(".claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    for (dir, key, id, pid, tty, name) in [
+        (
+            "src/api-worktrees/agent-cindy",
+            "cindy",
+            "s-c",
+            41,
+            "ttys009",
+            "cindy-home",
+        ),
+        ("src/ops", "ops", "s-o", 42, "ttys010", "ops-1"),
+    ] {
+        let d = home.join(dir);
+        fs::create_dir_all(d.join(".git")).unwrap();
+        fs::write(
+            ledger.join(format!("{key}.json")),
+            format!(
+                r#"{{"worktree": "{}", "sessionId": "{id}", "name": "{name}", "mode": "here"}}"#,
+                d.display()
+            ),
+        )
+        .unwrap();
+        fs::write(
+            sessions.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid": {pid}, "sessionId": "{id}", "cwd": "{}"}}"#,
+                d.display()
+            ),
+        )
+        .unwrap();
+        sys.add_process(pid, "claude", Some(tty));
+    }
+    fs::create_dir_all(home.join("src/api/.git")).unwrap();
+    sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
+    sys.answer_ok(
+        "osascript",
+        &["-"],
+        "/dev/ttys009\tpty-W/40\n/dev/ttys010\tpty-W/41\n",
+    );
+    (t, sys)
+}
+
+#[test]
+fn no_focus_reaches_an_agents_home_and_a_home_repo() {
+    let (t, sys) = homes();
+    for (args, pid, tty) in [
+        (
+            &["agent", "cindy", "--no-focus", "--dry-run", "hi"][..],
+            41,
+            "ttys009",
+        ),
+        (&["cindy", "--no-focus", "--dry-run", "hi"], 41, "ttys009"),
+        (&["ops", "--no-focus", "--dry-run", "hi"], 42, "ttys010"),
+    ] {
+        let out = yo(&sys, t.path(), args);
+        assert_eq!(out.code, 0, "{args:?}: {}", out.err);
+        let want =
+            format!("type into the tab of pid {pid} (/dev/{tty}), without bringing it forward: hi");
+        assert!(out.out.contains(&want), "{args:?}: {}", out.out);
+    }
+    let out = yo(&sys, t.path(), &["agent", "cindy", "--no-focus"]);
+    assert_eq!(
+        out.err,
+        "yo: --no-focus needs a message: it types one into a running session's tab without bringing the tab forward\n"
+    );
+}
+
+#[test]
+fn no_focus_wont_start_an_agents_home_or_a_home_repos_session() {
+    let (t, sys) = homes();
+    let ledger = t.path().join(".local/state/yo/sessions");
+    fs::remove_file(ledger.join("cindy.json")).unwrap();
+    fs::remove_file(ledger.join("ops.json")).unwrap();
+    fs::remove_dir_all(t.path().join(".claude/sessions")).unwrap();
+    let before = snapshot(t.path());
+    for args in [
+        &["agent", "cindy", "--no-focus", "--dry-run", "hi"][..],
+        &["cindy", "--no-focus", "hi"],
+    ] {
+        let out = yo(&sys, t.path(), args);
+        assert_eq!(
+            out.err,
+            "yo: Cindy's home has no session to message without bringing its tab forward; start it with `yo agent cindy`\n",
+            "{args:?}"
+        );
+    }
+    let out = yo(&sys, t.path(), &["ops", "--no-focus", "hi"]);
+    assert_eq!(
+        out.err,
+        "yo: --no-focus is for messaging a session; ops's home has none. Start one with `yo ops 'message'`\n"
+    );
+    assert_eq!(snapshot(t.path()), before);
+    assert!(!sys.calls().iter().any(|c| c.program == "osascript"));
+}
+
 #[test]
 fn a_codex_session_learns_its_id_and_resumes_by_it() {
     let (t, sys, api) = with_clone();
