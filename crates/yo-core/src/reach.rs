@@ -45,10 +45,8 @@ pub struct Typing<'a> {
 /// offers no other way.
 ///
 /// A message typed in the background ends with Enter that nobody sees, so
-/// it's planned against what the session is doing ([`waits`]): refused if
-/// it's waiting on a person (Enter could answer a permission prompt), and
-/// typed with its tab brought forward, as a focused send is, if yo can't
-/// tell.
+/// it's planned against what the session is doing ([`unseen`]), and checked
+/// again just before it's typed ([`crate::plan::execute`]).
 pub fn plan_focus(
     ctx: &Ctx,
     harness: &str,
@@ -84,19 +82,10 @@ pub fn plan_focus(
     let mut notes = Vec::new();
     let background = typing.background
         && message.is_some()
-        && match waits(ctx, harness, live.iter().find(|l| l.pid == pid)) {
-            Waits::No => true,
-            Waits::Yes(why) => {
-                let on = why.map_or_else(String::new, |w| format!(" ({w})"));
-                return Err(Error::Refused(format!(
-                    "{label} is waiting on you{on}, so yo didn't type your message: \
-                     unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
-                )));
-            }
-            Waits::Unknown => {
-                notes.push(Note::Info(format!(
-                    "yo can't tell whether {label} is waiting on a prompt, so it types your message with its tab brought forward"
-                )));
+        && match unseen(ctx, harness, live.iter().find(|l| l.pid == pid), label)? {
+            None => true,
+            Some(n) => {
+                notes.push(n);
                 false
             }
         };
@@ -111,6 +100,7 @@ pub fn plan_focus(
     Ok(Plan {
         notes,
         actions: vec![Action::Focus {
+            harness: harness.to_string(),
             pid,
             tty,
             tab: tab.map(str::to_string),
@@ -122,42 +112,88 @@ pub fn plan_focus(
     })
 }
 
+/// Whether a message can be typed unseen into `l`, a running session of
+/// `harness` as yo found it (if it did): refused if it waits on a person (Enter could answer a
+/// permission prompt); a note saying why, if yo can't tell, and it's to be
+/// typed with its tab brought forward, as a focused send is. Best effort:
+/// a session can reach a prompt between this and the typing, and Claude's
+/// session file can lag one.
+pub(crate) fn unseen(
+    ctx: &Ctx,
+    harness: &str,
+    l: Option<&LiveSession>,
+    label: &str,
+) -> Result<Option<Note>> {
+    match waits(ctx, harness, l) {
+        Waits::No => Ok(None),
+        Waits::Yes(why) => {
+            let on = why.map_or_else(String::new, |w| format!(" ({w})"));
+            Err(Error::Refused(format!(
+                "{label} is waiting on you{on}, so yo didn't type your message: \
+                 unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
+            )))
+        }
+        Waits::Unknown(why) => {
+            let because = why.map_or_else(String::new, |w| format!(" ({w})"));
+            Ok(Some(Note::Info(format!(
+                "yo can't tell whether {label} is waiting on a prompt{because}, so it types your message with its tab brought forward"
+            ))))
+        }
+    }
+}
+
 /// Whether a running session waits on a person, as far as yo can tell.
 #[derive(Debug, PartialEq)]
 enum Waits {
     /// It does, on what if it says.
     Yes(Option<String>),
     No,
-    /// yo can't tell: its harness says nothing yo knows, or says it's
-    /// working but can't say when it stops at a prompt.
-    Unknown,
+    /// yo can't tell, and why if there's something to do about it: its
+    /// harness says nothing yo knows, or says it's working but can't say
+    /// when it stops at a prompt.
+    Unknown(Option<String>),
 }
 
 /// What `l`, a session of `harness` running, waits on. Idle is never at a
 /// prompt (a prompt comes within a turn). Working is known for a harness
-/// that says when it waits ([`crate::harness::Capabilities::says_waiting`]),
-/// or for one whose hook logs a prompt (Codex's `PermissionRequest`), when
-/// yo's hooks are in its hooks file and approved, as [`crate::status`]
-/// reads it.
+/// that says when it waits ([`crate::harness::Capabilities::says_waiting`]).
+/// For one whose hook logs a prompt (Codex's `PermissionRequest`), a prompt
+/// logged since it last wrote is one, as `yo sessions` reads it
+/// ([`crate::status::asked`]); none logged says it isn't only if the log
+/// could be read and yo's hooks are current and approved, since otherwise
+/// a prompt would go unlogged.
 fn waits(ctx: &Ctx, harness: &str, l: Option<&LiveSession>) -> Waits {
     let (Some(l), Ok(h)) = (l, ctx.harness(harness)) else {
-        return Waits::Unknown;
+        return Waits::Unknown(None);
     };
     match &l.status {
         Some(LiveStatus::Waiting(why)) => Waits::Yes(why.clone()),
         Some(LiveStatus::Idle) => Waits::No,
         Some(LiveStatus::Working) if h.capabilities().says_waiting => Waits::No,
-        Some(LiveStatus::Working)
-            if h.global_hook(&*ctx.sys)
-                .is_some_and(|g| g.current && g.approved) =>
-        {
+        Some(LiveStatus::Working) => {
+            let Some(hook) = h.global_hook(&*ctx.sys) else {
+                return Waits::Unknown(None);
+            };
             let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&[(&l.harness, &l.id)]);
-            match crate::status::asked(&needs, l) {
-                Some((_, why)) => Waits::Yes(why),
-                None => Waits::No,
+            if let Ok(n) = &needs
+                && let Some((_, why)) = crate::status::asked(n, l)
+            {
+                return Waits::Yes(why);
             }
+            let name = h.name();
+            Waits::Unknown(Some(if needs.is_err() {
+                "yo couldn't read its event log".to_string()
+            } else if hook.installed.is_none() {
+                format!("yo's {name} hooks aren't installed: yo setup adds them")
+            } else if !hook.current {
+                format!("yo's {name} hooks aren't current: yo setup fixes that")
+            } else if !hook.approved {
+                format!("yo's {name} hooks aren't approved: yo setup fixes that")
+            } else {
+                return Waits::No;
+            }))
         }
-        _ => Waits::Unknown,
+        _ => Waits::Unknown(None),
     }
 }
 
@@ -902,15 +938,26 @@ mod tests {
         let live = c.live();
         assert_eq!(live[0].status, Some(LiveStatus::Working), "{live:?}");
 
+        let cant_tell = |why: &str| {
+            let p = bg(&c, &e, 40).unwrap();
+            assert!(!typed_in_background(&p));
+            assert_eq!(
+                p.notes,
+                [Note::Info(format!(
+                    "yo can't tell whether feat is waiting on a prompt ({why}), so it types your message with its tab brought forward"
+                ))]
+            );
+        };
+
         // Without yo's hooks, a prompt goes unlogged: can't tell.
-        assert!(!typed_in_background(&bg(&c, &e, 40).unwrap()));
+        cant_tell("yo's codex hooks aren't installed: yo setup adds them");
 
         // With them, approved: no prompt logged, so typed in the background.
         let codex = t.path().join(".codex");
         let hook = c.harness("codex").unwrap().global_hook(&*c.sys).unwrap();
         fs::write(&hook.path, hook.with.unwrap()).unwrap();
         // Installed, not approved yet: Codex runs none of them.
-        assert!(!typed_in_background(&bg(&c, &e, 40).unwrap()));
+        cant_tell("yo's codex hooks aren't approved: yo setup fixes that");
         let file = hook.path;
         let approvals: String = ["session_end", "permission_request"]
             .iter()
@@ -922,6 +969,13 @@ mod tests {
             })
             .collect();
         fs::write(codex.join("config.toml"), approvals).unwrap();
+        assert!(typed_in_background(&bg(&c, &e, 40).unwrap()));
+
+        // A log yo can't read could hold a prompt: can't tell.
+        let unreadable = c.paths.events().join("2026-11-26.jsonl");
+        fs::create_dir_all(&unreadable).unwrap();
+        cant_tell("yo couldn't read its event log");
+        fs::remove_dir(&unreadable).unwrap();
         assert!(typed_in_background(&bg(&c, &e, 40).unwrap()));
 
         // Its hook logged a prompt after it last wrote: refused.
@@ -938,13 +992,65 @@ mod tests {
                 },
             })
             .unwrap();
-        match bg(&c, &e, 40) {
+        let refused = || match bg(&c, &e, 40) {
             Err(Error::Refused(m)) => assert!(
                 m.starts_with("feat is waiting on you (permission prompt)"),
                 "{m}"
             ),
             other => panic!("{other:?}"),
+        };
+        refused();
+
+        // yo's hooks out of date (yo moved, say), the prompt they logged
+        // still counts, as yo sessions shows it: one rule for both.
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace(&hook.command, "/old/yo hook")).unwrap();
+        assert!(
+            !c.harness("codex")
+                .unwrap()
+                .global_hook(&*c.sys)
+                .unwrap()
+                .current
+        );
+        refused();
+        let all = crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), None);
+        assert_eq!(all[0].state, crate::status::Status::NeedsYou);
+    }
+
+    #[test]
+    fn a_background_message_is_checked_again_just_before_its_typed() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        claude(&t, &sys, 42, Some("ttys003"), r#""idle""#);
+        let p = bg(&c, &entry(&t), 42).unwrap();
+        assert!(typed_in_background(&p));
+
+        // At a prompt by the time it's typed: refused, nothing typed.
+        claude(
+            &t,
+            &sys,
+            42,
+            Some("ttys003"),
+            r#""waiting", "waitingFor": "permission prompt""#,
+        );
+        let mut said = Said::default();
+        match execute(&c, &p, &Typer, &mut said) {
+            Err(Error::Refused(m)) => assert!(m.starts_with("feat is waiting on you"), "{m}"),
+            other => panic!("{other:?} {:?}", said.0),
         }
+        assert!(said.0.is_empty(), "{:?}", said.0);
+
+        // yo can't tell by then: its tab is brought forward.
+        claude(&t, &sys, 42, Some("ttys003"), r#""thinking-hard""#);
+        let mut said = Said::default();
+        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            [
+                "yo can't tell whether feat is waiting on a prompt, so it types your message with its tab brought forward",
+                "dry focus: /dev/ttys003, then type: hi",
+            ]
+        );
     }
 
     /// Types into any terminal; focusing fails the test.

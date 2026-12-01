@@ -485,10 +485,13 @@ impl<'a> EventLog<'a> {
         Ok(())
     }
 
-    /// The log's day files, oldest first: only names yo writes.
-    fn days(&self) -> Vec<(String, PathBuf)> {
-        let Ok(rd) = fs::read_dir(&self.dir) else {
-            return Vec::new();
+    /// The log's day files, oldest first: only names yo writes. No log yet
+    /// has none.
+    fn days(&self) -> Result<Vec<(String, PathBuf)>> {
+        let rd = match fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(Error::io(&self.dir, e)),
         };
         let mut days: Vec<(String, PathBuf)> = rd
             .filter_map(|e| e.ok())
@@ -496,13 +499,13 @@ impl<'a> EventLog<'a> {
             .filter(|(name, _)| is_day(name))
             .collect();
         days.sort();
-        days
+        Ok(days)
     }
 
     /// Deletes the days that are no longer kept. Best effort.
     pub fn prune(&self) {
         let oldest = self.day(KEEP_DAYS - 1);
-        for (name, path) in self.days() {
+        for (name, path) in self.days().unwrap_or_default() {
             if name < oldest {
                 let _ = fs::remove_file(path);
             }
@@ -511,13 +514,24 @@ impl<'a> EventLog<'a> {
 
     /// Every event of the days kept, as written. A line that isn't one
     /// (cut short, or a newer yo's kind) is skipped.
-    pub fn each(&self, mut f: impl FnMut(Event)) {
+    /// A day file that can't be read is skipped too.
+    pub fn each(&self, f: impl FnMut(Event)) {
+        let _ = self.try_each(f);
+    }
+
+    /// [`each`](Self::each), and whether every day file could be read:
+    /// the first that couldn't, after the rest are read.
+    fn try_each(&self, mut f: impl FnMut(Event)) -> Result<()> {
         let oldest = self.day(KEEP_DAYS - 1);
-        for (name, path) in self.days() {
-            if name >= oldest {
-                read_lines(&path, &mut f);
+        let mut failed = None;
+        for (name, path) in self.days()? {
+            if name >= oldest
+                && let Err(e) = read_lines(&path, &mut f)
+            {
+                failed.get_or_insert(e);
             }
         }
+        failed.map_or(Ok(()), Err)
     }
 
     /// What each of `sessions` (harness, session id) was last doing, for
@@ -542,16 +556,14 @@ impl<'a> EventLog<'a> {
     }
 
     /// When each of `sessions` (harness, session id) last asked for a person
-    /// (unix ms), and why, for those that have.
-    pub fn needs_input(
-        &self,
-        sessions: &[(&str, &str)],
-    ) -> HashMap<(String, String), (i64, String)> {
-        let mut found: HashMap<(String, String), (i64, String)> = HashMap::new();
+    /// (unix ms), and why, for those that have. An error if a day file
+    /// couldn't be read, since a prompt logged there would go unseen.
+    pub fn needs_input(&self, sessions: &[(&str, &str)]) -> Result<NeedsInput> {
+        let mut found = NeedsInput::new();
         if sessions.is_empty() {
-            return found;
+            return Ok(found);
         }
-        self.each(|ev| {
+        self.try_each(|ev| {
             let (Some(h), Some(s), EventKind::NeedsInput { why }) =
                 (&ev.harness, &ev.session, &ev.kind)
             else {
@@ -564,20 +576,28 @@ impl<'a> EventLog<'a> {
             if found.get(&k).is_none_or(|(ts, _)| ev.ts >= *ts) {
                 found.insert(k, (ev.ts, clean(why, WORD)));
             }
-        });
-        found
+        })?;
+        Ok(found)
     }
 }
 
-fn read_lines(path: &Path, f: &mut impl FnMut(Event)) {
-    let Ok(bytes) = fs::read(path) else {
-        return;
+/// [`EventLog::needs_input`]'s: (harness, session id) to when (unix ms)
+/// and why.
+pub type NeedsInput = HashMap<(String, String), (i64, String)>;
+
+/// A file pruned since the log was listed has nothing to read.
+fn read_lines(path: &Path, f: &mut impl FnMut(Event)) -> Result<()> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Error::io(path, e)),
     };
     for line in bytes.split(|b| *b == b'\n') {
         if let Ok(ev) = serde_json::from_slice(line) {
             f(ev);
         }
     }
+    Ok(())
 }
 
 /// `YYYY-MM-DD.jsonl`
