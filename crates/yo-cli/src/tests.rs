@@ -1049,6 +1049,20 @@ fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(sys.calls().iter().any(|c| c.args == typed));
     assert!(typed.last().unwrap().contains("--resume abcdef12-"));
+
+    // Started by a yo from before `--runner`: the default runner types it.
+    let older: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--runner=iterm")
+        .collect();
+    let before = sys.calls().iter().filter(|c| c.args == typed).count();
+    let out = yo(&sys, &api, &older);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        sys.calls().iter().filter(|c| c.args == typed).count(),
+        before + 1
+    );
 }
 
 /// A resume from elsewhere into the session's idle pane says so; a dry run

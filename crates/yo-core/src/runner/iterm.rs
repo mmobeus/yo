@@ -87,8 +87,8 @@ pub const HIDDEN_VIEW: &str = "iTerm's CLI view";
 /// How a session runs on with no tab (see "Closing a tab" above).
 pub const TABLESS_WHY: &str = "iTerm can leave a chat running when\nits tab is closed showing CLI";
 /// iTerm's undo window: a closed tab's session still runs for 5 seconds by
-/// default, and may be brought back. With some to spare, since its end
-/// isn't seen from outside.
+/// default, and may be brought back. The bare window: those waiting on it
+/// add their own margin, since its end isn't seen from outside.
 pub const UNDO_WINDOW: Duration = Duration::from_secs(5);
 
 const PREFS: &str = include_str!("iterm/prefs.js");
@@ -270,7 +270,7 @@ pub fn tab_of(tabs: Option<&Tabs>, tab: Option<&str>, tty: Option<&str>) -> Tab 
 /// shell on `tty` is back. Typed while yo ran, the line would sit in the
 /// terminal's input, which cuts long lines off and which yo's own
 /// questions read. `false`: nothing was typed.
-fn type_when_free(sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
+pub fn type_when_free(sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
     let mut waited = Duration::ZERO;
     while sys.procs().comm(pid).is_some() {
         if waited >= OWN_WAIT {
@@ -1019,10 +1019,6 @@ impl Runner for Iterm {
 
     fn resync_titles(&self, sys: &dyn Sys) {
         let _ = sys.cmd().run(&script(RESYNC, &[]));
-    }
-
-    fn type_when_free(&self, sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
-        type_when_free(sys, pid, tty, r)
     }
 
     fn type_line(&self, sys: &dyn Sys, tty: &str, clear: &str, line: &str) -> Typed {

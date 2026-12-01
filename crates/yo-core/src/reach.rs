@@ -282,8 +282,11 @@ pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: &Shown) -> 
         State::Running { pid } if live.iter().any(|l| l.pid == pid && l.shared.is_some()) => None,
         State::Running { pid } => {
             let kind = rec.runner();
+            // A runner that can't say what it shows never says gone: no
+            // need to look its terminal up.
+            let tabs = shown.of(kind)?;
             let tty = tty_of(&*ctx.sys, pid);
-            (kind.tab_of(shown.of(kind), rec.tab(), tty.as_deref()) == Tab::Gone).then_some(pid)
+            (kind.tab_of(Some(tabs), rec.tab(), tty.as_deref()) == Tab::Gone).then_some(pid)
         }
         _ => None,
     }
@@ -311,15 +314,12 @@ pub fn await_tabless(
             .iter()
             .any(|e| tabless(ctx, &e.record, live, shown).is_some())
     };
-    if !any(live) {
-        return None;
-    }
+    // The longest undo window among those waited for.
     let wait = entries
         .iter()
         .filter(|e| tabless(ctx, &e.record, live, shown).is_some())
         .map(|e| e.record.runner().undo_window())
-        .max()
-        .unwrap_or_default()
+        .max()?
         + EXIT_SPARE;
     let mut now = live.to_vec();
     let mut waited = Duration::ZERO;

@@ -112,10 +112,7 @@ fn go(
                 line: line.clone(),
             };
             let kind = runner_kind(runner.as_deref())?;
-            let ctx = Ctx::load(sys, cwd)?;
-            let typed = Runners::real(&ctx.registry.defaults)
-                .get(kind)
-                .type_when_free(&*ctx.sys, *pid, tty, &retype);
+            let typed = kind.type_when_free(&*sys, *pid, tty, &retype);
             return Ok(i32::from(!typed));
         }
         Some(Command::Tui) => {

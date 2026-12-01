@@ -87,6 +87,18 @@ impl RunnerKind {
         RunnerKind::ALL.iter().copied().find(|k| k.as_str() == s)
     }
 
+    /// For a resume run from the very pane it reuses (`yo _type-in-pane`,
+    /// detached): waits for that yo (`pid`) to exit, then types `r` once
+    /// the shell on `tty` is back. Needs no settings, so the helper reads
+    /// no config. `false`: nothing was typed.
+    pub fn type_when_free(self, sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
+        match self {
+            RunnerKind::Iterm => iterm::type_when_free(sys, pid, tty, r),
+            #[cfg(test)]
+            RunnerKind::Second => false,
+        }
+    }
+
     /// Its name, for messages (`iTerm2`).
     pub fn name(self) -> &'static str {
         match self {
@@ -447,9 +459,6 @@ impl<R: Runner + Sync + ?Sized> Runner for &R {
     fn resync_titles(&self, sys: &dyn Sys) {
         (**self).resync_titles(sys);
     }
-    fn type_when_free(&self, sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
-        (**self).type_when_free(sys, pid, tty, r)
-    }
 }
 
 /// What each runner shows ([`Runner::tabs`]), by kind.
@@ -538,12 +547,6 @@ pub trait Runner {
     fn mark_own(&self, _sys: &dyn Sys, _pane: &str, _key: &str) {}
     /// Every session yo titled gets its title back.
     fn resync_titles(&self, _sys: &dyn Sys) {}
-    /// For a resume run from the very pane it reuses (`yo _type-in-pane`,
-    /// detached): waits for that yo (`pid`) to exit, then types `r` once
-    /// the shell on `tty` is back. `false`: nothing was typed.
-    fn type_when_free(&self, _sys: &dyn Sys, _pid: u32, _tty: &str, _r: &Retype) -> bool {
-        false
-    }
 }
 
 /// A command for a pane that has run a session before.

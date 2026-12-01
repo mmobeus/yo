@@ -886,8 +886,8 @@ else by recorded tab); `close_own_tab`; `tabs`, what the runner shows, for
 `tab_of`; and `ends_sessions`, false for the dry runner (`YO_DRY_LAUNCH`), which
 says what it would do and does none of it. Since #149 it also has the pane
 yo runs in's titles (`retitle_own`, `own_title`, `hold_title`,
-`resync_titles`), `mark_own` and `type_when_free`, each doing nothing by
-default, for a runner with no titles or panes. Since #148 there's one runner per
+`resync_titles`) and `mark_own`, each doing nothing by default, for a
+runner with no titles or panes. Since #148 there's one runner per
 `RunnerKind` (`Runners`), and a session is reached through the one its
 record names (see [Runners: beyond iTerm](#runners-beyond-iterm)); what they
 show is kept per kind (`Shown`), so a recorded tab is looked for only in its
@@ -1059,7 +1059,8 @@ behind the trait first:
   `title` and `adopt`.
 - **Commands calling iTerm directly:** done in #149: `yo adopt`, `yo title`
   and the hidden `_type-in-pane` go through the pane's runner (`Runner`'s
-  title methods, `mark_own`, `type_when_free`). Titles stay real under
+  title methods and `mark_own`; `RunnerKind::type_when_free`, which needs
+  no settings, so the detached helper reads no config). Titles stay real under
   `YO_DRY_LAUNCH`, as they were: it only ever kept yo from opening tabs.
   `_type-in-pane` and `_end-session` take `--runner`, the default kind when
   it's left out.
