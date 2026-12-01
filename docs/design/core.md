@@ -1012,6 +1012,243 @@ pub struct LaunchSpec {
   closes its side first.
 - **Remote workers** (phase 7) are another machine's daemon, reached through a
   hub. The trait makes no assumption of a tab, a tty or a local process.
+- **Other terminals** (tmux first) and yo on Linux: researched in #145, in
+  [runners: beyond iTerm](#runners-beyond-iterm). Not built.
+
+## Runners: beyond iTerm
+
+Research for #145 (2026-11-30): what it takes to run sessions somewhere
+other than iTerm2, tmux first, and to run yo on Linux. None of it is built;
+the build issues proposed on #145 are where it would be, and
+[ordering](#ordering) says in what order.
+
+### Where iTerm and macOS show today
+
+The workspace already builds and passes its tests on Linux: CI runs on
+`ubuntu-latest`, nothing in `crates/` is gated on `target_os`, and no
+dependency is macOS-only. What's left is behaviour, in three kinds.
+
+**Runner-specific, but outside the runner.** A second runner needs these
+behind the trait first:
+
+- **One runner acts on everything.** `yo-cli` builds `Iterm` (or
+  `DryLaunch`) in two places in `run.rs`, and records are written with
+  `RunnerKind::Iterm` hard-coded (`create.rs`, `agent.rs`, and
+  `DryLaunch::kind`). `Record.runner` is shown (`yo sessions -o json`
+  has it, through `SessionStatus.runner`) but never used to choose a
+  runner, so a record's runner doesn't decide what reaches it.
+- **Tab ids:** `valid_tab` accepts only iTerm's `<window id>/<tab id>`, and
+  the ledger drops any other `tab` as no tab.
+- **"Which pane am I in":** `Ctx::own_tab_env` reads `ITERM_SESSION_ID`, and
+  `yo title` reads it itself.
+- **Commands calling iTerm directly:** `yo adopt`, `yo title` and the hidden
+  `_type-in-pane` call `Iterm::own_title`, `own_tab`, `mark_own`,
+  `resync_titles`, `retitle_own`, `hold_title` and `type_when_free`.
+- **The workgroup's hidden peer is reasoned about in the core:** `down`'s
+  `confirm_tab` (an untitled pane may be the CLI peer; a terminal shown
+  nowhere may be hidden in the tab), `quit_session`'s in-view check,
+  `tab_of`'s "tab shown but terminal not", `Focused::TabOnly`, and
+  `plan.rs`'s rule that background typing goes only by terminal.
+- **Timing sized to iTerm's undo window:** `end.rs`'s `AFTER_CLOSE` and the
+  wait for a closed tab in `reach.rs`.
+- **`yo setup`'s workgroup and profile steps**, which `setup.rs` runs by
+  calling `iterm::` directly, and the `--no-iterm` flag.
+- **iTerm's settings in the shared `Defaults`:** `layout`, `window_mode`,
+  `window_group`, `win_width`/`win_height` (pixels), `iterm_profile`; and
+  `Launched::Opened { split }`.
+- `harness::programs()`, the job names for iTerm's triggers, is fine where
+  it is: only the iTerm runner reads it.
+
+**OS-specific.** These break on Linux whatever the runner:
+
+- `terminal_rows` runs `stty -f /dev/tty size`, which is BSD; GNU `stty`
+  wants `-F`. On Linux it fails quietly and `yo sessions --watch` frames
+  aren't sized. The `TIOCGWINSZ` ioctl, or `stty size </dev/tty`, works on
+  both.
+- The needs-you notification is `osascript`'s `display notification`, and
+  nothing elsewhere. On Linux, `notify-send` (libnotify) where it's
+  installed.
+- Codex's liveness and working directory come from `lsof`, which Linux
+  often doesn't have installed, and without it Codex sessions are never
+  live, silently. `/proc/PID/fd` and `/proc/PID/cwd` give the same.
+- `ps -o comm=,command=,tty=,ppid=` and `ps -t` work with procps (terminals
+  come back as `pts/3`, and `tty_of` adds `/dev/`), but not with busybox.
+  Linux cuts `comm` at 15 characters, which `claude` and `codex` fit; a
+  harness that runs under node (npm's `claude`) shows as `node` unless it
+  renames itself. To check on Linux.
+- Releases are `aarch64-apple-darwin` and `x86_64-apple-darwin` only:
+  `cargo xtask dist` refuses to run off macOS, the release job runs on
+  `macos-latest`, and the tap carries darwin checksums only.
+
+**Cosmetic:** messages and comments that say iTerm (`plan.rs`, `down.rs`,
+`render.rs`, `teardown.rs`, `ledger_cmds.rs`, ...), and "iTerm2 tab" in the
+skills yo installs. They get runner-neutral words when a second runner
+lands.
+
+### tmux, method by method
+
+Checked by hand with tmux 3.8 on macOS, against Claude Code 2.1.333 and
+Codex 0.172.0, on a private server (`tmux -L`), first with no client
+attached and then with one.
+
+**What things become:**
+
+- **A tab is a tmux window** (`@3`), and **a session's pane a pane**
+  (`%12`). Both ids are unique on their server and last as long as it does;
+  they start again after the server restarts, as iTerm's tab ids can name
+  another tab after iTerm restarts, so the same confirm-before-closing rule
+  applies (by `@yo-title` or terminal).
+- **yo's shared window is a tmux session** named after the group (`yo`),
+  and `--new-window` is a tmux session of its own.
+- **The shell beside a session is a split pane** (`split-window`), and it's
+  listed like any other. tmux has no hidden members: every pane's terminal
+  is listed whatever its window shows, so a session whose terminal is shown
+  nowhere is gone, never hidden. None of the workgroup reasoning applies.
+- **iTerm's `user.yoSession` and `user.yoTitle` become pane user options**,
+  `@yo-session` and `@yo-title` (`set-option -p`), read back with
+  `list-panes -F '#{@yo-session}'`. Checked.
+
+**The methods:**
+
+- **`launch`:** `new-window -d -t yo: -n TITLE -c DIR -P -F '#{window_id}
+  #{pane_id} #{pane_tty}' COMMAND` (or `new-session -d -s yo` when there's
+  no `yo` session yet). It prints the window, pane and terminal at once, so
+  nothing is looked up afterwards. A command given this way runs with no
+  shell (the pane's pid is the harness's) and its pane closes when it
+  exits. For a shell left behind, and for reuse, start the default shell
+  and type the command into it, as the iTerm runner does: then
+  `pane_current_command` shows the foreground job (`zsh`, then `sleep`,
+  checked), which is the "is its shell in front" test for reuse. Claude
+  shows there as its version (`2.1.333`), so harnesses are still found
+  through the process table, not by that name.
+- **`tabs`:** `list-panes -a -F` with `#{pane_tty}`, `#{window_id}`,
+  `#{pane_id}`, `#{@yo-title}` and `#{@yo-session}`. The panes' terminals
+  matched the harnesses' own (`ps -o tty`) exactly.
+- **`type_line`:** the harness's clear keys as key names (`send-keys -t %N
+  C-u`), then `send-keys -t %N -l -- TEXT`, a pause, and `send-keys -t %N
+  Enter`. Typed into Claude and Codex with no client attached, and both
+  answered; nothing a client shows changes. One trap: tmux reads its
+  arguments as a list of commands, so an argument ending in `;` ends the
+  command and loses the `;` (checked: `… x ;` arrived as `… x `). A
+  trailing `;` is sent as `\;`; a leading `-` is safe after `--`. Pasting
+  instead (`load-buffer -` and `paste-buffer -p`) avoids the parsing, but
+  a TUI treats a paste differently from typing (Claude folds long pastes),
+  so typing it is.
+- **`focus`:** `select-window` and `select-pane` change what the tmux
+  session shows, and a client then has to be switched to it:
+  `switch-client -c CLIENT -t %N`. Checked with one client. With none,
+  `switch-client` fails (`no current client`), but `select-window` still
+  works, so whoever attaches next sees the session. So focus switches the
+  caller's own client when yo runs inside tmux, else the most recently
+  active one (`list-clients -F '#{client_activity} #{client_name}'`), and
+  with none attached says so, with the `tmux attach -t yo` to run.
+  Bringing the terminal app itself forward isn't tmux's to do.
+- **`close_tab`:** `kill-window -t @W`. Claude and Codex both exited on it
+  (a hangup), so unlike an iTerm workgroup tab, closing one never leaves its
+  session running with no tab. `down` ending the session first, and quitting
+  Codex with `/quit`, stay as they are.
+- **`own_tab` and `close_own_tab`:** `$TMUX_PANE` (checked) names the pane,
+  and `$TMUX` holds the server's socket path, pid and session, so a yo
+  inside tmux knows which server to talk to.
+- **Titles:** the window name is the tab's title. A window named when it's
+  made (`-n`) has `automatic-rename` off, and `allow-rename` is off by
+  default, so the titles the harnesses set (Claude `✳ spike-c1`, Codex
+  `Reply PONG | x1`, both landing in `pane_title`) don't replace it, with
+  no title-locking profile. `yo title` is `rename-window` and `@yo-title`.
+- **Detached sessions** work fully, except focus, as above.
+- **A yo started outside tmux** talks to a server by its socket: the
+  default one unless a `tmux.socket` setting names another. With no server
+  running, `launch` starts one (`new-session -d`), and its sessions run
+  detached until someone attaches.
+
+Seen once and not again: a Codex window closed when the throwaway client
+attached and resized it. Resizing again (to 200x50 and 60x20) and another
+turn didn't repeat it. Worth watching for when tmux is built.
+
+**What the trait needs for tmux** is small, and ACP needs the same:
+
+- `RunnerKind::Tmux`, and the runner chosen per record (below).
+- Tab ids checked by the runner that gave them, not by `valid_tab`'s shape.
+- The caller's own pane from the runner (`TMUX_PANE`), not from `Ctx`.
+- A way for `focus` to say "no client to show it in".
+- The runner saying itself whether a session's pane is shown, hidden or
+  gone, so the workgroup inferences move into the iTerm runner.
+- `yo title`, `yo adopt` and the reuse typing as trait methods, and
+  `yo setup`'s steps per runner (tmux has none).
+- Each runner's settings in a section of their own (`iterm.layout`,
+  `tmux.socket`, ...), and `Launched` without iTerm's `split`.
+
+### Other terminals
+
+From their docs, not tried:
+
+| terminal | launch, list, type, focus, close, title | per-pane variable | the pane's terminal | setup | where |
+| --- | --- | --- | --- | --- | --- |
+| WezTerm | `wezterm cli spawn`, `list --format json`, `send-text --no-paste`, `activate-pane`, `kill-pane`, `set-tab-title` ([cli](https://wezterm.org/cli/cli/index.html)) | only from Lua, not the CLI ([user vars](https://wezterm.org/recipes/passing-data.html)) | not in the documented `list` fields ([list](https://wezterm.org/cli/cli/list.html)); `get_tty_name` exists in Lua | none; `WEZTERM_PANE` | Linux, macOS |
+| Kitty | `kitten @ launch --type=tab`, `ls`, `send-text`, `focus-window`, `close-window`, `set-tab-title` ([remote control](https://sw.kovidgoyal.net/kitty/remote-control/)) | `--var`, matched by `var:` | none listed; from the pid through `ps` | `allow_remote_control` (off by default), and `listen_on` to reach it from outside ([conf](https://sw.kovidgoyal.net/kitty/conf/)); `KITTY_WINDOW_ID` | Linux, macOS |
+| Ghostty | macOS: AppleScript (`new tab`, `input text`, `focus`, `close`) ([AppleScript](https://ghostty.org/docs/features/applescript)), a preview in 1.3; 1.4 adds the terminal's tty and a `name override` ([1.4.0](https://ghostty.org/docs/install/release-notes/1-4-0)). Linux: only `+new-window` and `+new-tab` | none | macOS 1.4: yes | macOS Automation permission | macOS (Linux can only launch) |
+| Zellij | `zellij action new-tab`, `list-panes --json`, `write-chars`, `focus-pane-id`, `close-pane`, `rename-tab-by-id` ([actions](https://zellij.dev/documentation/cli-actions.html)), mostly from 0.44 | none | none listed | none; `ZELLIJ_PANE_ID` | Linux, macOS |
+| Alacritty | `alacritty msg create-window` only ([msg](https://alacritty.org/cmd-alacritty-msg.html)) | | | | not a runner |
+
+Worth a runner, after tmux: **WezTerm** first (everything from its CLI, no
+setup, both systems; to confirm on a real install whether `list` gives the
+tty, whether `activate-pane` raises the window, and whether a set title
+holds), then **Kitty** (full coverage and real per-pane variables, but the
+user has to turn remote control on, with its security trade-off). Ghostty
+waits until its scripting covers Linux and leaves preview; Zellij is a
+multiplexer like tmux and adds little beside it. Each is wanted only if
+someone uses it without tmux, so none is proposed yet.
+
+### Choosing a runner
+
+- **A `runner` setting** (`iterm` or `tmux`), set where `harness` is (the
+  defaults, a repo, a profile), and `--runner` to override it. With none
+  set: `tmux` when yo runs inside tmux (`$TMUX`), `iterm` on macOS
+  otherwise (today's behaviour, from any terminal), `tmux` elsewhere.
+- **The record's runner decides what reaches it.** Records already carry
+  `runner` (absent means iTerm); a launch writes the runner that made it,
+  and resume, focus, send and down go through that one, not the default.
+  A tmux session is reached through tmux from an iTerm tab, and the other
+  way round.
+- **`yo sessions`:** a `RUNNER` column in `-o wide`, beside `HARNESS`,
+  and in the TUI's detail pane (`-o json` has the field already). The
+  default view doesn't change.
+
+### Linux beyond the runner
+
+- **Finding sessions:** Claude's session files give pids as now, and their
+  terminals come from `ps` (`/dev/pts/N`). Codex's open files and working
+  directory come from `/proc` rather than `lsof`. To check on a Linux
+  machine: the process names `ps` gives for each harness, as installed.
+- **Notifications:** `notify-send` where it's on the `PATH`, else nothing,
+  as off a Mac today.
+- **`terminal_rows`** by ioctl rather than BSD `stty`.
+- **`yo setup`** has no iTerm steps off macOS, as if `--no-iterm` were given.
+- **Releases:** Linux targets (`x86_64` and `aarch64`, `-unknown-linux-musl`
+  for one static binary), built on Linux runners; `cargo xtask dist` per
+  target; the tap's formula gains `on_linux` blocks, which Homebrew on
+  Linux installs the same way.
+- **CI** already runs on Linux. The tmux runner is tested as the iTerm one
+  is, through `Sys` with its commands checked, and tried by hand.
+
+### Ordering
+
+1. **The runner seam**, with no change in behaviour: the runner chosen per
+   record, ids checked by their runner, the own-pane variable, title and
+   adopt behind the trait, pane visibility answered by the runner, setup
+   steps and settings per runner. It comes before both tmux and phase 5:
+   the ACP runner needs the same seam (records with different runners, a
+   session with no tab), and ACP strains the trait more (no terminal at
+   all), so the seam is shaped with it in mind, by the design's `Location`,
+   without building any of ACP.
+2. **The tmux runner**, on macOS first, where it can be tried beside iTerm,
+   with the `runner` setting, the `$TMUX` default and the `RUNNER` column.
+3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
+   Codex, checked on a Linux machine with tmux.
+4. **Linux releases** and Homebrew on Linux.
+
+Phase 5 can start once the seam is in, beside the tmux runner. Other
+terminals wait until someone asks for one.
 
 ## Messages
 
