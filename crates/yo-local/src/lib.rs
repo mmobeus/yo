@@ -440,10 +440,7 @@ fn session(s: &SessionStatus) -> Session {
         repo: s.repo.clone(),
         profile: s.profile.clone(),
         harness: s.harness.clone(),
-        runner: match &s.background {
-            Some(_) => "bg".to_string(),
-            None => s.runner.unwrap_or_default().as_str().to_string(),
-        },
+        runner: s.runner_label(),
         branch: s.branch.clone(),
         pr: s.pr.as_ref().map(|p| Pr {
             number: p.number,

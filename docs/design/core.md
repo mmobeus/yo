@@ -204,7 +204,8 @@ Wails was considered and rejected.
               | ledger · resolve (`yo NAME`) · create · resume · down |
               | sweep · events · status                               |
               | harnesses: claude · codex · ...                        |
-              | runners: iterm · tmux · bg (the harness's own) · ...  |
+              | runners: iterm · tmux · ...                           |
+              | background: each harness's own, taken over in a tab   |
               | sys: clock, ids, processes, fs roots (fakeable)       |
               +-------------------------------------------------------+
 ```
@@ -335,7 +336,8 @@ yo-core/src/
   events.rs     event types, append, read, tail
   status.rs     the status model: a fold over records, liveness and events
   harness/      the Harness trait; claude.rs (live sessions; later settings layer, trust, memory, hooks, agents), codex/
-  runner.rs     the Runner trait, the dry runner; iterm.rs (and its scripts in iterm/). From phase 5, bg.rs: the background runner, over each harness's `Background`
+  runner.rs     the Runner trait, the dry runner; iterm.rs (and its scripts in iterm/), tmux.rs
+  background.rs background sessions (phase 5): started, taken over in a tab and stopped through each harness's `Background`; not a runner
   message.rs    delivering a message: choosing a method, and the result
 ```
 
@@ -912,7 +914,7 @@ else gets a new tab.
 
 ```rust
 pub trait Runner {
-    fn kind(&self) -> RunnerKind;                                  // iterm | tmux | bg | ...
+    fn kind(&self) -> RunnerKind;                                  // iterm | tmux | ... (a background session isn't a runner)
     fn launch(&self, h: &dyn Harness, spec: &LaunchSpec) -> Result<Launched>;
     fn locate(&self, live: &LiveSession) -> Option<Location>;      // where it is, if this runner can tell
     fn deliver(&self, at: &Location, message: &str) -> Result<Delivered>;
@@ -999,11 +1001,12 @@ pub struct LaunchSpec {
   its first message) may be working too. Records keep `--from`, so a
   session can find the ones it started (`down --children`), however it was
   named (`session::started_from`).
-- **Background** (`bg`, phase 5): for sessions nobody is watching, run by
-  the harness's own background mode (Claude's `claude --bg`, a Codex
-  app-server yo starts) and taken over live in its TUI, in a tab. See
-  [background sessions](#background-sessions), which also says why ACP was
-  set aside for it.
+- **Background** (phase 5): not a runner. Sessions nobody is watching are
+  run by the harness's own background mode (Claude's `claude --bg`, a Codex
+  app-server yo starts) and taken over live in its TUI, in a tab of one of
+  the runners above. See [the background runner](#the-background-runner)
+  for why it isn't one, and [background sessions](#background-sessions) for
+  why ACP was set aside for it.
 - **Moving between runners** is the harness's `resume_command` in a tab for
   a stopped session. A background session is taken over live (`claude
   attach`, `codex --remote ... resume`), and keeps running in the background

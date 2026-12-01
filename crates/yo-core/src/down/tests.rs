@@ -918,3 +918,128 @@ fn from_inside_a_shared_daemon_nothing_of_the_environments_is_touched() {
         plan.notes
     );
 }
+
+/// A Claude background session (job `8c7538c7`) running in the worktree,
+/// on its supervisor's terminal, last taken over in tab `@3` of the second
+/// runner, which still shows `claude attach` there.
+fn running_bg(t: &T) -> crate::runner::Recorder {
+    t.in_worktree("");
+    t.record(
+        "src__api-worktrees__feat",
+        Record {
+            worktree: t.wt(),
+            name: Some("feat".into()),
+            session_id: Some("8c7538c7-1".into()),
+            background: Some("8c7538c7".into()),
+            runner: Some(RunnerKind::Second),
+            tab: Some("@3".into()),
+            ..Record::default()
+        },
+    );
+    let dir = t.home.join(".claude/sessions");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("30.json"),
+        format!(
+            r#"{{"pid":30,"sessionId":"8c7538c7-1","cwd":"{}","kind":"bg","jobId":"8c7538c7","status":"idle"}}"#,
+            t.wt().display()
+        ),
+    )
+    .unwrap();
+    t.sys.add_process(30, "claude", Some("ttys050"));
+    t.sys.add_process(41, "claude", Some("ttys003"));
+    t.sys.set_command(41, "claude attach 8c7538c7");
+    t.sys.set_foreground("ttys003", 41);
+    crate::runner::Recorder(
+        std::sync::Mutex::default(),
+        Some(crate::runner::Tabs {
+            ttys: vec!["/dev/ttys003".into()],
+            tabs: vec!["@3".into()],
+            panes: vec![crate::runner::Pane {
+                tty: "/dev/ttys003".into(),
+                tab: "@3".into(),
+                title: String::new(),
+            }],
+        }),
+    )
+}
+
+fn stop(plan: &Plan) -> Option<(String, bool)> {
+    plan.actions.iter().find_map(|a| match a {
+        Action::StopBackground { argv, detached, .. } => Some((argv.line(), *detached)),
+        _ => None,
+    })
+}
+
+#[test]
+fn from_inside_a_background_session_it_is_stopped_last_detached() {
+    let t = T::new();
+    let second = running_bg(&t);
+    // Its environment is its supervisor's: a pane and key there are
+    // another's, and ignored.
+    t.sys.set_env("CLAUDE_JOB_DIR", "/h/.claude/jobs/8c7538c7");
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "8c7538c7-1");
+    t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:SOMEONE");
+    t.sys.set_env("YO_SESSION_KEY", "someone-else");
+    let runners = Runners::pair(crate::runner::Untouched, &second);
+    let (_, plan) = plan_down(&t.ctx(), &runners, &t.wt(), DownOpts::default()).unwrap();
+    assert_eq!(
+        plan.actions[3],
+        Action::CloseTab {
+            runner: RunnerKind::Second,
+            tab: "@3".into(),
+        }
+    );
+    let (line, detached) = stop(&plan).unwrap();
+    assert!(line.ends_with(" claude stop 8c7538c7"), "{line}");
+    assert!(detached);
+    assert!(matches!(
+        plan.actions.last(),
+        Some(Action::StopBackground { .. })
+    ));
+    // Never a signal: its supervisor would start it again.
+    assert!(
+        !plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { .. } | Action::CloseOwnTab { .. }))
+    );
+    let run = Plan {
+        notes: vec![],
+        actions: plan.actions[3..].to_vec(),
+    };
+    execute(&t.ctx(), &run, &runners, &mut Said(Vec::new())).unwrap();
+    assert_eq!(second.calls(), ["close @3"]);
+    assert!(t.sys.signals().is_empty());
+    let sp = t.sys.spawned();
+    assert_eq!(sp.len(), 1);
+    assert_eq!(sp[0].program, "sh");
+    assert_eq!(sp[0].args, ["-c".to_string(), format!("sleep 1; {line}")]);
+}
+
+#[test]
+fn from_a_shell_a_background_session_is_stopped_then_the_tab_closed() {
+    let t = T::new();
+    let _ = running_bg(&t);
+    t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CLI");
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
+    let (line, detached) = stop(&plan).unwrap();
+    assert!(line.ends_with(" claude stop 8c7538c7"), "{line}");
+    assert!(!detached);
+    assert_eq!(
+        plan.actions[4..],
+        [Action::CloseOwnTab {
+            pane: Some(OwnPane {
+                runner: RunnerKind::Iterm,
+                id: "w0t1p0:CLI".into(),
+            }),
+            tab: None,
+        }]
+    );
+    assert!(
+        !plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { .. }))
+    );
+}

@@ -362,6 +362,12 @@ pub fn take_over(
         return Ok(Took::Done);
     }
     sys.sleep(SETTLE);
+    // Checked again just before typing: had the takeover exited meanwhile,
+    // its tab is back at a shell, which would run the message.
+    if taking_over(ctx, b, runner, &tab, t.bg).as_deref() != Some(tty.as_str()) {
+        out.note(&lost("the new tab is no longer taking it over"));
+        return Ok(Took::Done);
+    }
     match runner.type_line(sys, &tty, "", m) {
         Typed::Yes => out.note(&Note::Detail("typed your message into it".into())),
         Typed::Dry => out.note(&Note::Detail(format!("dry type: {tty}: {m}"))),

@@ -62,12 +62,17 @@ impl T {
     /// Its session file, as Claude Code 2.1.333 writes a background one:
     /// on a terminal of its supervisor's, in no tab.
     fn run(&self, wt: &std::path::Path) {
+        self.run_as(wt, r#""status":"idle""#);
+    }
+
+    /// The same, with `status` (its JSON fields) saying what it's doing.
+    fn run_as(&self, wt: &std::path::Path, status: &str) {
         let dir = self.t.path().join(".claude/sessions");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("40.json"),
             format!(
-                r#"{{"pid":40,"sessionId":"{ID}","cwd":"{}","kind":"bg","jobId":"{JOB}","name":"feat","status":"idle"}}"#,
+                r#"{{"pid":40,"sessionId":"{ID}","cwd":"{}","kind":"bg","jobId":"{JOB}","name":"feat",{status}}}"#,
                 wt.display()
             ),
         )
@@ -363,6 +368,97 @@ fn a_harness_without_a_background_mode_is_refused() {
         &mut Said::default(),
     ) {
         Err(Error::Refused(m)) => assert!(m.starts_with("codex has no background mode"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn no_focus_never_types_into_a_takeover_at_a_prompt() {
+    let t = T::new(true);
+    t.run_as(
+        &t.entry().record.worktree,
+        r#""status":"waiting","waitingFor":"permission prompt""#,
+    );
+    t.shows("ttys003", 41, "claude attach 8c7538c7");
+    let quiet = ResumeOpts {
+        background: true,
+        ..message("hi")
+    };
+    // Planned against it already: refused, nothing typed.
+    let c = t.ctx();
+    let e = t.entry();
+    let st = crate::ledger::state_of(&e.record, &c.live());
+    match plan_reach(&c, &e, st, "feat", &quiet) {
+        Err(Error::Refused(m)) => assert!(
+            m.starts_with("feat is waiting on you (permission prompt), so yo didn't type"),
+            "{m}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    // And checked again as it runs, should it have got there since.
+    let t2 = T::new(true);
+    t2.shows("ttys003", 41, "claude attach 8c7538c7");
+    let p = reach(&t2, &quiet);
+    t2.run_as(
+        &t2.entry().record.worktree,
+        r#""status":"waiting","waitingFor":"permission prompt""#,
+    );
+    let r = runner();
+    let got = execute(&t2.ctx(), &p, &Runners::only(&r), &mut Said::default());
+    assert!(matches!(got, Err(Error::Refused(_))), "{got:?}");
+    assert!(r.calls().is_empty(), "{:?}", r.calls());
+}
+
+#[test]
+fn resuming_one_with_no_session_id_is_refused() {
+    let t = T::new(false);
+    let c = t.ctx();
+    let mut e = t.entry();
+    e.record.session_id = None;
+    c.ledger().write(&mut e).unwrap();
+    match plan_resume(&c, &t.entry(), &ResumeOpts::default()) {
+        Err(Error::Refused(m)) => assert_eq!(
+            m,
+            "feat has no session id to resume (yo feat takes it over, which starts it again)"
+        ),
+        other => panic!("{other:?}"),
+    }
+    // A model can't come with it: it starts again as it was.
+    let t = T::new(false);
+    let p = plan_resume(
+        &t.ctx(),
+        &t.entry(),
+        &ResumeOpts {
+            model: Some("opus".into()),
+            ..ResumeOpts::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        p.notes,
+        [Note::Warn(
+            "feat runs in the background, and starts again with the model it had; --model is left out".into()
+        )]
+    );
+}
+
+#[test]
+fn no_focus_with_no_takeover_and_no_relay_is_not_delivered() {
+    let t = T::new(true);
+    let p = reach(
+        &t,
+        &ResumeOpts {
+            background: true,
+            ..message("hi")
+        },
+    );
+    // As if the relay couldn't address it (another session has its name).
+    let mut p = p;
+    if let Action::TakeOver { relay, .. } = &mut p.actions[0] {
+        *relay = None;
+    }
+    match execute(&t.ctx(), &p, &Runners::dry(), &mut Said::default()) {
+        Err(Error::Refused(m)) => assert!(m.contains("your message was not delivered"), "{m}"),
         other => panic!("{other:?}"),
     }
 }

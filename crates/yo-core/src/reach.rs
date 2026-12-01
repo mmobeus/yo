@@ -462,6 +462,19 @@ fn plan_take_over(
             t.label
         )));
     }
+    // Typed unseen into a takeover tab, as for any session: planned against
+    // what it's doing, and checked again just before typing.
+    let mut background = typing.background && message.is_some() && t.running;
+    if background {
+        let live = ctx.live();
+        let l = live
+            .iter()
+            .find(|l| l.harness == t.harness && l.background.as_deref() == Some(t.bg));
+        if let Some(n) = unseen(ctx, t.harness, l, t.label)? {
+            notes.push(n);
+            background = false;
+        }
+    }
     Ok(Plan {
         notes,
         actions: vec![Action::TakeOver {
@@ -484,7 +497,7 @@ fn plan_take_over(
                 reuse: false,
             },
             message: message.map(str::to_string),
-            background: typing.background && message.is_some() && t.running,
+            background,
             relay,
         }],
     })

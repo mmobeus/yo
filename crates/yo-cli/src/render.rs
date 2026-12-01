@@ -309,11 +309,7 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
             (None, Some(p)) => format!("({p})"),
             (None, None) => "-".into(),
         },
-        // A record naming none is iTerm's; a background session's is bg.
-        Column::Runner => match &s.background {
-            Some(_) => "bg".to_string(),
-            None => s.runner.unwrap_or_default().as_str().to_string(),
-        },
+        Column::Runner => s.runner_label(),
         Column::Harness => s.harness.clone(),
         Column::Since => ago(s.since),
         Column::Title => dash(&s.title),
@@ -577,24 +573,32 @@ fn action(a: &Action) -> String {
                 .as_deref()
                 .map(|m| format!(", then type: {m}"))
                 .unwrap_or_default();
-            let tab = tab
-                .as_deref()
-                .map(|t| format!("bring forward the tab taking it over ({t}) if it still is, "))
-                .unwrap_or_default();
             if *background {
-                format!(
-                    "{}type into the tab taking it over, without bringing it forward: {}{}",
-                    tab,
+                let at = tab
+                    .as_deref()
+                    .map(|t| format!(" ({t})"))
+                    .unwrap_or_default();
+                return format!(
+                    "type into the tab taking it over{at}, if one still is, without bringing it forward: {}\n      (if none is: relay it{})",
                     message.as_deref().unwrap_or_default(),
-                    relayed(relay.as_deref()),
-                )
-            } else {
-                format!(
-                    "{tab}else open [{}] taking it over{typed}\n      {}",
-                    launch.title,
-                    launch.argv.line()
-                )
+                    relay
+                        .as_deref()
+                        .map(|t| format!(" to {t}"))
+                        .unwrap_or_else(|| ", which can't reach it: not delivered".into()),
+                );
             }
+            let (tab, open) = match tab.as_deref() {
+                Some(t) => (
+                    format!("bring forward the tab taking it over ({t}) if it still is, "),
+                    "else open",
+                ),
+                None => (String::new(), "open"),
+            };
+            format!(
+                "{tab}{open} [{}] taking it over{typed}\n      {}",
+                launch.title,
+                launch.argv.line()
+            )
         }
         Action::Launch(l) => format!(
             "open [{}] in {}{}\n      {}",

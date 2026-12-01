@@ -1136,6 +1136,40 @@ mod tests {
     }
 
     #[test]
+    fn sync_takeover_records_whether_it_runs_in_the_background() {
+        let t = setup();
+        let x = t.worktree("dev/a-worktrees/x");
+        let clones = [SyncClone {
+            path: t.home.join("dev/a"),
+            repo: "a".into(),
+            title_prefix: String::new(),
+            profile: None,
+        }];
+        t.put(
+            "dev__a-worktrees__x",
+            Record {
+                worktree: x.clone(),
+                session_id: Some("sa".into()),
+                ..Record::default()
+            },
+        );
+        // A background session takes it over: its job id is recorded.
+        let mut bg = live("8c7538c7-1", 2, &x, 9);
+        bg.background = Some("8c7538c7".into());
+        t.ledger.sync(&clones, &[bg]).unwrap();
+        assert_eq!(
+            t.get("dev__a-worktrees__x").background.as_deref(),
+            Some("8c7538c7")
+        );
+        // Then one in a tab: the old job id goes, so yo NAME and down don't
+        // reach for it.
+        t.ledger.sync(&clones, &[live("sb", 3, &x, 10)]).unwrap();
+        let rx = t.get("dev__a-worktrees__x");
+        assert_eq!(rx.session_id.as_deref(), Some("sb"));
+        assert_eq!(rx.background, None);
+    }
+
+    #[test]
     fn adopt_refuses_a_running_sessions_worktree() {
         let t = setup();
         let wt = t.worktree("feat");

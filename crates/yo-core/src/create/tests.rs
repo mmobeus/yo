@@ -1305,3 +1305,21 @@ fn a_dry_background_start_runs_nothing() {
     execute(&ctx, &p, &Runners::dry(), &mut Rec::default()).unwrap();
     assert!(!t.sys.calls().iter().any(|c| c.program == "sh"));
 }
+
+#[test]
+fn a_background_session_records_where_it_is_taken_over() {
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.background = true;
+            r.runner = Some(RunnerKind::Tmux);
+        })
+        .unwrap();
+    assert!(
+        p.actions
+            .iter()
+            .any(|a| matches!(a, Action::StartBackground { .. }))
+    );
+    assert_eq!(record(&p).record.runner, Some(RunnerKind::Tmux));
+}

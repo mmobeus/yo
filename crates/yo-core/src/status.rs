@@ -275,6 +275,16 @@ impl Lister {
 }
 
 impl SessionStatus {
+    /// Where it runs, as `yo sessions -o wide` and the yo API say it: its
+    /// runner (a record naming none is iTerm's), or `bg` for a background
+    /// session, whatever runner it's taken over in.
+    pub fn runner_label(&self) -> String {
+        match &self.background {
+            Some(_) => "bg".to_string(),
+            None => self.runner.unwrap_or_default().as_str().to_string(),
+        }
+    }
+
     /// The state as `yo sessions` and `yo tui` say it: the state, what it
     /// waits for, and where it is.
     pub fn state_words(&self) -> String {

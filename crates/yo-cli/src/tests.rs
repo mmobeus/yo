@@ -3010,3 +3010,184 @@ fn a_hidden_command_refuses_a_runner_it_does_not_know() {
         assert!(sys.signals().is_empty() && sys.calls().iter().all(|c| c.program != "osascript"));
     }
 }
+
+/// `live_states`, with `busy` a background session (job `abcd1234`, named
+/// `busy` to Claude) and `old` a stopped one.
+fn background_states() -> (TempDir, Arc<FakeSys>, std::path::PathBuf) {
+    let (t, sys, home) = live_states();
+    let ledger = home.join(".local/state/yo/sessions");
+    for (name, job) in [("busy", "abcd1234"), ("old", "0ld0ld00")] {
+        let rec = ledger.join(format!("src__api-worktrees__{name}.json"));
+        let text = fs::read_to_string(&rec).unwrap();
+        fs::write(
+            &rec,
+            text.replacen('{', &format!(r#"{{"background": "{job}", "#), 1),
+        )
+        .unwrap();
+    }
+    let wt = home.join("src/api-worktrees/busy");
+    fs::write(
+        home.join(".claude/sessions/41.json"),
+        format!(
+            r#"{{"pid": 41, "sessionId": "s-busy", "cwd": "{}", "kind": "bg", "jobId": "abcd1234", "name": "busy", "status": "busy", "statusUpdatedAt": 9990000}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    (t, sys, home)
+}
+
+#[test]
+fn sessions_list_a_background_one() {
+    let (_t, sys, home) = background_states();
+    let out = yo(&sys, &home, &["sessions"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains("\nworking (background)   busy  api   claude   10s    T busy\n"),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out.contains(
+            "\n(background) = run by its harness with no tab of its own (yo --bg): yo <name> takes it over in a tab\n"
+        ),
+        "{}",
+        out.out
+    );
+    // Its runner is bg, whichever runner it's taken over in; a stopped
+    // one's too.
+    let out = yo(&sys, &home, &["sessions", "--columns=name,runner"]);
+    assert!(out.out.contains("\nbusy  bg\n"), "{}", out.out);
+    assert!(out.out.contains("\nold   bg\n"), "{}", out.out);
+    assert!(out.out.contains("\ndone  iterm\n"), "{}", out.out);
+}
+
+#[test]
+fn background_dry_runs_say_what_they_would_do() {
+    let (_t, sys, home) = background_states();
+    let job = |j: &str| {
+        format!(
+            "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_JOB_DIR -u YO_SESSION_KEY -u ITERM_SESSION_ID -u TMUX -u TMUX_PANE claude {j}"
+        )
+    };
+    // Taken over, with the message typed.
+    let out = yo(&sys, &home, &["busy", "--dry-run", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(&format!(
+            "  - open [T busy] taking it over, then type: hi\n      {}\n",
+            job("attach abcd1234")
+        )),
+        "{}",
+        out.out
+    );
+    // Without bringing anything forward: typed into a takeover, else relayed.
+    let out = yo(&sys, &home, &["busy", "--no-focus", "--dry-run", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "  - type into the tab taking it over, if one still is, without bringing it forward: hi\n      (if none is: relay it to busy)\n"
+        ),
+        "{}",
+        out.out
+    );
+    // A stopped one is taken over, which starts it again.
+    let out = yo(&sys, &home, &["old", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.starts_with(&format!(
+            "==> old is stopped: taking it over starts it again\ndry run: would\n  - open [T old] taking it over\n      {}\n",
+            job("attach 0ld0ld00")
+        )),
+        "{}",
+        out.out
+    );
+    // Resumed in the background, as it was (only said, with dry runners).
+    sys.set_env("YO_DRY_LAUNCH", "1");
+    let out = yo(&sys, &home, &["resume", "old"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    let old = home.join("src/api-worktrees/old");
+    assert!(
+        out.out.contains(&format!(
+            "==> dry start in the background: [old] in {}\n        {}\n",
+            old.display(),
+            job("--bg --resume s-old")
+        )),
+        "{}",
+        out.out
+    );
+    assert!(!sys.calls().iter().any(|c| c.program == "sh"));
+}
+
+#[test]
+fn a_background_start_dry_run() {
+    let (t, sys, api) = with_clone();
+    let before = snapshot(t.path());
+    // --bg, taken over in tmux later.
+    let out = yo(
+        &sys,
+        &api,
+        &["--bg", "--runner=tmux", "--dry-run", "feat", "do it"],
+    );
+    assert_eq!(out.code, 0, "{}", out.err);
+    let wt = api.with_file_name("api-worktrees").join("feat");
+    assert!(
+        out.out.contains(&format!(
+            "  - start [feat] in the background in {}\n      env -u CLAUDECODE ",
+            wt.display()
+        )),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out.contains(" claude --permission-mode auto --bg "),
+        "{}",
+        out.out
+    );
+    assert!(!out.out.contains("--session-id"), "{}", out.out);
+    assert!(!sys.calls().iter().any(|c| c.program == "sh"));
+    assert_eq!(snapshot(t.path()), before);
+}
+
+#[test]
+fn down_says_it_stops_a_background_session() {
+    let (t, sys, api, wt) = with_session();
+    let (a, w) = (api.display().to_string(), wt.display().to_string());
+    sys.answer_ok("git", &["-C", &w, "rev-parse", "--show-toplevel"], &w);
+    sys.answer_ok(
+        "git",
+        &["-C", &w, "rev-parse", "--git-common-dir"],
+        &format!("{a}/.git"),
+    );
+    sys.answer_ok("git", &["-C", &w, "status", "--porcelain"], "");
+    let id = "abcdef12-0000-4000-8000-000000000000";
+    let rec = t
+        .path()
+        .join(".local/state/yo/sessions/src__api-worktrees__feat.json");
+    let text = fs::read_to_string(&rec).unwrap();
+    fs::write(
+        &rec,
+        text.replacen('{', r#"{"background": "abcdef12", "#, 1),
+    )
+    .unwrap();
+    let sessions = t.path().join(".claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join("77.json"),
+        format!(
+            r#"{{"pid": 77, "sessionId": "{id}", "cwd": "{w}", "kind": "bg", "jobId": "abcdef12", "status": "idle"}}"#
+        ),
+    )
+    .unwrap();
+    sys.add_process(77, "claude", Some("ttys050"));
+    let out = yo(&sys, &wt, &["down", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains("\n  stop its claude background session (claude stop).\n"),
+        "{}",
+        out.out
+    );
+    assert!(sys.signals().is_empty());
+}
