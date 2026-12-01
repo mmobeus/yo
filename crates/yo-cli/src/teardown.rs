@@ -15,7 +15,7 @@ use yo_core::sweep::{SweepOpts, plan_sweep};
 use crate::cli::{Down, Sweep};
 use crate::ledger_cmds::{ambiguous, as_dir};
 use crate::render;
-use crate::run::runner;
+use crate::run::runners;
 
 type Res = Result<i32, Box<dyn std::error::Error>>;
 
@@ -42,10 +42,10 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
     if d.children {
         return down_children(ctx, d, out);
     }
-    let runner = runner(ctx);
+    let runners = runners(ctx);
     let (found, plan) = plan_down(
         ctx,
-        &*runner,
+        &runners,
         cwd,
         DownOpts {
             yes: d.yes,
@@ -53,7 +53,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
         },
     )?;
     let shared = ctx.inside_shared();
-    let in_tab = ctx.own_tab_env().is_some();
+    let in_tab = ctx.own_pane().is_some();
     // A session still running that yo will end itself, from outside it.
     let ending = plan.actions.iter().find_map(|a| match a {
         Action::EndSession {
@@ -163,7 +163,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             notes: vec![],
             actions: rest,
         },
-        &*runner,
+        &runners,
         &mut report,
     )?;
     if let Some(done) = done {
@@ -176,7 +176,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             notes: vec![],
             actions: close,
         },
-        &*runner,
+        &runners,
         &mut report,
     )?;
     Ok(0)
@@ -192,10 +192,10 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
         }
         Err(hits) => return Err(ambiguous(ctx, &q, &hits)),
     };
-    let runner = runner(ctx);
+    let runners = runners(ctx);
     let (other, plan) = plan_down_named(
         ctx,
-        &*runner,
+        &runners,
         &e,
         DownOpts {
             yes: d.yes,
@@ -231,7 +231,7 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
         return Ok(0);
     }
     let mut report = render::Progress::new(out);
-    execute(ctx, &plan, &*runner, &mut report)?;
+    execute(ctx, &plan, &runners, &mut report)?;
     if let Found::Worktree { branch, .. } = &other.found {
         writeln!(out, "worktree removed; branch '{branch}' kept.")?;
     }
@@ -243,10 +243,10 @@ fn down_named(ctx: &Ctx, d: &Down, q: &str, cwd: &Path, out: &mut dyn Write) -> 
 /// are done, skipping (and listing) those that may still be working or
 /// would lose uncommitted work.
 fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
-    let runner = runner(ctx);
+    let runners = runners(ctx);
     let c = plan_down_children(
         ctx,
-        &*runner,
+        &runners,
         DownOpts {
             yes: d.yes,
             discard: d.discard,
@@ -276,7 +276,7 @@ fn down_children(ctx: &Ctx, d: &Down, out: &mut dyn Write) -> Res {
     for (other, plan) in &go {
         writeln!(out, "==> {}", other.name)?;
         let mut report = render::Progress::new(out);
-        if let Err(e) = execute(ctx, plan, &*runner, &mut report) {
+        if let Err(e) = execute(ctx, plan, &runners, &mut report) {
             writeln!(out, "  ! {}: {e}", other.name)?;
             failed.push(other.name.as_str());
         }
@@ -389,6 +389,6 @@ pub fn sweep(ctx: &Ctx, s: &Sweep, cwd: &Path, out: &mut dyn Write, err: &mut dy
         )?;
         return Ok(0);
     }
-    execute(ctx, &plan, &*runner(ctx), &mut Swept(out))?;
+    execute(ctx, &plan, &runners(ctx), &mut Swept(out))?;
     Ok(0)
 }

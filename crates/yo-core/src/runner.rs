@@ -1,9 +1,17 @@
-//! Runners: how a session runs (an iTerm tab; later ACP, another machine).
+//! Runners: how a session runs (an iTerm tab; later tmux, ACP, another
+//! machine).
 //!
-//! So far: the kind, for ledger records; launching, focusing and closing,
-//! by [`iterm::Iterm`] or [`DryLaunch`] (`YO_DRY_LAUNCH`), which says what
-//! it would do and does nothing; and the tabs a runner shows, for telling a
-//! running session with a tab from one whose tab is gone ([`tab_of`]).
+//! So far: the kind, for ledger records, which also checks the kind's tab
+//! ids and finds the pane yo runs in; launching, focusing and closing, by
+//! [`iterm::Iterm`] or [`DryLaunch`] (`YO_DRY_LAUNCH`), which says what it
+//! would do and does nothing; [`Runners`], one of each kind, so a session
+//! is reached through the runner its record names; and the tabs a runner
+//! shows, for telling a running session with a tab from one whose tab is
+//! gone ([`tab_of`]).
+//!
+//! A runner needn't have tabs or terminals at all (phase 5's ACP runner has
+//! neither): ids, panes and [`Tabs`] are each `None` or empty for one that
+//! doesn't.
 
 use std::path::PathBuf;
 
@@ -16,10 +24,288 @@ use crate::sys::{CommandSpec, Sys};
 
 pub mod iterm;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunnerKind {
+    /// A record with no runner is iTerm's.
+    #[default]
     Iterm,
+    /// A stand-in for a second runner, so tests show sessions reached
+    /// through their own record's runner. Tests only.
+    #[cfg(test)]
+    Second,
+}
+
+impl RunnerKind {
+    /// Every kind, one runner each in [`Runners`].
+    #[cfg(not(test))]
+    pub const ALL: &[RunnerKind] = &[RunnerKind::Iterm];
+    #[cfg(test)]
+    pub const ALL: &[RunnerKind] = &[RunnerKind::Iterm, RunnerKind::Second];
+
+    /// Whether `t` looks like a tab this kind of runner gives. A tab
+    /// reaches the runner's commands only as an argument, but a record
+    /// edited by hand to hold something else counts as having no tab.
+    pub fn valid_tab(self, t: &str) -> bool {
+        match self {
+            RunnerKind::Iterm => iterm::valid_tab(t),
+            #[cfg(test)]
+            RunnerKind::Second => t
+                .strip_prefix('@')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())),
+        }
+    }
+
+    /// This kind's id for the pane yo runs in, from the environment its
+    /// runner gives it (iTerm: `ITERM_SESSION_ID`); `None` outside one.
+    /// Use [`crate::Ctx::own_pane`], which knows when the environment is
+    /// another session's.
+    pub fn own_pane(self, sys: &dyn Sys) -> Option<String> {
+        match self {
+            RunnerKind::Iterm => iterm::own_pane(sys),
+            #[cfg(test)]
+            RunnerKind::Second => sys.env_nonempty("YO_TEST_SECOND_PANE"),
+        }
+    }
+}
+
+/// Where a session is: the runner its record names, and the tab that
+/// runner last gave it, if any.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Where<'a> {
+    pub runner: RunnerKind,
+    pub tab: Option<&'a str>,
+}
+
+impl<'a> Where<'a> {
+    pub fn of(rec: &'a crate::ledger::Record) -> Where<'a> {
+        Where {
+            runner: rec.runner(),
+            tab: rec.tab(),
+        }
+    }
+}
+
+/// The pane yo runs in, and the kind of runner that shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnPane {
+    pub runner: RunnerKind,
+    /// The runner's id for it (iTerm: `ITERM_SESSION_ID`).
+    pub id: String,
+}
+
+/// One runner of each kind: a session is reached through the one its
+/// record names, and a new one launched by the one its plan names.
+pub struct Runners<'a>(Vec<(RunnerKind, Box<dyn Runner + Send + 'a>)>);
+
+impl<'a> Runners<'a> {
+    /// The runners `make` gives, one for each kind.
+    pub fn new(make: impl Fn(RunnerKind) -> Box<dyn Runner + Send + 'a>) -> Runners<'a> {
+        Runners(RunnerKind::ALL.iter().map(|&k| (k, make(k))).collect())
+    }
+
+    /// The real ones, set up as the defaults say.
+    pub fn real(d: &crate::registry::Defaults) -> Runners<'a> {
+        Runners::new(|kind| match kind {
+            RunnerKind::Iterm => Box::new(iterm::Iterm::new(d)),
+            #[cfg(test)]
+            RunnerKind::Second => Box::new(DryLaunch { kind }),
+        })
+    }
+
+    /// `YO_DRY_LAUNCH`'s: each kind's a [`DryLaunch`].
+    pub fn dry() -> Runners<'a> {
+        Runners::new(|kind| Box::new(DryLaunch { kind }))
+    }
+
+    /// `runner` for its own kind, and a [`DryLaunch`] for each other.
+    #[cfg(test)]
+    pub fn only(runner: impl Runner + Send + 'a) -> Runners<'a> {
+        let mut all = Runners::dry();
+        if let Some(slot) = all.0.iter_mut().find(|(k, _)| *k == runner.kind()) {
+            slot.1 = Box::new(runner);
+        }
+        all
+    }
+
+    /// The runner of `kind`.
+    pub fn get(&self, kind: RunnerKind) -> &dyn Runner {
+        match self.0.iter().find(|(k, _)| *k == kind) {
+            Some((_, r)) => &**r,
+            // `new` makes one of each.
+            None => &DryLaunch {
+                kind: RunnerKind::Iterm,
+            },
+        }
+    }
+
+    /// What each runner shows, for [`tab_of`].
+    pub fn shown(&self, sys: &dyn Sys) -> Shown {
+        Shown(self.0.iter().map(|(k, r)| (*k, r.tabs(sys))).collect())
+    }
+
+    /// Whether they really end sessions: either all do, or (dry, from
+    /// [`Runners::dry`]) none does and each says it would.
+    pub fn ends_sessions(&self) -> bool {
+        self.0.iter().any(|(_, r)| r.ends_sessions())
+    }
+}
+
+#[cfg(test)]
+impl<'a> Runners<'a> {
+    /// `iterm` as iTerm's runner and `second` as [`RunnerKind::Second`]'s.
+    pub fn pair(iterm: impl Runner + Send + 'a, second: impl Runner + Send + 'a) -> Runners<'a> {
+        Runners(vec![
+            (RunnerKind::Iterm, Box::new(iterm)),
+            (RunnerKind::Second, Box::new(second)),
+        ])
+    }
+}
+
+/// A runner for tests that says what it was asked, opens tabs as `@7`, and
+/// finds every session.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Recorder(pub std::sync::Mutex<Vec<String>>);
+
+#[cfg(test)]
+impl Recorder {
+    fn said(&self, what: String) {
+        self.0.lock().unwrap().push(what);
+    }
+
+    pub fn calls(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[cfg(test)]
+impl Runner for Recorder {
+    fn kind(&self) -> RunnerKind {
+        RunnerKind::Second
+    }
+    fn launch(&self, _: &dyn Sys, spec: &LaunchSpec) -> Result<Launched> {
+        self.said(format!("launch {}", spec.title));
+        Ok(Launched::Opened {
+            new_window: false,
+            split: false,
+            warnings: vec![],
+            tab: Some("@7".into()),
+        })
+    }
+    fn focus(
+        &self,
+        _: &dyn Sys,
+        _: &str,
+        tab: Option<&str>,
+        message: Option<&str>,
+    ) -> Result<Focused> {
+        self.said(format!("focus {tab:?} {message:?}"));
+        Ok(Focused::Yes)
+    }
+    fn close_own_tab(&self, _: &dyn Sys, session: &str, tab: Option<&str>) -> bool {
+        self.said(format!("close own {session} {tab:?}"));
+        true
+    }
+    fn close_tab(&self, _: &dyn Sys, tab: &str) -> bool {
+        self.said(format!("close {tab}"));
+        true
+    }
+    fn type_line(&self, _: &dyn Sys, tty: &str, _: &str, line: &str) -> Typed {
+        self.said(format!("type {tty} {line}"));
+        Typed::Yes
+    }
+}
+
+/// A runner for tests that fails the test if it's used at all: the runner a
+/// session's record doesn't name.
+#[cfg(test)]
+pub struct Untouched;
+
+#[cfg(test)]
+impl Runner for Untouched {
+    fn kind(&self) -> RunnerKind {
+        RunnerKind::Iterm
+    }
+    fn launch(&self, _: &dyn Sys, _: &LaunchSpec) -> Result<Launched> {
+        panic!("launched through the wrong runner")
+    }
+    fn focus(&self, _: &dyn Sys, _: &str, _: Option<&str>, _: Option<&str>) -> Result<Focused> {
+        panic!("focused through the wrong runner")
+    }
+    fn close_own_tab(&self, _: &dyn Sys, _: &str, _: Option<&str>) -> bool {
+        panic!("closed through the wrong runner")
+    }
+    fn close_tab(&self, _: &dyn Sys, _: &str) -> bool {
+        panic!("closed through the wrong runner")
+    }
+    fn tabs(&self, _: &dyn Sys) -> Option<Tabs> {
+        panic!("asked the wrong runner for its tabs")
+    }
+    fn own_tab(&self, _: &dyn Sys, _: &str) -> Option<String> {
+        panic!("asked the wrong runner for its own tab")
+    }
+    fn type_line(&self, _: &dyn Sys, _: &str, _: &str, _: &str) -> Typed {
+        panic!("typed through the wrong runner")
+    }
+}
+
+/// A runner lent, as tests lend theirs to [`Runners`] and look at it after.
+impl<R: Runner + Sync + ?Sized> Runner for &R {
+    fn kind(&self) -> RunnerKind {
+        (**self).kind()
+    }
+    fn launch(&self, sys: &dyn Sys, spec: &LaunchSpec) -> Result<Launched> {
+        (**self).launch(sys, spec)
+    }
+    fn focus(
+        &self,
+        sys: &dyn Sys,
+        tty: &str,
+        tab: Option<&str>,
+        message: Option<&str>,
+    ) -> Result<Focused> {
+        (**self).focus(sys, tty, tab, message)
+    }
+    fn close_own_tab(&self, sys: &dyn Sys, session: &str, tab: Option<&str>) -> bool {
+        (**self).close_own_tab(sys, session, tab)
+    }
+    fn close_tab(&self, sys: &dyn Sys, tab: &str) -> bool {
+        (**self).close_tab(sys, tab)
+    }
+    fn tabs(&self, sys: &dyn Sys) -> Option<Tabs> {
+        (**self).tabs(sys)
+    }
+    fn own_tab(&self, sys: &dyn Sys, session: &str) -> Option<String> {
+        (**self).own_tab(sys, session)
+    }
+    fn type_line(&self, sys: &dyn Sys, tty: &str, clear: &str, line: &str) -> Typed {
+        (**self).type_line(sys, tty, clear, line)
+    }
+    fn ends_sessions(&self) -> bool {
+        (**self).ends_sessions()
+    }
+}
+
+/// What each runner shows ([`Runner::tabs`]), by kind.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shown(pub Vec<(RunnerKind, Option<Tabs>)>);
+
+impl Shown {
+    /// What the runner of `kind` shows; `None`: it can't say, or wasn't
+    /// asked.
+    pub fn of(&self, kind: RunnerKind) -> Option<&Tabs> {
+        self.0
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .and_then(|(_, t)| t.as_ref())
+    }
+
+    /// Only iTerm's.
+    #[cfg(test)]
+    pub fn iterm(tabs: Tabs) -> Shown {
+        Shown(vec![(RunnerKind::Iterm, Some(tabs))])
+    }
 }
 
 pub trait Runner {
@@ -139,19 +425,6 @@ pub fn tty_of(sys: &dyn Sys, pid: u32) -> Option<String> {
     })
 }
 
-/// Whether `t` looks like a tab a runner gave: `<window id>/<tab id>`, of
-/// letters, digits and `-`. It reaches osascript only as an argument, but
-/// a record edited by hand to hold something else counts as no tab.
-pub fn valid_tab(t: &str) -> bool {
-    t.len() <= 128
-        && t.split_once('/').is_some_and(|(w, n)| {
-            !w.is_empty()
-                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && !n.is_empty()
-                && n.chars().all(|c| c.is_ascii_digit())
-        })
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Focused {
     Yes,
@@ -172,6 +445,8 @@ pub struct LaunchSpec {
     pub title: String,
     pub argv: Argv,
     pub window: WindowChoice,
+    /// The runner that opens it: the one its record names.
+    pub runner: RunnerKind,
     /// The shared window it joins, unless it gets a window of its own.
     pub group: String,
     /// The ledger record that gets the new tab, once it's open.
@@ -213,13 +488,16 @@ pub enum Launched {
     },
 }
 
-/// `YO_DRY_LAUNCH`: says what it would launch, and launches nothing.
+/// `YO_DRY_LAUNCH`: says what it would launch, and launches nothing, in
+/// place of the runner of `kind`.
 #[derive(Debug, Default)]
-pub struct DryLaunch;
+pub struct DryLaunch {
+    pub kind: RunnerKind,
+}
 
 impl Runner for DryLaunch {
     fn kind(&self) -> RunnerKind {
-        RunnerKind::Iterm
+        self.kind
     }
 
     fn launch(&self, _sys: &dyn Sys, spec: &LaunchSpec) -> Result<Launched> {
@@ -295,10 +573,34 @@ mod tests {
     }
 
     #[test]
-    fn tabs_are_checked() {
-        assert!(valid_tab("pty-D1673866-7462-4209-819C-1416E93F1CD2/31"));
+    fn tabs_are_checked_by_their_runner() {
+        let iterm = "pty-D1673866-7462-4209-819C-1416E93F1CD2/31";
+        assert!(RunnerKind::Iterm.valid_tab(iterm));
+        assert!(!RunnerKind::Second.valid_tab(iterm));
+        assert!(RunnerKind::Second.valid_tab("@3"));
+        assert!(!RunnerKind::Iterm.valid_tab("@3"));
         for bad in ["", "w", "/3", "w/", "w/x", "w x/3", "w/3\n", "a'b/1"] {
-            assert!(!valid_tab(bad), "{bad}");
+            assert!(!RunnerKind::Iterm.valid_tab(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn each_kind_finds_its_own_pane() {
+        let sys = FakeSys::new("/h");
+        sys.set_env("ITERM_SESSION_ID", "w0t1p0:ABC");
+        assert_eq!(
+            RunnerKind::Iterm.own_pane(&sys).as_deref(),
+            Some("w0t1p0:ABC")
+        );
+        assert_eq!(RunnerKind::Second.own_pane(&sys), None);
+    }
+
+    #[test]
+    fn a_dry_runner_stands_in_for_each_kind() {
+        let r = Runners::dry();
+        for &k in RunnerKind::ALL {
+            assert_eq!(r.get(k).kind(), k);
+        }
+        assert!(!r.ends_sessions());
     }
 }

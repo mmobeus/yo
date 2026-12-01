@@ -11,7 +11,7 @@ use crate::ledger::{Entry, Key, Record, State, state_of};
 use crate::plan::{Action, BranchSpec, Note, Plan};
 use crate::reach::{ResumeOpts, plan_reach};
 use crate::registry::Mode;
-use crate::runner::{LaunchSpec, RunnerKind};
+use crate::runner::LaunchSpec;
 use crate::{Ctx, Error, Result, git, naming};
 
 /// A registered agent, for `yo agent` with no name.
@@ -182,6 +182,7 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
     // lets yo pick the id.
     let id = (harness.ids() == IdPolicy::Picked).then_some(id);
     let brief = o.message.clone().filter(|m| !m.is_empty());
+    let runner = ctx.launch_runner();
     plan.actions.push(Action::PutRecord(Box::new(Entry {
         key: key.clone(),
         record: Record {
@@ -199,7 +200,7 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
             codename: Some(title.clone()),
             brief: brief.clone(),
             harness: Some(harness.name().to_string()),
-            runner: Some(RunnerKind::Iterm),
+            runner: Some(runner),
             created_at: Some(sys.unix_now()),
             ..Record::default()
         },
@@ -224,6 +225,7 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
         title,
         argv,
         window: o.window,
+        runner,
         group: reg
             .window_group(Some(repo), None)
             .replace("{repo}", &repo.key),

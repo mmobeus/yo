@@ -68,9 +68,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{
-    Focused, LaunchSpec, Launched, Pane, Runner, RunnerKind, Tabs, Typed, WindowChoice, valid_tab,
-};
+use super::{Focused, LaunchSpec, Launched, Pane, Runner, RunnerKind, Tabs, Typed, WindowChoice};
 use crate::harness::shell_word;
 use crate::ojson::OValue;
 use crate::registry::{Defaults, Layout, WindowMode};
@@ -201,6 +199,23 @@ fn script(script: &str, args: &[&str]) -> CommandSpec {
             .arg("-")
             .args(args.iter().copied())
     }
+}
+
+/// Whether `t` looks like a tab iTerm gives: `<window id>/<tab id>`, of
+/// letters, digits and `-`. It reaches osascript only as an argument.
+pub fn valid_tab(t: &str) -> bool {
+    t.len() <= 128
+        && t.split_once('/').is_some_and(|(w, n)| {
+            !w.is_empty()
+                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// The iTerm session yo runs in (`ITERM_SESSION_ID`), if any.
+pub fn own_pane(sys: &dyn Sys) -> Option<String> {
+    sys.env_nonempty("ITERM_SESSION_ID")
 }
 
 /// The session's unique id out of `ITERM_SESSION_ID` (`w0t1p0:<uuid>`).
@@ -870,6 +885,7 @@ mod tests {
                 args: vec!["--name".into(), "n".into()],
             },
             window,
+            runner: RunnerKind::Iterm,
             group: "yo".into(),
             record: None,
             reuse: false,

@@ -38,7 +38,7 @@ use crate::harness::{LiveSession, LiveStatus};
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Mode;
-use crate::runner::{Runner, Tabs, tty_of};
+use crate::runner::{RunnerKind, Runners, Tabs, tty_of};
 use crate::{Ctx, Error, Result, git};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,7 +78,12 @@ fn left_shared(harness: &str, how: &str) -> String {
     )
 }
 
-pub fn plan_down(ctx: &Ctx, runner: &dyn Runner, cwd: &Path, o: DownOpts) -> Result<(Found, Plan)> {
+pub fn plan_down(
+    ctx: &Ctx,
+    runners: &Runners<'_>,
+    cwd: &Path,
+    o: DownOpts,
+) -> Result<(Found, Plan)> {
     let sys = &*ctx.sys;
     let top = git::git(sys, cwd, &["rev-parse", "--show-toplevel"]).map(PathBuf::from);
     let is_worktree = top.as_deref().is_some_and(is_yo_worktree);
@@ -86,12 +91,12 @@ pub fn plan_down(ctx: &Ctx, runner: &dyn Runner, cwd: &Path, o: DownOpts) -> Res
 
     let Some(top) = top.filter(|_| is_worktree) else {
         let dir = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        let key = here_key(ctx, runner, &dir)?;
+        let key = here_key(ctx, runners, &dir)?;
         let rec = key.as_ref().and_then(|k| record(ctx, k));
         if let Some(k) = &key {
             plan.actions.push(Action::DropRecord(k.clone()));
         }
-        end_and_close(ctx, runner, rec.as_ref(), &mut plan);
+        end_and_close(ctx, runners, rec.as_ref(), &mut plan);
         return Ok((Found::InPlace { dir, key }, plan));
     };
 
@@ -99,7 +104,7 @@ pub fn plan_down(ctx: &Ctx, runner: &dyn Runner, cwd: &Path, o: DownOpts) -> Res
     let key = Key::for_worktree(&sys.home(), &top);
     let rec = record(ctx, &key);
     plan.actions.push(Action::DropRecord(key));
-    end_and_close(ctx, runner, rec.as_ref(), &mut plan);
+    end_and_close(ctx, runners, rec.as_ref(), &mut plan);
     Ok((found, plan))
 }
 
@@ -173,7 +178,7 @@ fn record(ctx: &Ctx, key: &Key) -> Option<Record> {
 
 /// The last steps: ending the session if it's running (the record's, else
 /// the one yo runs inside), then closing the tab.
-fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mut Plan) {
+fn end_and_close(ctx: &Ctx, runners: &Runners<'_>, rec: Option<&Record>, plan: &mut Plan) {
     let inside = ctx.own_session();
     let id = rec
         .and_then(|r| r.id().map(str::to_string))
@@ -186,20 +191,22 @@ fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mu
         .as_ref()
         .is_some_and(|l| inside.as_deref() == Some(l.id.as_str()));
     // The tab to close: the one yo runs in, if yo can tell which that is.
-    let tab = ctx.own_tab_env();
+    let pane = ctx.own_pane();
     // From outside it, only a session in this very tab is ours to end: its
     // recorded tab is the one yo runs in. A `down` typed in some other shell
     // under the directory mustn't end a session in another tab.
     let here = || {
-        let recorded = rec.and_then(Record::tab)?;
-        let mine = runner.own_tab(&*ctx.sys, tab.as_deref()?)?;
+        let rec = rec?;
+        let recorded = rec.tab()?;
+        let p = pane.as_ref().filter(|p| p.runner == rec.runner())?;
+        let mine = runners.get(p.runner).own_tab(&*ctx.sys, &p.id)?;
         Some(recorded == mine)
     };
     // Run inside it with no tab to close (another terminal), it stays: the
     // user ends it, as they would have before.
     let here = if in_it { None } else { here() };
     let ours = if in_it {
-        tab.is_some()
+        pane.is_some()
     } else {
         here == Some(true)
     };
@@ -238,7 +245,7 @@ fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mu
         _ => {}
     }
     plan.actions.push(Action::CloseOwnTab {
-        session: tab,
+        pane,
         tab: rec
             .filter(|_| in_it)
             .and_then(|r| r.tab().map(str::to_string)),
@@ -253,7 +260,7 @@ fn end_and_close(ctx: &Ctx, runner: &dyn Runner, rec: Option<&Record>, plan: &mu
 ///
 /// Several there and none of them picked is refused: closing the tab would
 /// leave its session running with no tab and its record kept (#52).
-fn here_key(ctx: &Ctx, runner: &dyn Runner, dir: &Path) -> Result<Option<Key>> {
+fn here_key(ctx: &Ctx, runners: &Runners<'_>, dir: &Path) -> Result<Option<Key>> {
     if let Some(k) = ctx.own_key_env() {
         return Ok(Some(Key(k)));
     }
@@ -278,8 +285,8 @@ fn here_key(ctx: &Ctx, runner: &dyn Runner, dir: &Path) -> Result<Option<Key>> {
     }
     // Only asked with more than one to pick from: it's a round trip to iTerm.
     let mine = ctx
-        .own_tab_env()
-        .and_then(|s| runner.own_tab(&*ctx.sys, &s));
+        .own_pane()
+        .and_then(|p| runners.get(p.runner).own_tab(&*ctx.sys, &p.id));
     if let Some(e) = mine
         .as_deref()
         .and_then(|t| here.iter().find(|e| e.record.tab() == Some(t)))
@@ -361,11 +368,11 @@ pub struct Other {
 /// be quit that way.
 pub fn plan_down_named(
     ctx: &Ctx,
-    runner: &dyn Runner,
+    runners: &Runners<'_>,
     e: &Entry,
     o: DownOpts,
 ) -> Result<(Other, Plan)> {
-    plan_named(ctx, runner, e, o, o.yes)
+    plan_named(ctx, runners, e, o, o.yes)
 }
 
 /// [`plan_down_named`], refusing what `--yes` refuses only with `refuse`
@@ -374,7 +381,7 @@ pub fn plan_down_named(
 /// to end it.
 fn plan_named(
     ctx: &Ctx,
-    runner: &dyn Runner,
+    runners: &Runners<'_>,
     e: &Entry,
     o: DownOpts,
     refuse: bool,
@@ -400,7 +407,8 @@ fn plan_named(
     };
     // The tab is looked at before anything changes: once its session has
     // ended, a hidden chat can't be told from a stale tab.
-    let shown = runner.tabs(sys);
+    let runner = rec.runner();
+    let shown = runners.get(runner).tabs(sys);
     let tab = confirm_tab(ctx, shown.as_ref(), rec, live.as_ref());
     let shared = live.as_ref().and_then(|l| {
         l.shared
@@ -420,7 +428,7 @@ fn plan_named(
         .is_some_and(|h| h.quit_keys().is_some());
     let quit = (shared.is_none()
         && (activity == Activity::Unknown || (typed && activity != Activity::NotRunning)))
-        .then(|| quit_session(ctx, shown.as_ref(), live.as_ref(), &tab, !o.yes));
+        .then(|| quit_session(ctx, runner, shown.as_ref(), live.as_ref(), &tab, !o.yes));
     let cant_quit = match &shared {
         Some((_, how)) => Some(format!(
             "it runs in a background server shared with other sessions ({how})"
@@ -472,7 +480,10 @@ fn plan_named(
     };
     plan.actions.push(Action::DropRecord(e.key.clone()));
     if let OtherTab::Close(t) = &tab {
-        plan.actions.push(Action::CloseTab { tab: t.clone() });
+        plan.actions.push(Action::CloseTab {
+            runner,
+            tab: t.clone(),
+        });
     }
     Ok((
         Other {
@@ -494,6 +505,7 @@ fn plan_named(
 /// why not. `fallback`: see [`Action::QuitSession`].
 fn quit_session(
     ctx: &Ctx,
+    runner: RunnerKind,
     shown: Option<&Tabs>,
     live: Option<&LiveSession>,
     tab: &OtherTab,
@@ -522,6 +534,7 @@ fn quit_session(
         return Err("its tab is showing something else (iTerm's CLI view)".into());
     }
     Ok(Action::QuitSession {
+        runner,
         harness: l.harness.clone(),
         id: l.id.clone(),
         pid: l.pid,
@@ -650,10 +663,10 @@ pub struct Children {
 /// skipped rather than asked about one by one. Any other error (yo
 /// couldn't read its own state) stops it, before anything has changed:
 /// planning changes nothing, and a broken ledger isn't a child to skip.
-pub fn plan_down_children(ctx: &Ctx, runner: &dyn Runner, o: DownOpts) -> Result<Children> {
+pub fn plan_down_children(ctx: &Ctx, runners: &Runners<'_>, o: DownOpts) -> Result<Children> {
     let mut c = Children::default();
     for e in children(ctx)? {
-        plan_child(ctx, runner, e, o, &mut c)?;
+        plan_child(ctx, runners, e, o, &mut c)?;
     }
     Ok(c)
 }
@@ -666,14 +679,14 @@ pub fn plan_down_children(ctx: &Ctx, runner: &dyn Runner, o: DownOpts) -> Result
 /// working or dirty now is skipped for that.
 pub fn plan_down_children_of(
     ctx: &Ctx,
-    runner: &dyn Runner,
+    runners: &Runners<'_>,
     session: &str,
     o: DownOpts,
     only: Option<&[String]>,
 ) -> Result<Children> {
     let mut c = Children::default();
     for e in crate::session::started_from(ctx, session) {
-        plan_child(ctx, runner, e, o, &mut c)?;
+        plan_child(ctx, runners, e, o, &mut c)?;
     }
     if let Some(only) = only {
         let (go, unseen) = std::mem::take(&mut c.go)
@@ -691,7 +704,7 @@ pub fn plan_down_children_of(
 /// One child, planned or skipped.
 fn plan_child(
     ctx: &Ctx,
-    runner: &dyn Runner,
+    runners: &Runners<'_>,
     e: Entry,
     o: DownOpts,
     c: &mut Children,
@@ -702,7 +715,7 @@ fn plan_child(
         discard: true,
     };
     let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
-    let why = match plan_named(ctx, runner, &e, each, false) {
+    let why = match plan_named(ctx, runners, &e, each, false) {
         Ok((o, _)) if o.activity == Activity::Busy => Skip::Working(None),
         Ok((
             Other {

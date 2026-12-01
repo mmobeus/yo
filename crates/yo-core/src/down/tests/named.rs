@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::harness::Harness;
-use crate::runner::{Pane, Tabs};
+use crate::runner::{Pane, RunnerKind, Runners, Tabs};
 
 /// Shows `tabs`, and says which tabs it closed.
 struct Shows(Tabs, Mutex<Vec<String>>);
@@ -109,7 +109,8 @@ fn an_idle_session_is_ended_its_worktree_removed_and_its_tab_closed() {
     // yo runs in some other tab, not this session's.
     t.sys.set_env("ITERM_SESSION_ID", "w0t2p0:ME");
     let shows = Shows::new(&[("/dev/ttys009", "pty-W/40", "[api] feat")]);
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert_eq!(other.name, "feat");
     assert_eq!(other.activity, Activity::Idle);
     assert_eq!(other.tab, OtherTab::Close("pty-W/40".into()));
@@ -130,6 +131,7 @@ fn an_idle_session_is_ended_its_worktree_removed_and_its_tab_closed() {
             },
             Action::DropRecord(Key(KEY.into())),
             Action::CloseTab {
+                runner: RunnerKind::Iterm,
                 tab: "pty-W/40".into()
             },
         ]
@@ -138,9 +140,41 @@ fn an_idle_session_is_ended_its_worktree_removed_and_its_tab_closed() {
         notes: vec![],
         actions: vec![plan.actions[0].clone(), plan.actions[4].clone()],
     };
-    execute(&t.ctx(), &run, &shows, &mut Said(Vec::new())).unwrap();
+    execute(
+        &t.ctx(),
+        &run,
+        &Runners::only(&shows),
+        &mut Said(Vec::new()),
+    )
+    .unwrap();
     assert_eq!(t.sys.signals(), [(20, crate::sys::Signal::Hup)]);
     assert_eq!(*shows.1.lock().unwrap(), ["pty-W/40"]);
+}
+
+#[test]
+fn a_session_is_torn_down_through_its_records_runner() {
+    let t = T::new();
+    let mut e = named(&t, Some("idle"));
+    e.record.runner = Some(RunnerKind::Second);
+    e.record.tab = Some("@3".into());
+    t.ctx().ledger().write(&mut e).unwrap();
+    let shows = Shows::new(&[("/dev/ttys009", "@3", "[api] feat")]);
+    let runners = Runners::pair(crate::runner::Untouched, &shows);
+    let (other, plan) = plan_down_named(&t.ctx(), &runners, &e, DownOpts::default()).unwrap();
+    assert_eq!(other.tab, OtherTab::Close("@3".into()));
+    assert_eq!(
+        plan.actions.last(),
+        Some(&Action::CloseTab {
+            runner: RunnerKind::Second,
+            tab: "@3".into()
+        })
+    );
+    let run = Plan {
+        notes: vec![],
+        actions: plan.actions.last().cloned().into_iter().collect(),
+    };
+    execute(&t.ctx(), &run, &runners, &mut Said(Vec::new())).unwrap();
+    assert_eq!(*shows.1.lock().unwrap(), ["@3"]);
 }
 
 #[test]
@@ -152,23 +186,29 @@ fn one_that_may_still_be_working_is_asked_about_and_refused_with_yes() {
         discard: false,
     };
     let e = named(&t, Some("busy"));
-    let (other, _) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, _) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert_eq!(other.activity, Activity::Busy);
     assert!(other.activity.working());
-    let m = refused(plan_down_named(&t.ctx(), &shows, &e, yes).map(|(o, p)| (o.found, p)));
+    let m = refused(
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).map(|(o, p)| (o.found, p)),
+    );
     assert_eq!(m, "refusing: feat is still working");
     // Its harness doesn't say: it may be working.
     let e = named(&t, None);
-    let (other, _) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, _) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert_eq!(other.activity, Activity::Unknown);
-    let m = refused(plan_down_named(&t.ctx(), &shows, &e, yes).map(|(o, p)| (o.found, p)));
+    let m = refused(
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).map(|(o, p)| (o.found, p)),
+    );
     assert!(
         m.contains("can't tell whether feat is still working"),
         "{m}"
     );
     // Not running: nothing to end, and --yes is fine.
     fs::remove_file(t.home.join(".claude/sessions/30.json")).unwrap();
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, yes).unwrap();
+    let (other, plan) = plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).unwrap();
     assert_eq!(other.activity, Activity::NotRunning);
     assert!(!plan.actions.contains(&end_s1()));
 }
@@ -178,7 +218,8 @@ fn a_tab_is_closed_only_once_it_is_confirmed_to_be_the_sessions() {
     let t = T::new();
     let e = named(&t, Some("idle"));
     let tab = |shows: &Shows| {
-        let (other, plan) = plan_down_named(&t.ctx(), shows, &e, DownOpts::default()).unwrap();
+        let (other, plan) =
+            plan_down_named(&t.ctx(), &Runners::only(shows), &e, DownOpts::default()).unwrap();
         let closes = plan
             .actions
             .iter()
@@ -217,7 +258,8 @@ fn a_tab_is_closed_only_once_it_is_confirmed_to_be_the_sessions() {
         OtherTab::NotOpen
     );
     // A runner that can't say what it shows.
-    let (other, plan) = plan_down_named(&t.ctx(), &DryLaunch, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::dry(), &e, DownOpts::default()).unwrap();
     assert_eq!(other.tab, OtherTab::CantTell);
     assert!(
         !plan
@@ -247,14 +289,16 @@ fn this_session_and_a_home_are_refused() {
     let shows = Shows::new(&[]);
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s1");
     let m = refused(
-        plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).map(|(o, p)| (o.found, p)),
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default())
+            .map(|(o, p)| (o.found, p)),
     );
     assert_eq!(m, "feat is this session: run yo down without a name");
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "other");
     e.record.home = true;
     e.record.agent = Some("cindy".into());
     let m = refused(
-        plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).map(|(o, p)| (o.found, p)),
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default())
+            .map(|(o, p)| (o.found, p)),
     );
     assert!(m.starts_with("feat is cindy's home"), "{m}");
 }
@@ -274,7 +318,8 @@ fn only_a_yo_worktree_is_removed() {
             ..Record::default()
         },
     };
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert_eq!(
         other.found,
         Found::InPlace {
@@ -294,7 +339,8 @@ fn only_a_yo_worktree_is_removed() {
                 ..Record::default()
             },
         };
-        let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+        let (other, plan) =
+            plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
         assert!(matches!(other.found, Found::InPlace { .. }));
         assert_eq!(plan.actions, [Action::DropRecord(Key("k".into()))]);
     }
@@ -306,7 +352,9 @@ fn only_a_yo_worktree_is_removed() {
         yes: true,
         discard: false,
     };
-    let m = refused(plan_down_named(&t.ctx(), &shows, &e, yes).map(|(o, p)| (o.found, p)));
+    let m = refused(
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).map(|(o, p)| (o.found, p)),
+    );
     assert!(m.contains("uncommitted changes would be lost"), "{m}");
 }
 
@@ -367,10 +415,13 @@ fn a_worktree_a_session_runs_in_is_held_even_without_its_id() {
     // No id recorded (or another's), but claude runs in the worktree.
     let mut e = named(&t, Some("idle"));
     e.record.session_id = None;
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert_eq!(other.activity, Activity::Unknown);
     assert_eq!(plan.actions[0], end_s1());
-    let m = refused(plan_down_named(&t.ctx(), &shows, &e, yes).map(|(o, p)| (o.found, p)));
+    let m = refused(
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).map(|(o, p)| (o.found, p)),
+    );
     assert!(
         m.contains("can't tell whether feat is still working"),
         "{m}"
@@ -380,7 +431,8 @@ fn a_worktree_a_session_runs_in_is_held_even_without_its_id() {
     // its first prompt.
     fs::remove_file(t.home.join(".claude/sessions/30.json")).unwrap();
     e.record.harness = Some("codex".into());
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert_eq!(other.activity, Activity::Unknown);
     assert!(
         !plan
@@ -388,10 +440,10 @@ fn a_worktree_a_session_runs_in_is_held_even_without_its_id() {
             .iter()
             .any(|a| matches!(a, Action::EndSession { .. }))
     );
-    refused(plan_down_named(&t.ctx(), &shows, &e, yes).map(|(o, p)| (o.found, p)));
+    refused(plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).map(|(o, p)| (o.found, p)));
     // Claude picks its id at launch: none recorded and none live is ended.
     e.record.harness = None;
-    let (other, _) = plan_down_named(&t.ctx(), &shows, &e, yes).unwrap();
+    let (other, _) = plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes).unwrap();
     assert_eq!(other.activity, Activity::NotRunning);
 }
 
@@ -414,7 +466,7 @@ fn children_that_may_be_working_or_would_lose_work_are_skipped() {
     );
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "h1");
     let Children { go, skipped } =
-        plan_down_children(&t.ctx(), &shows, DownOpts::default()).unwrap();
+        plan_down_children(&t.ctx(), &Runners::only(&shows), DownOpts::default()).unwrap();
     assert!(go.is_empty());
     assert_eq!(
         skipped,
@@ -427,14 +479,14 @@ fn children_that_may_be_working_or_would_lose_work_are_skipped() {
     fs::remove_file(t.home.join(".claude/sessions/30.json")).unwrap();
     t.in_worktree(" M src/lib.rs\n");
     let Children { skipped, .. } =
-        plan_down_children(&t.ctx(), &shows, DownOpts::default()).unwrap();
+        plan_down_children(&t.ctx(), &Runners::only(&shows), DownOpts::default()).unwrap();
     assert_eq!(
         skipped[0].why,
         Skip::Uncommitted(vec![" M src/lib.rs".into()])
     );
     let Children { go, skipped } = plan_down_children(
         &t.ctx(),
-        &shows,
+        &Runners::only(&shows),
         DownOpts {
             yes: false,
             discard: true,
@@ -458,7 +510,14 @@ fn children_of_a_session_are_only_those_asked_for() {
     e.record.from = Some("home".into());
     t.ctx().ledger().write(&mut e).unwrap();
     let of = |only: Option<&[String]>| {
-        plan_down_children_of(&t.ctx(), &shows, "home", DownOpts::default(), only).unwrap()
+        plan_down_children_of(
+            &t.ctx(),
+            &Runners::only(&shows),
+            "home",
+            DownOpts::default(),
+            only,
+        )
+        .unwrap()
     };
     // Working: skipped for that, asked for or not.
     for only in [None, Some(&[][..])] {
@@ -534,7 +593,8 @@ fn a_worktree_yo_runs_in_is_refused_whoever_else_runs_there() {
     let refusal = "this session runs in feat's worktree: run yo down from outside it";
     let plan = |e: &Entry| {
         refused(
-            plan_down_named(&t.ctx(), &shows, e, DownOpts::default()).map(|(o, p)| (o.found, p)),
+            plan_down_named(&t.ctx(), &Runners::only(&shows), e, DownOpts::default())
+                .map(|(o, p)| (o.found, p)),
         )
     };
     // A record with no id for the worktree yo itself runs in.
@@ -561,7 +621,8 @@ fn a_worktree_yo_runs_in_is_refused_whoever_else_runs_there() {
     assert_eq!(plan(&e), refusal);
     // From outside the worktree, its session is ended as usual.
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "other");
-    let (_, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (_, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert!(plan.actions.contains(&end_s1()));
 }
 
@@ -661,6 +722,7 @@ const SHOWN: (&str, &str, &str) = ("/dev/ttys020", "pty-W/40", "[api] feat");
 
 fn quit_c1(fallback: bool) -> Action {
     Action::QuitSession {
+        runner: RunnerKind::Iterm,
         harness: "codex".into(),
         id: "c1".into(),
         pid: 40,
@@ -682,7 +744,7 @@ fn a_session_that_cant_say_is_quit_through_its_tab_first() {
     let t = T::new();
     let e = codex(&t);
     let runner = Types::new(&t, &[SHOWN], true);
-    let (other, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    let (other, plan) = plan_down_named(&t.ctx(), &Runners::only(&runner), &e, yes()).unwrap();
     assert_eq!(other.activity, Activity::Unknown);
     assert_eq!(other.cant_quit, None);
     // Quit before anything else, then ended (a no-op once it's quit) and
@@ -695,11 +757,13 @@ fn a_session_that_cant_say_is_quit_through_its_tab_first() {
     assert_eq!(
         plan.actions.last(),
         Some(&Action::CloseTab {
+            runner: RunnerKind::Iterm,
             tab: "pty-W/40".into()
         })
     );
     // Asked (no --yes), it's quit the same way, and ended if that fails.
-    let (_, asked) = plan_down_named(&t.ctx(), &runner, &e, DownOpts::default()).unwrap();
+    let (_, asked) =
+        plan_down_named(&t.ctx(), &Runners::only(&runner), &e, DownOpts::default()).unwrap();
     assert_eq!(asked.actions[0], quit_c1(true));
 
     let mut said = Said(Vec::new());
@@ -707,7 +771,7 @@ fn a_session_that_cant_say_is_quit_through_its_tab_first() {
         notes: vec![],
         actions: plan.actions[..2].to_vec(),
     };
-    execute(&t.ctx(), &run, &runner, &mut said).unwrap();
+    execute(&t.ctx(), &run, &Runners::only(&runner), &mut said).unwrap();
     let typed = runner.typed.lock().unwrap().clone();
     let keys = crate::harness::codex::Codex.quit_keys().unwrap();
     assert_eq!(
@@ -739,13 +803,13 @@ fn the_codex_quit_empties_the_input_box_before_quit() {
 fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
     let t = T::new();
     let e = codex(&t);
-    let cases: Vec<(Box<dyn crate::runner::Runner>, &str)> = vec![
+    let cases: Vec<(Runners<'_>, &str)> = vec![
         (
-            Box::new(Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false)),
+            Runners::only(Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false)),
             "its recorded tab isn't open",
         ),
         (
-            Box::new(Types::new(
+            Runners::only(Types::new(
                 &t,
                 &[("/dev/ttys004", "pty-W/40", "mine")],
                 false,
@@ -755,13 +819,13 @@ fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
         // Hidden in its tab, which shows its CLI peer: typing would go to
         // the shell.
         (
-            Box::new(Types::new(&t, &[("/dev/ttys004", "pty-W/40", "")], false)),
+            Runners::only(Types::new(&t, &[("/dev/ttys004", "pty-W/40", "")], false)),
             "its tab is showing something else",
         ),
-        (Box::new(DryLaunch), "yo can't see iTerm2's tabs"),
+        (Runners::dry(), "yo can't see iTerm2's tabs"),
     ];
     for (runner, why) in &cases {
-        let m = refused(plan_down_named(&t.ctx(), &**runner, &e, yes()).map(|(o, p)| (o.found, p)));
+        let m = refused(plan_down_named(&t.ctx(), runner, &e, yes()).map(|(o, p)| (o.found, p)));
         assert!(
             m.starts_with(
                 "refusing: yo can't tell whether feat is still working, and can't quit it: "
@@ -770,7 +834,7 @@ fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
         );
         assert!(m.contains(why), "{why}: {m}");
         // Asked instead: it's ended, as before, and says why not quit.
-        let (other, plan) = plan_down_named(&t.ctx(), &**runner, &e, DownOpts::default()).unwrap();
+        let (other, plan) = plan_down_named(&t.ctx(), runner, &e, DownOpts::default()).unwrap();
         assert!(other.cant_quit.as_deref().is_some_and(|c| c.contains(why)));
         assert!(matches!(plan.actions[0], Action::EndSession { .. }));
     }
@@ -778,8 +842,13 @@ fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
     let mut e = e;
     e.record.tab = None;
     let m = refused(
-        plan_down_named(&t.ctx(), &Types::new(&t, &[SHOWN], false), &e, yes())
-            .map(|(o, p)| (o.found, p)),
+        plan_down_named(
+            &t.ctx(),
+            &Runners::only(Types::new(&t, &[SHOWN], false)),
+            &e,
+            yes(),
+        )
+        .map(|(o, p)| (o.found, p)),
     );
     assert!(m.contains("no tab is recorded for it"), "{m}");
     // A harness yo doesn't type into (Claude, found only by its worktree).
@@ -787,7 +856,9 @@ fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
     let mut e2 = e.clone();
     e2.record.session_id = None;
     let shows = Shows::new(&[("/dev/ttys009", "pty-W/40", "[api] feat")]);
-    let m = refused(plan_down_named(&t.ctx(), &shows, &e2, yes()).map(|(o, p)| (o.found, p)));
+    let m = refused(
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e2, yes()).map(|(o, p)| (o.found, p)),
+    );
     assert!(m.contains("yo has no way to quit a claude session"), "{m}");
 }
 
@@ -797,8 +868,14 @@ fn a_quit_that_fails_stops_the_teardown_unless_a_person_said_go_on() {
     let e = codex(&t);
     // Typed, but it doesn't exit (a dialog, or a draft too long to clear).
     let stays = Types::new(&t, &[SHOWN], false);
-    let (_, plan) = plan_down_named(&t.ctx(), &stays, &e, yes()).unwrap();
-    let err = execute(&t.ctx(), &plan, &stays, &mut Said(Vec::new())).unwrap_err();
+    let (_, plan) = plan_down_named(&t.ctx(), &Runners::only(&stays), &e, yes()).unwrap();
+    let err = execute(
+        &t.ctx(),
+        &plan,
+        &Runners::only(&stays),
+        &mut Said(Vec::new()),
+    )
+    .unwrap_err();
     let Error::Refused(m) = err else {
         panic!("{err:?}")
     };
@@ -810,7 +887,13 @@ fn a_quit_that_fails_stops_the_teardown_unless_a_person_said_go_on() {
     // Not on that terminal any more.
     let mut gone = Types::new(&t, &[SHOWN], false);
     gone.found = false;
-    let err = execute(&t.ctx(), &plan, &gone, &mut Said(Vec::new())).unwrap_err();
+    let err = execute(
+        &t.ctx(),
+        &plan,
+        &Runners::only(&gone),
+        &mut Said(Vec::new()),
+    )
+    .unwrap_err();
     assert!(
         err.to_string().contains("couldn't find its terminal"),
         "{err}"
@@ -821,7 +904,7 @@ fn a_quit_that_fails_stops_the_teardown_unless_a_person_said_go_on() {
         notes: vec![],
         actions: vec![quit_c1(true)],
     };
-    execute(&t.ctx(), &run, &stays, &mut said).unwrap();
+    execute(&t.ctx(), &run, &Runners::only(&stays), &mut said).unwrap();
     assert!(
         said.0.iter().any(|s| s.contains("ending it instead")),
         "{:?}",
@@ -847,15 +930,18 @@ fn children_yo_cant_tell_about_are_quit_or_skipped_saying_why() {
     );
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "h1");
     let reach = Types::new(&t, &[SHOWN], true);
-    let Children { go, skipped } = plan_down_children(&t.ctx(), &reach, yes()).unwrap();
+    let Children { go, skipped } =
+        plan_down_children(&t.ctx(), &Runners::only(&reach), yes()).unwrap();
     assert!(skipped.is_empty(), "{skipped:?}");
     assert_eq!(go[0].1.actions[0], quit_c1(false));
     // Without --yes, the person answers for the lot.
-    let Children { go, .. } = plan_down_children(&t.ctx(), &reach, DownOpts::default()).unwrap();
+    let Children { go, .. } =
+        plan_down_children(&t.ctx(), &Runners::only(&reach), DownOpts::default()).unwrap();
     assert_eq!(go[0].1.actions[0], quit_c1(true));
     // Its tab not open: skipped, and why.
     let away = Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false);
-    let Children { go, skipped } = plan_down_children(&t.ctx(), &away, yes()).unwrap();
+    let Children { go, skipped } =
+        plan_down_children(&t.ctx(), &Runners::only(&away), yes()).unwrap();
     assert!(go.is_empty());
     assert_eq!(
         skipped[0].why,
@@ -868,7 +954,7 @@ fn nothing_is_typed_once_the_session_has_left_its_terminal() {
     let t = T::new();
     let e = codex(&t);
     let runner = Types::new(&t, &[SHOWN], false);
-    let (_, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    let (_, plan) = plan_down_named(&t.ctx(), &Runners::only(&runner), &e, yes()).unwrap();
     let quit = Plan {
         notes: vec![],
         actions: vec![plan.actions[0].clone()],
@@ -876,7 +962,13 @@ fn nothing_is_typed_once_the_session_has_left_its_terminal() {
     // Its terminal now another process's (the tty reused): refused, and
     // nothing typed into it.
     t.sys.add_process(40, "codex", Some("ttys030"));
-    let err = execute(&t.ctx(), &quit, &runner, &mut Said(Vec::new())).unwrap_err();
+    let err = execute(
+        &t.ctx(),
+        &quit,
+        &Runners::only(&runner),
+        &mut Said(Vec::new()),
+    )
+    .unwrap_err();
     assert!(
         err.to_string().contains("no longer on /dev/ttys020"),
         "{err}"
@@ -885,7 +977,7 @@ fn nothing_is_typed_once_the_session_has_left_its_terminal() {
     // types nothing, and the teardown goes on.
     fs::remove_file(t.home.join(".codex/thread-writer-locks/c1.lock")).unwrap();
     let mut said = Said(Vec::new());
-    execute(&t.ctx(), &quit, &runner, &mut said).unwrap();
+    execute(&t.ctx(), &quit, &Runners::only(&runner), &mut said).unwrap();
     assert!(
         said.0
             .contains(&"the codex session (pid 40) has already exited".to_string()),
@@ -916,7 +1008,8 @@ fn a_session_in_a_shared_daemon_is_left_running() {
     let t = T::new();
     let e = in_daemon(&t);
     let shows = Shows::new(&[]);
-    let (other, plan) = plan_down_named(&t.ctx(), &shows, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&shows), &e, DownOpts::default()).unwrap();
     assert!(other.shared);
     // Its rollout has a turn going.
     assert_eq!(other.activity, Activity::Busy);
@@ -933,7 +1026,7 @@ fn a_session_in_a_shared_daemon_is_left_running() {
         "{:?}",
         plan.notes
     );
-    match plan_down_named(&t.ctx(), &shows, &e, yes()) {
+    match plan_down_named(&t.ctx(), &Runners::only(&shows), &e, yes()) {
         Err(Error::Refused(m)) => assert!(m.contains("shared with other sessions"), "{m}"),
         other => panic!("expected a refusal, got {other:?}"),
     }
@@ -966,13 +1059,13 @@ fn a_codex_session_that_says_it_is_idle_is_still_quit_by_typing() {
     let t = T::new();
     let e = codex_saying(&t, true);
     let runner = Types::new(&t, &[SHOWN], true);
-    let (other, plan) = plan_down_named(&t.ctx(), &runner, &e, yes()).unwrap();
+    let (other, plan) = plan_down_named(&t.ctx(), &Runners::only(&runner), &e, yes()).unwrap();
     assert_eq!(other.activity, Activity::Idle);
     assert_eq!(plan.actions[0], quit_c1(false));
     // Where yo can't type into it, it's ended instead, as a Claude one is:
     // idle, so --yes doesn't refuse.
     let away = Types::new(&t, &[("/dev/ttys004", "pty-W/41", "")], false);
-    let (other, plan) = plan_down_named(&t.ctx(), &away, &e, yes()).unwrap();
+    let (other, plan) = plan_down_named(&t.ctx(), &Runners::only(&away), &e, yes()).unwrap();
     assert_eq!(other.cant_quit, None);
     assert!(matches!(plan.actions[0], Action::EndSession { .. }));
 }
@@ -982,10 +1075,13 @@ fn a_codex_session_that_says_it_is_working_is_refused_with_yes() {
     let t = T::new();
     let e = codex_saying(&t, false);
     let runner = Types::new(&t, &[SHOWN], true);
-    let m = refused(plan_down_named(&t.ctx(), &runner, &e, yes()).map(|(o, p)| (o.found, p)));
+    let m = refused(
+        plan_down_named(&t.ctx(), &Runners::only(&runner), &e, yes()).map(|(o, p)| (o.found, p)),
+    );
     assert_eq!(m, "refusing: feat is still working");
     // Asked instead, it's quit by typing.
-    let (other, plan) = plan_down_named(&t.ctx(), &runner, &e, DownOpts::default()).unwrap();
+    let (other, plan) =
+        plan_down_named(&t.ctx(), &Runners::only(&runner), &e, DownOpts::default()).unwrap();
     assert_eq!(other.activity, Activity::Busy);
     assert_eq!(plan.actions[0], quit_c1(true));
 }

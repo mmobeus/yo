@@ -14,7 +14,7 @@ use yo_core::status::Lister;
 
 use crate::cli::{Adopt, Resume, ResumeAll, Sessions};
 use crate::render;
-use crate::run::{runner, say, shown, window};
+use crate::run::{runners, say, shown, window};
 
 type Res = Result<i32, Box<dyn std::error::Error>>;
 
@@ -33,12 +33,7 @@ pub(crate) fn as_dir(cwd: &Path, q: &str) -> String {
 pub(crate) fn ambiguous(ctx: &Ctx, q: &str, hits: &[Entry]) -> Box<dyn std::error::Error> {
     let mut s = format!("ambiguous: {} sessions match '{q}'\n", hits.len());
     let live = ctx.live();
-    s.push_str(&render::matches(
-        ctx,
-        hits,
-        &live,
-        shown(ctx, &live).as_ref(),
-    ));
+    s.push_str(&render::matches(ctx, hits, &live, &shown(ctx, &live)));
     s.push_str("yo: be more specific (use the session id)");
     s.into()
 }
@@ -57,7 +52,7 @@ pub fn resume(ctx: &mut Ctx, r: &Resume, cwd: &Path, out: &mut dyn Write) -> Res
     let Some(q) = &r.query else {
         // The same listing as `yo sessions` (so it prunes old event days too).
         let args = Sessions::default();
-        let listing = Lister::new().look(ctx, &*runner(ctx), &render::want(&args));
+        let listing = Lister::new().look(ctx, &runners(ctx), &render::want(&args));
         for a in &listing.adopted {
             writeln!(out, "adopted {} ({}) from a live session", a.name, a.id)?;
         }
@@ -90,7 +85,7 @@ pub fn resume(ctx: &mut Ctx, r: &Resume, cwd: &Path, out: &mut dyn Write) -> Res
         },
     )?;
     let mut report = render::Progress::new(out);
-    execute(ctx, &plan, &*runner(ctx), &mut report)?;
+    execute(ctx, &plan, &runners(ctx), &mut report)?;
     report.finish()?;
     Ok(0)
 }
@@ -107,13 +102,13 @@ pub fn resume_all(ctx: &mut Ctx, r: &ResumeAll, out: &mut dyn Write) -> Res {
     let waiting = !r.dry_run
         && entries
             .iter()
-            .any(|e| tabless(ctx, &e.record, &live, shown.as_ref()).is_some());
+            .any(|e| tabless(ctx, &e.record, &live, &shown).is_some());
     if waiting {
         writeln!(
             out,
             "==> waiting for sessions whose tab just closed to exit"
         )?;
-        if let Some(now) = await_tabless(ctx, &entries, shown.as_ref(), &live) {
+        if let Some(now) = await_tabless(ctx, &entries, &shown, &live) {
             live = now;
         }
     }
@@ -123,7 +118,7 @@ pub fn resume_all(ctx: &mut Ctx, r: &ResumeAll, out: &mut dyn Write) -> Res {
     for e in entries {
         let st = state_of(&e.record, &live);
         let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
-        if let Some(pid) = tabless(ctx, &e.record, &live, shown.as_ref()) {
+        if let Some(pid) = tabless(ctx, &e.record, &live, &shown) {
             stuck.push_str(&format!("  {name}  (pid {pid})\n"));
             continue;
         }
@@ -151,7 +146,7 @@ pub fn resume_all(ctx: &mut Ctx, r: &ResumeAll, out: &mut dyn Write) -> Res {
             },
         )?;
         let mut report = render::Progress::new(out);
-        execute(ctx, &plan, &*runner(ctx), &mut report)?;
+        execute(ctx, &plan, &runners(ctx), &mut report)?;
     }
     if !stuck.is_empty() {
         write!(
@@ -193,7 +188,7 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
         .session_cwd(sys, &id)
         .unwrap_or_else(|| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
     // The title the tab already has, when yo titled it; else derived.
-    let tab_title = ctx.own_tab_env().and_then(|s| Iterm::own_title(sys, &s));
+    let tab_title = ctx.own_pane().and_then(|p| Iterm::own_title(sys, &p.id));
     // Only --title replaces a recorded title; the tab's names a new record.
     let title = a.title.clone().or(tab_title);
     let e = session::record(
@@ -206,7 +201,7 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     )?;
     // Its tab, so yo can tell later whether it still has one, and a mark on
     // its pane, so a resume can reuse it.
-    if let Some(s) = ctx.own_tab_env() {
+    if let Some(s) = ctx.own_pane().map(|p| p.id) {
         if let Some(tab) = Iterm::own_tab(sys, &s) {
             let _ = ctx.ledger().set_tab(&e.key, &tab);
         }
@@ -272,8 +267,9 @@ pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) ->
     if ctx.inside_shared() {
         return Err("this session runs in a background server shared with other sessions, so yo can't tell which tab is its own".into());
     }
-    let iterm_id = sys
-        .env_nonempty("ITERM_SESSION_ID")
+    let iterm_id = ctx
+        .own_pane()
+        .map(|p| p.id)
         .ok_or("not inside an iTerm2 session — no tab to retitle")?;
     if !Iterm::retitle_own(sys, &iterm_id, title)? {
         return Err("couldn't find this session's iTerm tab".into());

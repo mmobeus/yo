@@ -103,9 +103,14 @@ impl Record {
         })
     }
 
-    /// The recorded tab, if it's one a runner could have given.
+    /// The runner it runs on: the one that reaches it.
+    pub fn runner(&self) -> RunnerKind {
+        self.runner.unwrap_or_default()
+    }
+
+    /// The recorded tab, if it's one its runner could have given.
     pub fn tab(&self) -> Option<&str> {
-        self.tab.as_deref().filter(|t| crate::runner::valid_tab(t))
+        self.tab.as_deref().filter(|t| self.runner().valid_tab(t))
     }
 
     /// The session id, if it's one yo can use: a record edited by hand to

@@ -12,7 +12,7 @@ use crate::harness::{Argv, Capabilities, Harness, SessionSpec};
 use crate::ledger::Record;
 use crate::plan::execute;
 use crate::realgit::{GitSys, Said, run};
-use crate::runner::DryLaunch;
+use crate::runner::Runners;
 use crate::sys::Sys;
 
 /// A harness whose only live session runs in `cwd`.
@@ -268,7 +268,7 @@ fn applying_removes_only_what_was_planned_and_never_forces() {
     // "ended" turns dirty after it was classified: git keeps it.
     fs::write(t.wt("ended").join("late"), "x").unwrap();
     let mut said = Said::default();
-    execute(&t.ctx, &plan, &DryLaunch, &mut said).unwrap();
+    execute(&t.ctx, &plan, &Runners::dry(), &mut said).unwrap();
     for gone in ["cwd", "landed", "review", "work"] {
         assert!(!t.wt(gone).exists(), "{gone}");
     }
