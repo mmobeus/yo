@@ -134,6 +134,8 @@ pub struct Session {
     pub repo: Option<String>,
     pub profile: Option<String>,
     pub harness: String,
+    /// Where it runs (`iterm`, `tmux`).
+    pub runner: String,
     pub branch: Option<String>,
     pub pr: Option<Pr>,
     pub last_prompt: Option<String>,

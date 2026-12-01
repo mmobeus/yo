@@ -12,8 +12,8 @@ yo adopt
 ```
 
 `yo` reads this session's ID from `CLAUDE_CODE_SESSION_ID` and the launch
-directory from Claude Code's own records. It also reuses the iTerm2 tab title
-when yo set one. Pass nothing else unless the user gave a title, in which case
+directory from Claude Code's own records. It also reuses the tab's title
+(iTerm2's or tmux's) when yo set one. Pass nothing else unless the user gave a title, in which case
 use `yo adopt --title='<their title>'`.
 
 Then tell the user, in one or two lines, what was recorded: the title, session

@@ -314,13 +314,14 @@ fn sessions_columns_and_filters() {
         &[
             "sessions",
             "--needs-me",
-            "--columns=name,pid,session-id,branch,started-by,created",
+            "--columns=name,runner,pid,session-id,branch,started-by,created",
         ],
     );
+    // A record naming no runner is iTerm's.
     assert_eq!(
         out.out,
-        "NAME  PID  SESSION-ID  BRANCH    STARTED-BY  CREATED\n\
-         ask   43   s-ask       feat/ask  boss        2h\n"
+        "NAME  RUNNER  PID  SESSION-ID  BRANCH    STARTED-BY  CREATED\n\
+         ask   iterm   43   s-ask       feat/ask  boss        2h\n"
     );
 
     let wide = yo(&sys, &home, &["sessions", "-o", "wide", "--needs-me"]);
@@ -336,6 +337,7 @@ fn sessions_columns_and_filters() {
             "NAME",
             "REPO",
             "HARNESS",
+            "RUNNER",
             "SINCE",
             "TITLE",
             "PID",

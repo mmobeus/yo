@@ -1,6 +1,6 @@
 ---
 name: yo-title
-description: Set this session's iTerm2 tab title, which is also what iTerm's Session Status lists and what `yo resume` restores. Use when the user invokes $yo-title, asks to rename / retitle / label this session or tab, or asks you to title it after what you're working on.
+description: Set this session's tab title (its iTerm2 tab, or its tmux window), which is also what iTerm's Session Status lists and what `yo resume` restores. Use when the user invokes $yo-title, asks to rename / retitle / label this session or tab, or asks you to title it after what you're working on.
 ---
 
 # yo-title
@@ -11,7 +11,7 @@ description: Set this session's iTerm2 tab title, which is also what iTerm's Ses
    `PR 1260 review: partition flush`. Include an issue or PR number if there is one.
 
 2. **Set it** (quote it as one argument), outside the sandbox: it talks to
-   iTerm2 and writes yo's ledger under `~/.local/state/yo`, which the sandbox
+   iTerm2 or tmux and writes yo's ledger under `~/.local/state/yo`, which the sandbox
    blocks. Ask for escalated permissions on the first try rather than running
    it sandboxed and retrying, and suggest the `prefix_rule` `["yo", "title"]`,
    so the user can approve it once for good.
@@ -20,9 +20,9 @@ description: Set this session's iTerm2 tab title, which is also what iTerm's Ses
    yo title '<title>'
    ```
 
-   It finds this session's own tab by its iTerm2 session ID, whichever tab has
-   focus. It renames every pane in the tab and records the title so a resume
-   brings it back.
+   It finds this session's own tab by its pane (iTerm2's session ID, or
+   tmux's pane), whichever tab has focus. It renames every pane in the tab
+   and records the title so a resume brings it back.
 
 3. **Report it in one line.** If the output says the session isn't in the
    ledger, add that `$yo-adopt` will make the title survive a restart.

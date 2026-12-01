@@ -129,8 +129,9 @@ Usage:
   yo uses the default server or "tmuxSocket", and says when no client is
   attached to show a session (tmux attach -t yo).
 
-  --new-window (--window) put this session in a NEW iTerm window instead of a
-  tab in the shared one; --tab forces the opposite. The default is a tab, so
+  --new-window (--window) put this session in a NEW iTerm window (in tmux, a
+  tmux session of its own) instead of a tab in the shared one; --tab forces
+  the opposite. The default is a tab, so
   sessions pile up in one window and iTerm2's Session Status tool — which only
   lists the sessions of ONE window — becomes a dashboard of all of them.
   (Window > Cockpit, ⌥⇧⌘C, shows status across every window regardless.)
@@ -266,7 +267,7 @@ Usage:
                        running (its harness doesn't say), ready to resume, ended or
                        gone. "(no tab)": still running though its tab was
                        closed; end it (kill -HUP <pid>), then yo resume it.
-                       -o wide adds columns (pid, session id, branch, ...),
+                       -o wide adds columns (runner, pid, session id, ...),
                        -o json prints every field, --columns picks them, and
                        --from lists only those started with --from=SESSION.
                        The columns activity, tool and prompt say what a Claude

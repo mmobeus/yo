@@ -5,7 +5,8 @@ description: Tear down the current yo work session from inside it — remove its
 
 # yo-down
 
-`yo down` removes the worktree this session runs in and closes its iTerm2 tab.
+`yo down` removes the worktree this session runs in and closes its tab (an
+iTerm2 tab, or a tmux window).
 Closing the tab **ends this conversation**, so the last thing you say has to come
 before the command, not after it.
 
@@ -40,7 +41,7 @@ before the command, not after it.
    ending and, for a worktree, that the worktree is being removed and the
    branch is kept. Then, as the final command, outside the sandbox: it
    removes the worktree, writes yo's ledger under `~/.local/state/yo` and
-   closes the tab through iTerm2, all of which the sandbox blocks. Ask for
+   closes the tab through iTerm2 or tmux, all of which the sandbox blocks. Ask for
    escalated permissions on the first try; a sandboxed attempt fails partway.
    Don't suggest a `prefix_rule`: it removes a worktree, so the user approves
    it each time.

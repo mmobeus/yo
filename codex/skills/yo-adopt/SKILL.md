@@ -6,8 +6,8 @@ description: Record the current Codex session in yo's session ledger so `yo resu
 # yo-adopt
 
 Run this, exactly as written, outside the sandbox: it writes yo's ledger
-under `~/.local/state/yo` and asks iTerm2 for this tab's title, which the
-sandbox blocks. Ask for escalated permissions on the first try rather than
+under `~/.local/state/yo` and asks iTerm2 or tmux for this tab's title,
+which the sandbox blocks. Ask for escalated permissions on the first try rather than
 running it sandboxed and retrying, and suggest the `prefix_rule`
 `["yo", "adopt"]`, so the user can approve it once for good.
 
@@ -16,8 +16,8 @@ yo adopt
 ```
 
 `yo` reads this session's ID from `CODEX_THREAD_ID` and the launch directory
-from Codex's own records (its rollout). It also reuses the iTerm2 tab title
-when yo set one. Pass nothing else unless the user gave a title, in which case
+from Codex's own records (its rollout). It also reuses the tab's title
+(iTerm2's or tmux's) when yo set one. Pass nothing else unless the user gave a title, in which case
 use `yo adopt --title='<their title>'`.
 
 Then tell the user, in one or two lines, what was recorded: the title, session

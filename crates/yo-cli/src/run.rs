@@ -551,7 +551,8 @@ fn ambiguous(ctx: &Ctx, a: &Ambiguous) -> Box<dyn std::error::Error> {
     s.into()
 }
 
-/// Shows a plan (`--dry-run`) or runs it, on iTerm unless `YO_DRY_LAUNCH`.
+/// Shows a plan (`--dry-run`) or runs it, on the real runners unless
+/// `YO_DRY_LAUNCH`.
 fn run_plan(
     ctx: &Ctx,
     plan: &Plan,

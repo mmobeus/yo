@@ -5,7 +5,8 @@ description: Tear down the current yo work session from inside it — remove its
 
 # yo-down
 
-`yo down` removes the worktree this session runs in and closes its iTerm2 tab.
+`yo down` removes the worktree this session runs in and closes its tab (an
+iTerm2 tab, or a tmux window).
 Closing the tab **ends this conversation**, so the last thing you say has to come
 before the command, not after it.
 

@@ -1106,7 +1106,9 @@ behind the trait first:
   `macos-latest`, and the tap carries darwin checksums only.
 
 **Cosmetic:** comments that say iTerm, and "iTerm2 tab" in the skills yo
-installs. They get runner-neutral words when a second runner lands.
+installs. They get runner-neutral words when a second runner lands. Done
+with tmux (#150): the skills say "tab (an iTerm2 tab, or a tmux window)",
+and comments name iTerm only as an example.
 
 ### tmux, method by method
 
@@ -1292,8 +1294,9 @@ someone uses it without tmux, so none is proposed yet.
 2. **The tmux runner**, on macOS first, where it can be tried beside iTerm,
    with the `runner` setting, the `$TMUX` default and the `RUNNER` column.
    In progress (#150): the runner, the `runner` and `tmuxSocket` settings,
-   `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column and
-   runner-neutral words in the skills next.
+   `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column (in
+   `-o wide`, and beside the harness in the TUI's detail pane) and
+   runner-neutral words in the skills (PR #<tbd>).
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux.
 4. **Linux releases** and Homebrew on Linux.
