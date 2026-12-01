@@ -304,6 +304,7 @@ so yo leaves the message as it is and passes the codename with
 | `--model=M` | this session's model (`opus`, `sonnet`, `haiku`, `opus[1m]`, a full id) |
 | `--agent=NAME` | run as agent NAME; it must be merged on the base branch or in `~/.claude/agents` |
 | `--harness=H` | the coding agent to run it on (see [Harnesses](#harnesses)) |
+| `--runner=R` | where it runs: `iterm` or `tmux` (see [Runners](#runners)) |
 | `--add-to=PROFILE\|guest` | where an unconfigured URL's repo goes, without asking |
 | `--new-window` (`--window`), `--tab` | a window of its own, or a tab in the shared one |
 | `--dry-run` (`-n`) | print the plan and change nothing |
@@ -328,8 +329,10 @@ With no flags and at most a message, `yo NAME ['message']` tries, in order:
    like (`yo setpu`: "'setpu' looks like `yo setup`"), and starts nothing.
    `yo -- NAME` always starts a session named NAME; so does any flag.
 
-Reaching a running session brings its iTerm tab forward and types the message
-in, then Enter. If its tab is showing the workgroup's CLI, the tab comes
+Reaching a running session brings its tab forward (its iTerm tab, or its
+tmux window) and types the message in, then Enter. In tmux, with no client
+attached to show it, yo selects its window, types the message all the same,
+and prints the `tmux attach` that shows it. If its tab is showing the workgroup's CLI, the tab comes
 forward but nothing is typed. If it has no tab, yo says how else to reach it,
 or to end it and resume it. Reaching a stopped one resumes it with the message as its first
 prompt. Any flag, or `--` before NAME, skips steps 2–5 and the mistyped
@@ -366,9 +369,10 @@ A session quit in its tab leaves a shell there. Resuming it (`yo resume`,
 instead of opening another tab, when all of these hold:
 
 - the pane is still open and shown: yo marks the session's pane at launch and
-  at `yo adopt` (iTerm's `user.yoSession` variable). A tab opened by an older
-  yo has no mark;
-- its login shell is in the foreground, so nothing else is running in it,
+  at `yo adopt` (iTerm's `user.yoSession` variable; tmux's `@yo-session`
+  pane option). A tab opened by an older yo has no mark;
+- its login shell (in tmux, the pane's own shell) is in the foreground, so
+  nothing else is running in it,
   `ssh`, `su` and a second shell included. Or the resume is run from that very
   shell: then the command is typed once yo exits;
 - neither `--tab` nor `--new-window` was given.
@@ -409,6 +413,7 @@ setting's environment variable, if set, beats the file.
 | `branchPrefix` | prefix for branches yo creates, as `<prefix>/<name>` | none | `YO_BRANCH_PREFIX` |
 | `mode` | `worktree` or `here` | `worktree` | `YO_MODE` |
 | `harness` | the harness new sessions run on | `claude` | `YO_HARNESS` |
+| `runner` | where new sessions run: `iterm` or `tmux` | tmux inside tmux, else iTerm (on macOS) | `YO_RUNNER` |
 | `defaultRepo` | the repo used outside any known clone | the first repo | `YO_DEFAULT_REPO` |
 | `claude` | the claude harness's command (beats `harnesses.claude.command`) | `claude --permission-mode auto` | `YO_CLAUDE_CMD` |
 | `memories` | the shared memory root; `""` turns shared memory off | `~/.claude/memories` | `YO_MEMORIES` |
@@ -425,6 +430,7 @@ setting's environment variable, if set, beats the file.
 | `windowGroup` | the shared window's label; `{repo}` expands | `yo` | `YO_WINDOW_GROUP` |
 | `winWidth`, `winHeight` | a new window's size | `1403`, `824` | `YO_WIN_WIDTH`, `YO_WIN_HEIGHT` |
 | `itermProfile` | the generated title-locking iTerm profile | `worksesh` | `YO_ITERM_PROFILE` |
+| `tmuxSocket` | the tmux server yo uses outside tmux: a socket name (`-L`) or a path (`-S`) | tmux's default | `YO_TMUX_SOCKET` |
 
 ### Profile
 
@@ -436,6 +442,7 @@ setting's environment variable, if set, beats the file.
 | `agents` | agents: `{ NAME: AGENT }` |
 | `mode` | `here` or `worktree` |
 | `harness` | the harness its sessions run on |
+| `runner` | the runner its sessions run on |
 | `memory` | its memory store: a name inside `memories`, an absolute path, or `none` |
 | `branchPrefix` | prefix for branches |
 | `claude` | the claude command |
@@ -454,7 +461,7 @@ setting's environment variable, if set, beats the file.
 | `mcp` | MCP servers from the repo's `.mcp.json` to pre-approve |
 | `mirror` | gitignored files to copy into each worktree, such as `.env` |
 | `titlePrefix` | tab title prefix; default `[key] `, none for the default repo |
-| `memory`, `branchPrefix`, `mode`, `harness` | as for a profile, for this repo |
+| `memory`, `branchPrefix`, `mode`, `harness`, `runner` | as for a profile, for this repo |
 
 ### Agent
 
@@ -462,6 +469,34 @@ setting's environment variable, if set, beats the file.
 | --- | --- |
 | `repo` | the repo its sessions default to, and where its home lives (required) |
 | `title` | the name tabs and codenames lead with; default, NAME capitalized |
+
+### Runners
+
+A runner is where a session runs: `iterm` (an iTerm2 tab, macOS) or `tmux`
+(a tmux window). A new session's runner is `--runner`, else its repo's
+`runner`, its profile's, then `defaults.runner`; with none set, tmux when yo
+runs inside tmux, else iTerm on macOS and tmux elsewhere. The ledger records
+it, so resuming, reaching and tearing down a session go through the runner it
+started on, wherever yo runs: a tmux session is reached from an iTerm tab, and
+the other way round. A running session yo has no record of is reached through
+whichever runner shows its terminal.
+
+In tmux:
+
+- Sessions in the shared window go in a tmux session named after
+  `windowGroup` (`yo`), made if it isn't there (with the server, if none
+  runs); `--new-window` gets a tmux session of its own. Each is a window with
+  the session in the left pane and a shell in the right.
+- The window's name is its title, which the harness doesn't change (tmux
+  ignores a program's title once a window is named).
+- yo uses the server it runs in, inside tmux; else `tmuxSocket`, else tmux's
+  default. A record's session is reached on that same server.
+- Every window gets the server's environment, from when the server started.
+  A server yo starts gets only a login's own variables (`HOME`, `PATH`,
+  `SSH_AUTH_SOCK`, `LANG` and `LC_*`, `XDG_*`, yo's `YO_*` settings, ...),
+  so a session started from inside another doesn't inherit its identity.
+- Killing a window ends what runs in it, so no session outlives its window,
+  and there's nothing to set up: `yo setup` has no tmux steps.
 
 ### Harnesses
 
@@ -525,7 +560,7 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | --- | --- |
 | `YO_CONFIG` | the config file to read |
 | `YO_*` in the `defaults` table | override that setting for one run |
-| `YO_DRY_LAUNCH=1` | print the tab title, directory and harness command instead of opening iTerm (the ledger is still written) |
+| `YO_DRY_LAUNCH=1` | print the tab title, directory and harness command instead of opening a tab (the ledger is still written) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | move yo's config and state |
 | `YO_SESSION_KEY` | set by yo on the harness it launches: the session's ledger record |
 | `YO_BIN` | set by yo's settings layer in a Claude session: the yo its status line hands usage to |
@@ -536,7 +571,7 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | --- | --- |
 | config | `~/.config/yo/config.json` |
 | base settings layer, statusline | `~/.config/yo/claude-settings.json`, `~/.config/yo/statusline.sh` |
-| ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, and `tab`: the iTerm tab it was last opened in, `<window id>/<tab id>`, recorded at launch and by `yo adopt`; and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
+| ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, `runner`: `iterm` (when absent) or `tmux`; and `tab`: the tab it was last opened in (iTerm: `<window id>/<tab id>`; tmux: its window, `@3`), recorded at launch and by `yo adopt`; and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
 | event log | `~/.local/state/yo/events/YYYY-MM-DD.jsonl` ([the event log](#the-event-log)) |
 | composed settings, per session label | `~/.local/state/yo/settings/<label>.json` |
 | shared memory | `~/.claude/memories/yo`, or `<memories>/<memory>` |

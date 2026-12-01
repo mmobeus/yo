@@ -27,6 +27,9 @@ impl Sys for GitSys {
     fn env(&self, key: &str) -> Option<String> {
         self.0.env(key)
     }
+    fn env_names(&self) -> Vec<String> {
+        self.0.env_names()
+    }
     fn home(&self) -> PathBuf {
         self.0.home()
     }

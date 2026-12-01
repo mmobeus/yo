@@ -1,9 +1,9 @@
-//! Runners: how a session runs (an iTerm tab; later tmux, ACP, another
-//! machine).
+//! Runners: how a session runs (an iTerm tab, a tmux window; later ACP,
+//! another machine).
 //!
 //! So far: the kind, for ledger records, which also checks the kind's tab
 //! ids and finds the pane yo runs in; launching, focusing and closing, by
-//! [`iterm::Iterm`] or [`DryLaunch`] (`YO_DRY_LAUNCH`), which says what it
+//! [`iterm::Iterm`], [`tmux::Tmux`] or [`DryLaunch`] (`YO_DRY_LAUNCH`), which says what it
 //! would do and does nothing; [`Runners`], one of each kind, so a session
 //! is reached through the runner its record names; and the tabs a runner
 //! shows, and what each kind makes of them, for telling a running session
@@ -26,6 +26,7 @@ use crate::ledger::Key;
 use crate::sys::{CommandSpec, Sys};
 
 pub mod iterm;
+pub mod tmux;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -33,6 +34,7 @@ pub enum RunnerKind {
     /// A record with no runner is iTerm's.
     #[default]
     Iterm,
+    Tmux,
     /// A stand-in for a second runner, so tests show sessions reached
     /// through their own record's runner. Tests only.
     #[cfg(test)]
@@ -44,9 +46,9 @@ impl RunnerKind {
     /// that runs inside another, as tmux does in iTerm) before an outer
     /// one, for [`crate::Ctx::own_pane`].
     #[cfg(not(test))]
-    pub const ALL: &[RunnerKind] = &[RunnerKind::Iterm];
+    pub const ALL: &[RunnerKind] = &[RunnerKind::Tmux, RunnerKind::Iterm];
     #[cfg(test)]
-    pub const ALL: &[RunnerKind] = &[RunnerKind::Iterm, RunnerKind::Second];
+    pub const ALL: &[RunnerKind] = &[RunnerKind::Tmux, RunnerKind::Iterm, RunnerKind::Second];
 
     /// Whether `t` looks like a tab this kind of runner gives. A tab
     /// reaches the runner's commands only as an argument, but a record
@@ -54,6 +56,7 @@ impl RunnerKind {
     pub fn valid_tab(self, t: &str) -> bool {
         match self {
             RunnerKind::Iterm => iterm::valid_tab(t),
+            RunnerKind::Tmux => tmux::valid_tab(t),
             #[cfg(test)]
             RunnerKind::Second => t
                 .strip_prefix('@')
@@ -62,12 +65,14 @@ impl RunnerKind {
     }
 
     /// This kind's id for the pane yo runs in, from the environment its
-    /// runner gives it (iTerm: `ITERM_SESSION_ID`); `None` outside one.
+    /// runner gives it (iTerm: `ITERM_SESSION_ID`; tmux: `TMUX_PANE`);
+    /// `None` outside one.
     /// Use [`crate::Ctx::own_pane`], which knows when the environment is
     /// another session's.
     pub fn own_pane(self, sys: &dyn Sys) -> Option<String> {
         match self {
             RunnerKind::Iterm => iterm::own_pane(sys),
+            RunnerKind::Tmux => tmux::own_pane(sys),
             #[cfg(test)]
             RunnerKind::Second => sys.env_nonempty("YO_TEST_SECOND_PANE"),
         }
@@ -77,6 +82,7 @@ impl RunnerKind {
     pub fn as_str(self) -> &'static str {
         match self {
             RunnerKind::Iterm => "iterm",
+            RunnerKind::Tmux => "tmux",
             #[cfg(test)]
             RunnerKind::Second => "second",
         }
@@ -94,6 +100,7 @@ impl RunnerKind {
     pub fn type_when_free(self, sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
         match self {
             RunnerKind::Iterm => iterm::type_when_free(sys, pid, tty, r),
+            RunnerKind::Tmux => tmux::type_when_free(sys, pid, tty, r),
             #[cfg(test)]
             RunnerKind::Second => false,
         }
@@ -103,6 +110,7 @@ impl RunnerKind {
     pub fn name(self) -> &'static str {
         match self {
             RunnerKind::Iterm => iterm::NAME,
+            RunnerKind::Tmux => tmux::NAME,
             #[cfg(test)]
             RunnerKind::Second => "second",
         }
@@ -113,6 +121,7 @@ impl RunnerKind {
     pub fn hidden_view(self) -> &'static str {
         match self {
             RunnerKind::Iterm => iterm::HIDDEN_VIEW,
+            RunnerKind::Tmux => tmux::HIDDEN_VIEW,
             #[cfg(test)]
             RunnerKind::Second => "its other view",
         }
@@ -123,6 +132,7 @@ impl RunnerKind {
     pub fn tabless_why(self) -> Option<&'static str> {
         match self {
             RunnerKind::Iterm => Some(iterm::TABLESS_WHY),
+            RunnerKind::Tmux => None,
             #[cfg(test)]
             RunnerKind::Second => None,
         }
@@ -133,6 +143,7 @@ impl RunnerKind {
     pub fn undo_window(self) -> Duration {
         match self {
             RunnerKind::Iterm => iterm::UNDO_WINDOW,
+            RunnerKind::Tmux => Duration::ZERO,
             #[cfg(test)]
             RunnerKind::Second => Duration::ZERO,
         }
@@ -144,6 +155,7 @@ impl RunnerKind {
     pub fn tab_of(self, tabs: Option<&Tabs>, tab: Option<&str>, tty: Option<&str>) -> Tab {
         match self {
             RunnerKind::Iterm => iterm::tab_of(tabs, tab, tty),
+            RunnerKind::Tmux => tmux::tab_of(tabs, tab, tty),
             #[cfg(test)]
             RunnerKind::Second => tab_of_plain(tabs, tab, tty).unwrap_or(Tab::Gone),
         }
@@ -153,14 +165,15 @@ impl RunnerKind {
     pub fn seen(self, tabs: &Tabs, s: &Sought<'_>) -> Seen {
         match self {
             RunnerKind::Iterm => iterm::seen(tabs, s),
+            RunnerKind::Tmux => tmux::seen(tabs, s),
             #[cfg(test)]
             RunnerKind::Second => seen_plain(tabs, s),
         }
     }
 }
 
-/// Every kind's name, for a message about none in particular: "iTerm2",
-/// later "iTerm2 or tmux".
+/// Every kind's name, for a message about none in particular: "tmux or
+/// iTerm2".
 pub fn names() -> String {
     let all: Vec<&str> = RunnerKind::ALL.iter().map(|k| k.name()).collect();
     all.join(" or ")
@@ -268,6 +281,7 @@ impl<'a> Runners<'a> {
     pub fn real(d: &crate::registry::Defaults) -> Runners<'a> {
         Runners::new(|kind| match kind {
             RunnerKind::Iterm => Box::new(iterm::Iterm::new(d)),
+            RunnerKind::Tmux => Box::new(tmux::Tmux::new(d)),
             #[cfg(test)]
             RunnerKind::Second => Box::new(DryLaunch { kind }),
         })
@@ -310,9 +324,16 @@ impl<'a> Runners<'a> {
 
 #[cfg(test)]
 impl<'a> Runners<'a> {
-    /// `iterm` as iTerm's runner and `second` as [`RunnerKind::Second`]'s.
+    /// `iterm` as iTerm's runner and `second` as [`RunnerKind::Second`]'s
+    /// (tmux's a dry one).
     pub fn pair(iterm: impl Runner + Send + 'a, second: impl Runner + Send + 'a) -> Runners<'a> {
         Runners(vec![
+            (
+                RunnerKind::Tmux,
+                Box::new(DryLaunch {
+                    kind: RunnerKind::Tmux,
+                }),
+            ),
             (RunnerKind::Iterm, Box::new(iterm)),
             (RunnerKind::Second, Box::new(second)),
         ])
@@ -622,6 +643,11 @@ pub enum Focused {
     /// (a workgroup's CLI), so nothing was typed.
     TabOnly,
     NotFound,
+    /// Brought forward where it runs, but nothing shows it (tmux: no client
+    /// is attached): `attach` is the line that would.
+    NoClient {
+        attach: String,
+    },
     /// Nothing ran: what would have.
     Dry {
         tty: String,
@@ -730,6 +756,7 @@ impl Runner for DryLaunch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub iterm: iterm::Settings,
+    pub tmux: tmux::Settings,
 }
 
 impl Settings {
@@ -741,6 +768,7 @@ impl Settings {
     ) -> Result<Settings> {
         Ok(Settings {
             iterm: iterm::Settings::read(d, get)?,
+            tmux: tmux::Settings::read(d, get)?,
         })
     }
 }
@@ -793,11 +821,47 @@ pub fn setup(
                     .into_iter()
                     .map(SetupStep::Iterm),
             ),
+            RunnerKind::Tmux => {}
             #[cfg(test)]
             RunnerKind::Second => {}
         }
     }
     steps
+}
+
+/// How often, and how long, [`when_free`] waits for the yo that asked for
+/// it to exit (`resume-all` may sit at a question).
+const OWN_POLL: Duration = Duration::from_millis(200);
+const OWN_WAIT: Duration = Duration::from_secs(600);
+/// How long its shell then gets to be back at its prompt.
+const PROMPT_WAIT: Duration = Duration::from_secs(5);
+
+/// For [`RunnerKind::type_when_free`]: waits for the yo `pid` to exit,
+/// then for its pane to be `idle` (its shell back at its prompt). Typed
+/// while yo ran, a line would sit in the terminal's input, which cuts long
+/// lines off and which yo's own questions read. `false`: it didn't come
+/// free in time.
+pub(crate) fn when_free(sys: &dyn Sys, pid: u32, idle: &dyn Fn() -> bool) -> bool {
+    let mut waited = Duration::ZERO;
+    while sys.procs().comm(pid).is_some() {
+        if waited >= OWN_WAIT {
+            return false;
+        }
+        sys.sleep(OWN_POLL);
+        waited += OWN_POLL;
+    }
+    let mut waited = Duration::ZERO;
+    loop {
+        // The shell may still be running its prompt's hooks.
+        sys.sleep(OWN_POLL);
+        waited += OWN_POLL;
+        if idle() {
+            return true;
+        }
+        if waited >= PROMPT_WAIT {
+            return false;
+        }
+    }
 }
 
 /// How many lines the terminal yo is on shows, if it can be asked.

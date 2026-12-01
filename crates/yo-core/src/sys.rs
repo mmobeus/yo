@@ -27,6 +27,9 @@ pub trait Sys: Send + Sync {
     /// An environment variable. `Some("")` is a variable set to nothing,
     /// which some settings treat differently from an unset one.
     fn env(&self, key: &str) -> Option<String>;
+    /// The names of every environment variable set (a runner that starts a
+    /// server for sessions passes on only some).
+    fn env_names(&self) -> Vec<String>;
     fn home(&self) -> PathBuf;
     /// git, gh, osascript, claude, ...
     fn cmd(&self) -> &dyn CommandRunner;
@@ -206,6 +209,12 @@ impl Sys for RealSys {
 
     fn env(&self, key: &str) -> Option<String> {
         std::env::var(key).ok()
+    }
+
+    fn env_names(&self) -> Vec<String> {
+        std::env::vars_os()
+            .filter_map(|(k, _)| k.into_string().ok())
+            .collect()
     }
 
     fn home(&self) -> PathBuf {

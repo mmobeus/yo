@@ -161,6 +161,32 @@ fn a_new_home() {
 }
 
 #[test]
+fn a_home_runs_on_its_repo_s_runner() {
+    let t = T::new();
+    fs::write(
+        t.home.join("c.json"),
+        format!(
+            r#"{{"repos": {{"api": {{"path": "{}/src/api", "runner": "tmux"}}}},
+                "agents": {{"cindy": {{"repo": "api"}}}}}}"#,
+            t.home.display()
+        ),
+    )
+    .unwrap();
+    t.merged();
+    let p = plan_home(&t.ctx(), "cindy", &ResumeOpts::default()).unwrap();
+    let r = p
+        .actions
+        .iter()
+        .find_map(|a| match a {
+            Action::PutRecord(e) => Some(&e.record),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(r.runner, Some(crate::runner::RunnerKind::Tmux));
+    assert_eq!(launch(&p).runner, crate::runner::RunnerKind::Tmux);
+}
+
+#[test]
 fn an_existing_home_is_refreshed_and_resumed_or_reached() {
     let t = T::new();
     fs::create_dir_all(t.wt()).unwrap();

@@ -182,7 +182,7 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
     // lets yo pick the id.
     let id = (harness.ids() == IdPolicy::Picked).then_some(id);
     let brief = o.message.clone().filter(|m| !m.is_empty());
-    let runner = ctx.launch_runner();
+    let runner = ctx.launch_runner(reg.runner(None, Some(repo), None));
     plan.actions.push(Action::PutRecord(Box::new(Entry {
         key: key.clone(),
         record: Record {

@@ -371,7 +371,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
             }
             Action::CloseOwnTab { pane, tab } => match pane {
                 None => out.note(&Note::Warn(format!(
-                    "not running inside an {} session; no tab to close",
+                    "not running inside a {} session; no tab to close",
                     crate::runner::names()
                 ))),
                 Some(p) => {
@@ -491,7 +491,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 {
                     // Best effort: without it, only its terminal tells
                     // whether it still has a tab.
-                    let _ = ctx.ledger().set_tab(k, t);
+                    let _ = ctx.ledger().set_tab(k, spec.runner, t);
                 }
                 out.launched(spec, &l);
             }
@@ -561,6 +561,13 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                             "switch it to the chat".to_string()
                         }));
                     }
+                    Focused::NoClient { attach } => {
+                        out.note(&Note::Info(format!(
+                            "{label} is running (pid {pid}): selected its {} window{typed}, but no client is attached to show it",
+                            kind.name()
+                        )));
+                        out.note(&Note::Detail(format!("see it with: {attach}")));
+                    }
                     Focused::Dry { tty } if quiet.is_some() => out.note(&Note::Info(format!(
                         "dry type: {tty}, without bringing it forward: {}",
                         quiet.unwrap_or_default()
@@ -581,7 +588,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                         match reach {
                             Some(r) => {
                                 out.note(&Note::Info(format!(
-                                    "{label} is running (pid {pid}), but not in an {} tab yo can find;",
+                                    "{label} is running (pid {pid}), but not in any {} tab yo can find;",
                                     kind.name()
                                 )));
                                 out.note(&Note::Detail(format!("reach it {r}{lost};")));
@@ -591,7 +598,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                             }
                             None => {
                                 out.note(&Note::Info(format!(
-                                    "{label} is running (pid {pid}), but not in an {} tab yo can find{lost};",
+                                    "{label} is running (pid {pid}), but not in any {} tab yo can find{lost};",
                                     kind.name()
                                 )));
                                 out.note(&Note::Detail(format!(

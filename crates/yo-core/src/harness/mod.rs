@@ -23,6 +23,12 @@ pub trait Harness: Send + Sync {
     fn name(&self) -> &str;
     /// Its command when nothing configures one, as shell words.
     fn default_command(&self) -> &str;
+    /// The environment variables that say where its own config is
+    /// (`CLAUDE_CONFIG_DIR`), which a runner starting a clean environment
+    /// for sessions keeps.
+    fn config_vars(&self) -> &[&str] {
+        &[]
+    }
     /// Its command for a session of `repo` under profile `picked`, as
     /// configured (`harnesses.<name>`).
     fn command(&self, reg: &Registry, _repo: Option<&Repo>, _picked: Option<&str>) -> String {
@@ -463,6 +469,14 @@ pub fn programs() -> Vec<String> {
         .iter()
         .filter_map(|h| h.default_command().split_whitespace().next())
         .map(str::to_string)
+        .collect()
+}
+
+/// Every harness's [`Harness::config_vars`].
+pub fn config_vars() -> Vec<String> {
+    all()
+        .iter()
+        .flat_map(|h| h.config_vars().iter().map(|v| (*v).to_string()))
         .collect()
 }
 

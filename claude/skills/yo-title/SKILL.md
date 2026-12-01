@@ -23,5 +23,5 @@ description: Set this session's iTerm2 tab title, which is also what iTerm's Ses
 3. **Report it in one line.** If the output says the session isn't in the
    ledger, add that `/yo-adopt` will make the title survive a restart.
 
-If it fails with `not inside an iTerm2 session`, the session isn't running in
-iTerm (for example, it's driven only through remote control). Say so and stop.
+If it fails with `not inside a tmux or iTerm2 session`, the session isn't
+running in tmux or iTerm (for example, it's driven only through remote control). Say so and stop.

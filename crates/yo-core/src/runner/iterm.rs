@@ -106,13 +106,6 @@ const FIND_PANE: &str = include_str!("iterm/find_pane.applescript");
 const REUSE: &str = include_str!("iterm/reuse.applescript");
 const MARK: &str = include_str!("iterm/mark.applescript");
 
-/// How often, and how long, [`type_when_free`] waits for the yo
-/// that asked for it to exit (`resume-all` may sit at a question).
-const OWN_POLL: Duration = Duration::from_millis(200);
-const OWN_WAIT: Duration = Duration::from_secs(600);
-/// How long its shell then gets to be back at its prompt.
-const PROMPT_WAIT: Duration = Duration::from_secs(5);
-
 /// A pane yo marked as a session's.
 struct Marked {
     /// iTerm's unique id for it.
@@ -271,26 +264,7 @@ pub fn tab_of(tabs: Option<&Tabs>, tab: Option<&str>, tty: Option<&str>) -> Tab 
 /// terminal's input, which cuts long lines off and which yo's own
 /// questions read. `false`: nothing was typed.
 pub fn type_when_free(sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
-    let mut waited = Duration::ZERO;
-    while sys.procs().comm(pid).is_some() {
-        if waited >= OWN_WAIT {
-            return false;
-        }
-        sys.sleep(OWN_POLL);
-        waited += OWN_POLL;
-    }
-    let mut waited = Duration::ZERO;
-    loop {
-        // The shell may still be running its prompt's hooks.
-        sys.sleep(OWN_POLL);
-        waited += OWN_POLL;
-        if pane_state(sys, tty) == PaneState::Idle {
-            return retype(sys, r);
-        }
-        if waited >= PROMPT_WAIT {
-            return false;
-        }
-    }
+    super::when_free(sys, pid, &|| pane_state(sys, tty) == PaneState::Idle) && retype(sys, r)
 }
 
 impl Iterm {

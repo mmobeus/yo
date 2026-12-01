@@ -1,6 +1,6 @@
 # yo user guide
 
-yo starts Claude Code work sessions in iTerm2, keeps track of them, and brings
+yo starts Claude Code work sessions in iTerm2 or tmux, keeps track of them, and brings
 them back after a restart. This guide starts with the basics and adds a piece
 at a time; each part opens with when you'd want it, so stop wherever yo already
 does what you need. For every command, flag and config key in one place, see
@@ -37,7 +37,8 @@ yo setup
 
 `yo setup` installs a few skills and settings, described later, and is safe
 to run again; run it again after upgrading yo. You need git, jq and iTerm2 on
-macOS; `gh` is optional.
+macOS; `gh` is optional. To run sessions in tmux instead, see
+[tmux](#tmux).
 
 ### Your first session
 
@@ -553,6 +554,33 @@ of your own wins: yo leaves its out when `~/.codex/config.toml` sets
   The workgroup's shell has a profile of its own (`yo-shell.json`), so the tab
   keeps the session's title while CLI shows. iTerm2 lists it under the odd
   name `\(parentSession.user.yoTitle)`, which is how the shell gets the title.
+
+### tmux
+
+Inside tmux, yo opens sessions in tmux; from anywhere else, in iTerm2. Set
+`"runner": "tmux"` (in `defaults`, a profile or a repo) to use tmux from
+anywhere, or pass `--runner=tmux` for one session. Each session remembers
+where it runs, so `yo resume`, `yo NAME` and `yo down` find it there, from an
+iTerm tab or a tmux pane alike.
+
+- **Where they go.** Sessions are windows in a tmux session named `yo` (or
+  your `windowGroup`), with the session on the left and a shell on the right;
+  `--new-window` gives one a tmux session of its own. The window's name is
+  the title, and it sticks: there's no profile to set up, and `yo setup` has
+  nothing to do for tmux.
+- **Nothing attached.** From outside tmux, yo starts the server if none runs,
+  and the sessions run detached until you attach. yo says so when it opens one
+  or brings one forward with no tmux client to show it, with the line to run
+  (`tmux attach -t yo`). Bringing a session forward switches your most recent
+  client to it; it can't raise the terminal app that client is in.
+- **Which server.** Inside tmux, yo uses the server it runs in. Outside, the
+  default server, or the one `tmuxSocket` names (`-L` name or `-S` path).
+- **Environment.** Every window gets the server's environment, as it was when
+  the server started. A server yo starts gets a login's variables only, so
+  sessions don't inherit the session yo was run from. One you started
+  yourself keeps what it started with.
+- **Closing.** Closing a window (or `kill-window`) ends the session in it:
+  unlike an iTerm2 workgroup tab, it's never left running with no tab.
 
 ## 9. Troubleshooting
 

@@ -29,6 +29,8 @@ pub struct CreateRequest {
     pub agent: Option<String>,
     /// `--harness`
     pub harness: Option<String>,
+    /// `--runner`
+    pub runner: Option<crate::runner::RunnerKind>,
     /// The positional arguments.
     pub args: Vec<String>,
 }
@@ -392,7 +394,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         Mode::Worktree => Key::for_worktree(&sys.home(), &wt),
     };
     let brief = (!brief.is_empty()).then_some(brief);
-    let runner = ctx.launch_runner();
+    let runner = ctx.launch_runner(reg.runner(req.runner, repo, picked.as_deref()));
     let record = Record {
         worktree: wt.clone(),
         session_id: id.clone(),
