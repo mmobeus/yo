@@ -225,7 +225,7 @@ Usage:
                        iTerm tab is brought forward (with --no-focus, its tab
                        is left where it is; --no-focus refuses to start a
                        home that has no session).
-  yo NAME ['message'] [--no-focus]
+  yo NAME ['message'] [--no-focus] [--via=tab|relay]
                        With no flags, reaches what NAME names, in order:
                          1. an agent registered in the config: its home, as
                             `yo agent NAME`;
@@ -254,10 +254,18 @@ Usage:
                        prompt) is refused, since Enter typed unseen could
                        answer it; one yo can't tell about has its tab
                        brought forward.
+                       A running Claude session whose tab yo can't find
+                       gets the message through the relay: a claude -p
+                       that sends it with SendMessage, so it arrives as
+                       another session's message (from yo-relay), not
+                       yours; yo checks it went, exactly, or says it
+                       didn't. --via=tab only types; --via=relay only
+                       relays, and takes a NAME yo doesn't know as a
+                       Claude session's name (a claude --bg one, say).
                        A repo or profile NAME keeps its own meaning (`yo
-                       <repo>`), any flag but --dry-run and --no-focus skips
-                       1-4 (`yo --repo=R NAME`), and
-                       an existing branch is still named by its full name
+                       <repo>`), any flag but --dry-run, --no-focus and
+                       --via skips 1-4 (`yo --repo=R NAME`), and an
+                       existing branch is still named by its full name
                        (`yo <prefix>/NAME`).
   yo sessions [--needs-me] [--repo=R] [--harness=H] [--from=SESSION]
               [-o wide|json] [--columns=a,b,c] [--watch]

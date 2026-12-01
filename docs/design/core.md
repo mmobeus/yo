@@ -8,9 +8,9 @@
 > live and acts on it, over the yo API's in-process implementation.
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
 > The [guide](../guide.md) and [reference](../reference.md) describe the
-> Rust `yo`. Nothing from
-> phase 5 on, including background sessions, the relay, the daemon and
-> `yo app`, exists until its phase lands.
+> Rust `yo`. Phase 5 has begun with the relay (step 1). Nothing else
+> from phase 5 on, including background sessions, the daemon and `yo app`,
+> exists until its step or phase lands.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
-| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). Steps proposed on #156 |
+| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)) |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
 
@@ -1547,6 +1547,57 @@ reported as one.
   [open questions](#open-questions).
 - **Addresses are names.** That's why the Claude harness passes
   `--name <yo name>` at launch.
+
+As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
+
+- **A harness's relay** is its `Harness::relay`, a `Relay` (`send(ctx, to,
+  text)`, which checks the delivery itself). Claude's is the only one: a
+  Codex session has nothing a peer can send to. Its
+  `harness/claude/relay.rs` builds the run and checks its stream. It runs the
+  Claude harness's command, as configured, through `sh -c` and `env -u`,
+  which drops the variables of the session or tab yo runs in
+  (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `YO_SESSION_KEY`,
+  `ITERM_SESSION_ID`, ...). It runs with `-p --model haiku --tools
+  "SendMessage,ListAgents" --allowedTools SendMessage --strict-mcp-config
+  --no-session-persistence --name yo-relay --output-format stream-json`,
+  in yo's state directory. Only fixed words are on the command line: the
+  recipient and the text go on stdin, between markers, and the
+  instructions go in `--append-system-prompt`. `--strict-mcp-config` keeps
+  the person's MCP servers' tools out (`--tools` covers only the built-in
+  ones).
+- **Delivered** means one `SendMessage` call in the stream, whose `to` is
+  the recipient and whose `message` is the text exactly, with a
+  `tool_result` whose JSON says `"success":true`. Anything else is a failed
+  delivery (`Error::Failed`, exit 1), and so is the tool's own
+  `"success":false` ("No agent named 'X' is reachable"). It says when
+  something went elsewhere, or changed. Trying it showed why it has to be
+  exactly one call: told to send to a name that wasn't reachable, Haiku
+  tried another (`yo`) after the first failed.
+- **Two plan actions carry it.** `Action::Relay` sends through the relay
+  only (`--via=relay`). `Action::Focus` gains `relay`, the session's Claude
+  name, from its session file; it's set for a harness with a relay, when
+  there's a message and `--via` isn't `tab`. When the runner can't find the tab
+  (`Focused::NotFound`), the message goes through the relay instead, and
+  yo says so. A session that needs you isn't refused for the relay, as it
+  is for an unseen typed Enter: a peer's message waits in its inbox, and
+  never answers a prompt.
+- **`--via=tab|relay`** is built. `bg` comes with background sessions,
+  and the `messages` setting isn't built yet. `--via=relay` takes a NAME
+  yo has no session for as a session's name, for the first harness with a
+  relay (Claude), and the relay looks it up: a
+  `claude --bg` session is reached this way, since yo's live sessions
+  leave background ones out until step 2. It never starts or resumes a
+  session.
+- **Dry runners (`YO_DRY_LAUNCH`) dry the relay too**: it says what it
+  would send, so a sandbox can't message a real session. A sandbox with
+  its own `HOME` can't run the relay anyway: `claude -p` isn't logged in
+  there, and pointing `CLAUDE_CONFIG_DIR` at the real config doesn't log
+  it in either.
+- **A Claude TUI with no session file can't be reached**, by yo or the
+  relay. Claude run in a bare pty (`script`) never wrote
+  `~/.claude/sessions/PID.json`, so `ListAgents` didn't list it and
+  `SendMessage` refused it. The relay reaches sessions Claude registers:
+  ones in a terminal, and background ones.
 
 ### Why typing stays
 

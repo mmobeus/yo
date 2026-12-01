@@ -58,6 +58,13 @@ pub trait Harness: Send + Sync {
     fn reach_hint(&self, _remote_control: Option<&str>) -> Option<String> {
         None
     }
+    /// Its relay: how a message reaches one of its running sessions, by
+    /// the session's name, as another session's (Claude: a `claude -p`
+    /// with `SendMessage`). `None` (the default): its sessions take no
+    /// message but what's typed into them.
+    fn relay(&self) -> Option<&dyn Relay> {
+        None
+    }
     /// How to quit one of its running sessions by typing into its terminal,
     /// the way a person would, for `down`: for a harness a signal doesn't
     /// end cleanly (Codex), and so quit this way whether it's idle or
@@ -133,6 +140,16 @@ pub trait Harness: Send + Sync {
     fn global_hook(&self, _sys: &dyn Sys) -> Option<GlobalHook> {
         None
     }
+}
+
+/// A harness's way to message its running sessions as a peer, without
+/// their tab: see "Messages" in the design.
+pub trait Relay: Send + Sync {
+    /// Sends `text` to its running session named `to`, and checks it
+    /// arrived exactly. `Ok`: how it went, as it follows "delivered to TO "
+    /// (Claude: "with SendMessage, from yo-relay"). `Error::Failed`: it
+    /// wasn't delivered, and why.
+    fn send(&self, ctx: &Ctx, to: &str, text: &str) -> Result<String>;
 }
 
 /// A harness's hooks file, and yo's hooks in it (one command, for each

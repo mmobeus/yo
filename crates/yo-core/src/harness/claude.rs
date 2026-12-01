@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalSettings, Harness, IdPolicy,
-    LiveSession, LiveStatus, PrepareAsk, Prepared, SessionSpec, single_quote, valid_session_id,
+    LiveSession, LiveStatus, PrepareAsk, Prepared, Relay, SessionSpec, single_quote,
+    valid_session_id,
 };
 use crate::events::EventKind;
 use crate::ledger::HookEvent;
@@ -17,6 +18,8 @@ use crate::plan::Action;
 use crate::registry::{Registry, Repo};
 use crate::sys::Sys;
 use crate::{Ctx, Error, Result};
+
+pub mod relay;
 
 /// Its name, in config and the ledger.
 pub const NAME: &str = "claude";
@@ -92,6 +95,11 @@ impl Harness for Claude {
             .map(|r| format!("by Remote Control as {r}, or "))
             .unwrap_or_default();
         Some(format!("{rc}with SendMessage from another session"))
+    }
+
+    /// A `claude -p` that sends with `SendMessage` (`relay`).
+    fn relay(&self) -> Option<&dyn Relay> {
+        Some(&relay::ClaudeRelay)
     }
 
     /// Interactive sessions from `~/.claude/sessions/<pid>.json` whose

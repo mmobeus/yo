@@ -1970,6 +1970,102 @@ fn homes() -> (TempDir, Arc<FakeSys>) {
     (t, sys)
 }
 
+/// The relay's run for `text` to `to` answered with a stream-json saying
+/// `SendMessage` to `to` with `text` came back `success`.
+fn answer_relay(sys: &Arc<FakeSys>, home: &Path, to: &str, text: &str, success: bool) {
+    let ctx = yo_core::Ctx::load(sys.clone(), home).unwrap();
+    let cmd = yo_core::harness::claude::relay::command(&ctx, to, text);
+    let call = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {"to": to, "message": text}}]}});
+    let inner = serde_json::json!({"success": success, "message": format!("No agent named '{to}' is reachable.")});
+    let result = serde_json::json!({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": inner.to_string()}]}]}});
+    let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
+    sys.answer_ok("env", &args, &format!("{call}\n{result}\n"));
+}
+
+#[test]
+fn via_relay_sends_as_another_session() {
+    let (t, sys, wt) = tabless("/dev/ttys003\tpty-W/27\n");
+    fs::write(
+        t.path().join(".claude/sessions/41.json"),
+        format!(
+            r#"{{"pid": 41, "sessionId": "s-f", "cwd": "{}", "name": "feat", "status": "idle"}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    let out = yo(&sys, t.path(), &["--via=relay", "--dry-run", "feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        out.out,
+        "dry run: would\n  - relay to feat, as another session's message: hi\ndry run: nothing changed.\n"
+    );
+
+    answer_relay(&sys, t.path(), "feat", "hi", true);
+    let out = yo(&sys, t.path(), &["--via=relay", "feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        out.out,
+        "==> feat: sending your message through the relay;\n        \
+         delivered to feat with SendMessage, from yo-relay: it reads as another session's message, not yours\n"
+    );
+
+    // By default, a session whose tab yo can't find gets it relayed.
+    let out = yo(&sys, t.path(), &["feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "==> feat is running (pid 41), but not in any iTerm2 tab yo can find, so yo relays your message;\n        \
+             delivered to feat with SendMessage"
+        ),
+        "{}",
+        out.out
+    );
+    // Unless it's to be typed or nothing.
+    let out = yo(&sys, t.path(), &["--via=tab", "feat", "hi"]);
+    assert!(
+        out.out.contains("(your message was not delivered)"),
+        "{}",
+        out.out
+    );
+
+    // A name yo doesn't know is looked up by the relay, and a failed
+    // delivery is an error.
+    answer_relay(&sys, t.path(), "elsewhere", "hi", false);
+    let out = yo(&sys, t.path(), &["--via=relay", "elsewhere", "hi"]);
+    assert_eq!(
+        (out.code, out.err.as_str()),
+        (
+            1,
+            "yo: your message was not delivered to elsewhere: SendMessage failed: No agent named 'elsewhere' is reachable.\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out.starts_with(
+            "==> yo has no session named elsewhere: the relay looks for a claude session of that name\n"
+        ),
+        "{}",
+        out.out
+    );
+
+    for (args, err) in [
+        (
+            &["--via=relay", "feat"][..],
+            "yo: --via=relay needs a message: the relay only carries one\n",
+        ),
+        (
+            &["--via=relay", "--repo=api", "feat", "hi"][..],
+            "yo: --via is for messaging a running session, not for starting one\n",
+        ),
+    ] {
+        let out = yo(&sys, t.path(), args);
+        assert_eq!((out.code, out.err.as_str()), (1, err), "{args:?}");
+    }
+}
+
 #[test]
 fn no_focus_reaches_an_agents_home_and_a_home_repo() {
     let (t, sys) = homes();

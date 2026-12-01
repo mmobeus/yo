@@ -19,7 +19,7 @@ as `--flag=value` or `--flag value`.
 | command | what it does |
 | --- | --- |
 | `yo [flags] [INPUT] [message]` | start a session (see [flags](#flags-for-starting-a-session)) |
-| `yo NAME ['message'] [--no-focus]` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
+| `yo NAME ['message'] [--no-focus] [--via=tab\|relay]` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
 | `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. Aliases `rm`, `teardown` |
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
@@ -334,10 +334,11 @@ Reaching a running session brings its tab forward (its iTerm tab, or its
 tmux window) and types the message in, then Enter. In tmux, with no client
 attached to show it, yo selects its window, types the message all the same,
 and prints the `tmux attach` that shows it. If its tab is showing the workgroup's CLI, the tab comes
-forward but nothing is typed. If it has no tab, yo says how else to reach it,
+forward but nothing is typed. If it has no tab, a Claude session gets the
+message through the relay (below); otherwise yo says how else to reach it,
 or to end it and resume it. Reaching a stopped one resumes it with the message as its first
 prompt. Any flag, or `--` before NAME, skips steps 2–5 and the mistyped
-command check, except `--dry-run` and `--no-focus`.
+command check, except `--dry-run`, `--no-focus` and `--via`.
 
 `--no-focus` types the message into a running session's tab without
 bringing the tab forward, and says so: for scripts, or a session messaging
@@ -362,6 +363,37 @@ an older yo's path, after an upgrade, isn't current), or whose event log
 yo can't read. The check is made when the send is planned and again just
 before typing, but it's best effort: a session can reach a prompt in the
 moment between, and Claude's session file can lag its prompt.
+
+**The relay** sends a message to a running Claude session with Claude
+Code's `SendMessage`, from a `claude -p` that yo runs for that one message:
+on Haiku, with only the `SendMessage` and `ListAgents` tools, no MCP
+servers and no saved session, named `yo-relay`. It runs the Claude
+harness's command as configured, in yo's state directory, without the
+variables of the session or tab yo runs in; the text and the session's name
+go to it on stdin. The session gets the message in its inbox, as another
+session's: Claude Code never counts such a message as its person's consent,
+and a session set to hold or refuse messages from other sessions may do
+that (`crossSessionInbound`). yo reads the relay's stream-json and counts
+the message delivered only if it made exactly one `SendMessage` call, to
+that session's name, with exactly the text given, and the tool said it
+succeeded. Anything else is a failed delivery: yo says why and exits 1,
+saying too if the relay sent something elsewhere or changed. It costs one
+short Haiku turn per message. With `YO_DRY_LAUNCH`, yo only says what it
+would relay.
+
+`--via` says how the message gets there:
+
+| `--via` | a running session gets the message |
+| --- | --- |
+| (none) | typed into its tab; for a Claude session whose tab yo can't find, through the relay |
+| `tab` | typed into its tab, or not at all |
+| `relay` | through the relay only, by its Claude name (Claude sessions only) |
+
+`--via=relay` needs a message, and never starts or resumes a session: a
+stopped one is refused. A NAME yo has no session for is taken as a Claude
+session's name, which the relay looks up: one started outside yo, such as a
+`claude --bg` one. An agent's NAME is refused (use its home session's
+name). `--via` with a flag that starts a session is refused.
 
 ### Reopening in the same tab
 
@@ -541,7 +573,7 @@ What each harness gets:
 | quit deliberately | `/exit` marks it ended | with yo's hooks (`yo setup` adds them, when asked, and Codex approves them), `/quit` and ctrl-d mark it ended. Without them, a quit session stays ready, so `resume-all` brings it back |
 | working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook |
 | usage | cost and context, from yo's status line | context, from its rollout; no cost |
-| messages | typed into its tab (with `--no-focus` and from `yo tui`, the tab left where it is); a stopped one is resumed with it | the same, typed too, not `codex queue`; resumed with `codex resume ID MESSAGE` |
+| messages | typed into its tab (with `--no-focus` and from `yo tui`, the tab left where it is), else through the relay (`SendMessage`); a stopped one is resumed with it | the same, typed too, not `codex queue`; resumed with `codex resume ID MESSAGE`; no relay |
 | status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden |
 | `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in |
 | inside a session | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` |

@@ -507,21 +507,31 @@ fn action(a: &Action) -> String {
             tty,
             message: Some(m),
             background: true,
+            relay,
             ..
         } => format!(
-            "type into the tab of pid {pid} ({}), without bringing it forward: {m}",
+            "type into the tab of pid {pid} ({}), without bringing it forward: {m}{}",
             tty.as_deref().unwrap_or("no terminal"),
+            relayed(relay.as_deref()),
         ),
         Action::Focus {
-            pid, tty, message, ..
+            pid,
+            tty,
+            message,
+            relay,
+            ..
         } => format!(
-            "bring forward the tab of pid {pid} ({}){}",
+            "bring forward the tab of pid {pid} ({}){}{}",
             tty.as_deref().unwrap_or("no terminal"),
             message
                 .as_deref()
                 .map(|m| format!(", then type: {m}"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            relayed(relay.as_deref()),
         ),
+        Action::Relay { to, message, .. } => {
+            format!("relay to {to}, as another session's message: {message}")
+        }
         Action::Launch(l) => format!(
             "open [{}] in {}{}\n      {}",
             l.title,
@@ -534,6 +544,12 @@ fn action(a: &Action) -> String {
             l.argv.line()
         ),
     }
+}
+
+/// What a focus does with its message when yo can't find the tab.
+fn relayed(to: Option<&str>) -> String {
+    to.map(|t| format!("\n      (if yo can't find its tab: relay it to {t})"))
+        .unwrap_or_default()
 }
 
 fn branch_words(b: &BranchSpec) -> String {
@@ -635,6 +651,7 @@ impl Report for Progress<'_> {
             ),
             Action::Launch(_)
             | Action::Focus { .. }
+            | Action::Relay { .. }
             | Action::DropRecord(_)
             | Action::RemoveWorktree { .. }
             | Action::PruneWorktrees { .. }
