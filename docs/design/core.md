@@ -1041,8 +1041,9 @@ from the research below, the research says so.
 ### Where iTerm and macOS show today
 
 The workspace already builds and passes its tests on Linux: CI runs on
-`ubuntu-latest`, nothing in `crates/` is gated on `target_os`, and no
-dependency is macOS-only. What's left is behaviour, in three kinds.
+`ubuntu-latest`, nothing in `crates/` is gated on `target_os` but the
+default runner (`Ctx::launch_runner`: iTerm on macOS, tmux elsewhere,
+#150), and no dependency is macOS-only. What's left is behaviour, in three kinds.
 
 **Runner-specific, but outside the runner.** A second runner needs these
 behind the trait first:
@@ -1155,7 +1156,7 @@ attached and then with one.
   as a window option, `@yo-title`, rather than a pane's, so both panes
   carry it. `new-session` runs under `env -i` with only a login's variables
   (`HOME`, `PATH`, `SSH_AUTH_SOCK`, `LANG`, `LC_*`, `XDG_*`, yo's `YO_*`,
-  ...): every window inherits the server's environment, and a server
+  each harness's config variable from `Harness::config_vars`, ...): every window inherits the server's environment, and a server
   started from inside a Claude session would hand its `CLAUDE_CODE_*`
   variables (its messaging socket and token, `CLAUDE_CODE_CHILD_SESSION`)
   to every session after it. Seen in the hand check: a server started from

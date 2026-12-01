@@ -124,6 +124,10 @@ impl Harness for Codex {
         "codex"
     }
 
+    fn config_vars(&self) -> &[&str] {
+        &["CODEX_HOME"]
+    }
+
     fn ids(&self) -> IdPolicy {
         IdPolicy::Reported
     }

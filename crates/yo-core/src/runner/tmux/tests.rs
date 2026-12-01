@@ -152,6 +152,7 @@ fn with_no_session_it_starts_one_with_a_clean_environment() {
         ("CLAUDECODE", "1"),
         ("CODEX_THREAD_ID", "another's"),
         ("ITERM_SESSION_ID", "w0t0p0:X"),
+        ("CLAUDE_CONFIG_DIR", "/c"),
     ] {
         sys.set_env(k, v);
     }
@@ -159,6 +160,8 @@ fn with_no_session_it_starts_one_with_a_clean_environment() {
     sys.answer("tmux", &["has-session", "-t", "=yo"], no_server());
     let made = [
         "-i",
+        // Where a harness's config is: named by the harness.
+        "CLAUDE_CONFIG_DIR=/c",
         "HOME=/h",
         "LC_ALL=C",
         "PATH=/bin",
@@ -557,6 +560,28 @@ fn a_busy_pane_gets_a_new_window_instead() {
     let _ = tmux(None).launch(&sys, &resuming());
     assert!(!has(&sys, &["send-keys", "-t", "%1", "C-c"]));
     assert!(ran(&sys).iter().any(|a| a[0] == "new-window"));
+}
+
+#[test]
+fn a_pane_whose_shell_was_replaced_is_not_free() {
+    // `exec ssh host` in a marked pane: its own process is in the
+    // foreground, but it isn't a shell, so nothing's typed into it.
+    for comm in ["ssh", "su", "vim"] {
+        let sys = FakeSys::new("/h");
+        panes(&sys, "/dev/ttys001\t%1\t@1\tyo\t11\twt-k\tfeat\n");
+        sys.add_process(11, comm, Some("ttys001"));
+        sys.set_foreground("ttys001", 11);
+        let _ = tmux(None).launch(&sys, &resuming());
+        assert!(!has(&sys, &["send-keys", "-t", "%1", "C-c"]), "{comm}");
+        assert!(ran(&sys).iter().any(|a| a[0] == "new-window"), "{comm}");
+    }
+    // `$SHELL`, whatever it's called, and a shell under a path, are shells.
+    for (comm, shell) in [("nu", "/opt/bin/nu"), ("/bin/bash", "")] {
+        let sys = FakeSys::new("/h");
+        sys.set_env("SHELL", shell);
+        sys.add_process(11, comm, Some("ttys001"));
+        assert!(is_shell(&sys, 11), "{comm}");
+    }
 }
 
 #[test]

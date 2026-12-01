@@ -56,7 +56,8 @@ pub const HIDDEN_VIEW: &str = "its shell";
 
 /// The variables a server yo starts keeps, as a login would have them (see
 /// the module's docs); and every `LC_*`, `XDG_*` and `YO_*` but
-/// `YO_SESSION_KEY`, so yo's own settings reach the sessions.
+/// `YO_SESSION_KEY`, so yo's own settings reach the sessions; and where each
+/// harness's config is ([`crate::harness::config_vars`]).
 const KEEP: &[&str] = &[
     "HOME",
     "USER",
@@ -70,8 +71,6 @@ const KEEP: &[&str] = &[
     "SSH_AUTH_SOCK",
     "DISPLAY",
     "__CF_USER_TEXT_ENCODING",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
 ];
 
 /// The pause after typing `clear`, and after a line before its Enter: a TUI
@@ -214,6 +213,25 @@ enum State {
     Busy,
 }
 
+/// Whether `pid` is a shell: by its name (`-zsh` for a login one), a known
+/// shell's or `$SHELL`'s.
+fn is_shell(sys: &dyn Sys, pid: u32) -> bool {
+    const SHELLS: &[&str] = &[
+        "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh",
+    ];
+    let base = |s: &str| {
+        s.trim_start_matches('-')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string()
+    };
+    let Some(comm) = sys.procs().comm(pid).map(|c| base(&c)) else {
+        return false;
+    };
+    SHELLS.contains(&comm.as_str()) || sys.env_nonempty("SHELL").is_some_and(|s| base(&s) == comm)
+}
+
 /// The settings it runs with, from the registry's defaults.
 #[derive(Clone, Debug)]
 pub struct Tmux {
@@ -298,8 +316,14 @@ impl Tmux {
         self.list(sys)?.into_iter().find(|p| p.tty == tty)
     }
 
+    /// Only a pane whose own process is still a shell can be free: after
+    /// `exec ssh` or `exec su`, the pane's process is in the foreground but
+    /// isn't one, and a command typed would run elsewhere.
     fn state(&self, sys: &dyn Sys, p: &Listed) -> State {
         let procs = sys.procs();
+        if !p.pid.is_some_and(|pid| is_shell(sys, pid)) {
+            return State::Busy;
+        }
         match (procs.foreground(&p.tty), p.pid) {
             (Some(f), Some(shell)) if f == shell => State::Idle,
             (Some(f), Some(shell)) if f == sys.pid() && procs.ppid(f) == Some(shell) => State::Own,
@@ -380,8 +404,10 @@ impl Tmux {
         let mut env = vec!["-i".to_string()];
         let mut names = sys.env_names();
         names.sort();
+        let harnesses = crate::harness::config_vars();
         for k in names {
             let keep = KEEP.contains(&k.as_str())
+                || harnesses.contains(&k)
                 || k.starts_with("LC_")
                 || k.starts_with("XDG_")
                 || (k.starts_with("YO_") && k != "YO_SESSION_KEY");

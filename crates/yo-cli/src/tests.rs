@@ -702,6 +702,93 @@ fn a_mistyped_command_starts_nothing_and_dashes_start_it_anyway() {
 }
 
 #[test]
+fn runner_flag_is_checked_recorded_and_always_creates() {
+    let err = Cli::from_args(["yo", "--runner=kitty", "feat"]).unwrap_err();
+    assert!(err.to_string().contains("one of tmux, iterm"), "{err}");
+
+    let (t, sys, api) = with_clone();
+    sys.set_env("YO_DRY_LAUNCH", "1");
+    let out = yo(&sys, &api, &["--runner=tmux", "--here", "-"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    let rec = fs::read_to_string(
+        t.path()
+            .join(".local/state/yo/sessions/id-11111111-2222-4333-8444-555555555555.json"),
+    )
+    .unwrap();
+    assert!(rec.contains(r#""runner": "tmux""#), "{rec}");
+
+    // A flag: a new session named feat, not the one the ledger has.
+    let (_t, sys, api, _wt) = with_session();
+    let reach = yo(&sys, &api, &["--dry-run", "feat"]);
+    assert!(reach.out.contains("resuming feat"), "{}", reach.out);
+    let out = yo(&sys, &api, &["--dry-run", "--runner=tmux", "feat"]);
+    assert!(!out.out.contains("resuming feat"), "{}", out.out);
+    // Planning a new one, it finds feat's worktree already there.
+    assert!(
+        out.err.contains("worktree path already exists"),
+        "{}",
+        out.err
+    );
+}
+
+#[test]
+fn a_live_session_found_by_its_name_is_reached_through_its_records_runner() {
+    let (_t, sys, home) = live_states();
+    // done's Claude name is its yo name, so it's found live (step 3),
+    // and its record says tmux.
+    let wt = home.join("src/api-worktrees/done");
+    fs::write(
+        home.join(".claude/sessions/42.json"),
+        format!(
+            r#"{{"pid": 42, "sessionId": "s-done", "name": "done", "cwd": "{}", "status": "idle", "statusUpdatedAt": 6400000}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        home.join(".local/state/yo/sessions/src__api-worktrees__done.json"),
+        format!(
+            r#"{{"worktree": "{}", "sessionId": "s-done", "name": "done", "repo": "api", "harness": "claude", "runner": "tmux", "tab": "@1"}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    sys.add_process(42, "claude", Some("ttys004"));
+    sys.answer_ok(
+        "tmux",
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pane_tty}\t#{pane_id}\t#{window_id}\t#{session_name}\t#{pane_pid}\t#{@yo-session}\t#{@yo-title}",
+        ],
+        "/dev/ttys004\t%2\t@1\tyo\t40\t\tdone\n",
+    );
+    sys.answer_ok(
+        "tmux",
+        &["list-clients", "-F", "#{client_activity}\t#{client_name}"],
+        "1\t/dev/ttys050\n",
+    );
+    sys.answer_ok(
+        "tmux",
+        &["switch-client", "-c", "/dev/ttys050", "-t", "%2"],
+        "",
+    );
+    let out = yo(&sys, &home, &["done"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains("done is running (pid 42): brought its tab forward"),
+        "{}",
+        out.out
+    );
+    assert!(
+        !sys.calls().iter().any(|c| c.program == "osascript"),
+        "reached through iTerm"
+    );
+}
+
+#[test]
 fn a_repo_keyed_near_a_command_is_still_a_repo() {
     let (t, sys, api) = with_clone();
     fs::write(

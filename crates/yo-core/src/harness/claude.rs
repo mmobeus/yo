@@ -51,6 +51,10 @@ impl Harness for Claude {
         "claude --permission-mode auto"
     }
 
+    fn config_vars(&self) -> &[&str] {
+        &["CLAUDE_CONFIG_DIR"]
+    }
+
     /// Its older setting, `claude` (a profile's, then `YO_CLAUDE_CMD` or
     /// `defaults.claude`), beats `harnesses.claude.command`.
     fn command(&self, reg: &Registry, repo: Option<&Repo>, picked: Option<&str>) -> String {
