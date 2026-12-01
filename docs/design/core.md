@@ -1574,9 +1574,18 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   exactly one call: told to send to a name that wasn't reachable, Haiku
   tried another (`yo`) after the first failed.
 - **Two plan actions carry it.** `Action::Relay` sends through the relay
-  only (`--via=relay`). `Action::Focus` gains `relay`, the session's Claude
+  only (`--via=relay`), planned by `reach::plan_relay_to` from what NAME
+  resolved to. `Action::Focus` gains `relay`, the session's Claude
   name, from its session file; it's set for a harness with a relay, when
-  there's a message and `--via` isn't `tab`. When the runner can't find the tab
+  there's a message and `--via` isn't `tab`, and only if no other running
+  session of the harness has that name (the relay addresses by name, so it
+  could reach the other). The yo API's `send` (`yo tui`'s `m`) plans with
+  the default, so it relays too when it can't find the tab.
+- **The relay's prompt can't be steered by what it carries,** as far as
+  yo can make it: the recipient is refused if it has a control character
+  (a newline), and the text sits between markers made from a fresh v4 UUID
+  per run, which the text can't fake. The check after the run is still
+  what decides: whatever the model did, only one exact call counts. When the runner can't find the tab
   (`Focused::NotFound`), the message goes through the relay instead, and
   yo says so. A session that needs you isn't refused for the relay, as it
   is for an unseen typed Enter: a peer's message waits in its inbox, and
@@ -1617,8 +1626,9 @@ So `yo NAME 'message'` delivers in your voice where it can:
    opened in one and typed into.
 3. Otherwise, the relay, for a Claude session neither can reach: one started
    outside yo (with `claude --bg`, say), one on another machine, one with
-   no tab yo can find, or a background one sent to with `--no-focus`. Today that case
-   prints "your message was not delivered". yo says when it used the relay.
+   no tab yo can find, or a background one sent to with `--no-focus`. Before
+   the relay (#164) that case printed "your message was not delivered". yo
+   says when it used the relay.
 
 `--via=tab|bg|relay` picks one explicitly, and a `messages` setting can make
 the relay the default. Typing keeps today's type, pause, then Enter sequence,

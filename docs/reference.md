@@ -143,7 +143,7 @@ it's typed in, which it takes over until you quit, and needs one.
 | --- | --- |
 | ↑ ↓, `j` `k` | move |
 | Enter | bring the selected session's tab to the front, as `yo NAME` does a running one. One that isn't running is left alone, with a line saying `yo resume` reopens it |
-| `m` | type a one-line message, and Enter sends it as `yo NAME --no-focus 'message'` does: typed into a running session's tab, which stays where it is, so you stay in the TUI (Enter then goes to it), or a stopped session is resumed with it as its next prompt; a session that needs you is refused, and one yo can't tell about has its tab brought forward (see [`yo NAME`](#yo-name)). The footer says which. The same for Claude and Codex. Esc cancels |
+| `m` | type a one-line message, and Enter sends it as `yo NAME --no-focus 'message'` does: typed into a running session's tab, which stays where it is, so you stay in the TUI (Enter then goes to it), or a stopped session is resumed with it as its next prompt; a session that needs you is refused, and one yo can't tell about has its tab brought forward (see [`yo NAME`](#yo-name)). The footer says which. The same for Claude and Codex, except that a running Claude session whose tab yo can't find gets it through the relay, as `yo NAME` does. Esc cancels |
 | `u` | resume a session that isn't running, as `yo resume NAME` does, refusing what that refuses (one still running, with its tab or without, or whose directory is gone) |
 | `d` | tear the selected session down: a pane shows what `yo down NAME --dry-run` says, and `y` does it. It's planned as `yo down NAME --yes` is (the `y` is your yes), so a session still working, one yo can't tell is idle and can't quit, and uncommitted work are refused, with the reason in the footer. To lose uncommitted work, use `yo down NAME --discard` in a shell |
 | `D` | tear down the sessions the selected one started, as `yo down --children` does from inside it: those that may still be working, or have uncommitted work, are skipped and listed. `y` tears down only those the pane listed, so one skipped then, or started since, is left |
@@ -390,7 +390,11 @@ would relay.
 | `relay` | through the relay only, by its Claude name (Claude sessions only) |
 
 `--via=relay` needs a message, and never starts or resumes a session: a
-stopped one is refused. A NAME yo has no session for is taken as a Claude
+stopped one is refused, and so is a session whose Claude name another
+running Claude session has too (the relay addresses by name, so it could
+reach the other; without `--via`, such a session isn't relayed to either).
+`--via=tab` never starts a session either: a NAME that names none, or a
+home with none, is refused. A NAME yo has no session for is taken as a Claude
 session's name, which the relay looks up: one started outside yo, such as a
 `claude --bg` one. An agent's NAME is refused (use its home session's
 name). `--via` with a flag that starts a session is refused.

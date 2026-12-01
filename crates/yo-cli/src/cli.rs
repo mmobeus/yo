@@ -381,6 +381,9 @@ pub struct Agent {
     pub model: Option<String>,
     #[command(flatten)]
     pub window: Window,
+    /// `yo NAME --via=tab`'s, for NAME an agent (`--via=relay` refuses one).
+    #[arg(skip)]
+    pub via: Option<yo_core::reach::Via>,
 }
 
 #[derive(Debug, Args)]

@@ -1995,6 +1995,17 @@ fn via_relay_sends_as_another_session() {
         ),
     )
     .unwrap();
+    // By default it's typed, and relayed only if yo can't find its tab.
+    let out = yo(&sys, t.path(), &["--dry-run", "feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "  - bring forward the tab of pid 41 (/dev/ttys009), then type: hi\n      \
+             (if yo can't find its tab: relay it to feat)\n"
+        ),
+        "{}",
+        out.out
+    );
     let out = yo(&sys, t.path(), &["--via=relay", "--dry-run", "feat", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert_eq!(
@@ -2117,6 +2128,54 @@ fn no_focus_wont_start_an_agents_home_or_a_home_repos_session() {
     );
     assert_eq!(snapshot(t.path()), before);
     assert!(!sys.calls().iter().any(|c| c.program == "osascript"));
+}
+
+#[test]
+fn via_never_starts_or_resumes_a_session() {
+    let (t, sys) = homes();
+    let ledger = t.path().join(".local/state/yo/sessions");
+    fs::remove_file(ledger.join("ops.json")).unwrap();
+    fs::remove_dir_all(t.path().join(".claude/sessions")).unwrap();
+    let before = snapshot(t.path());
+    for (args, err) in [
+        (
+            &["--via=relay", "cindy", "hi"][..],
+            "yo: cindy is an agent; --via=relay takes a running session's name (yo sessions lists them)\n",
+        ),
+        (
+            &["--via=relay", "ops", "hi"],
+            "yo: no session is running in ops's home for the relay to reach\n",
+        ),
+        (
+            // Cindy's home is recorded, and stopped.
+            &["--via=relay", "cindy-home", "hi"],
+            "yo: cindy-home isn't running, and the relay reaches running sessions only; without --via, yo NAME 'text' resumes it with your message\n",
+        ),
+        (
+            &["--via=tab", "ops", "hi"],
+            "yo: --via is for messaging a running session; ops's home has none. Start one with `yo ops 'message'`\n",
+        ),
+        (
+            &["--via=tab", "nosuch", "hi"],
+            "yo: --via is for messaging a running session; no session is named 'nosuch'\n",
+        ),
+    ] {
+        let out = yo(&sys, t.path(), args);
+        assert_eq!(
+            (out.code, out.err.as_str()),
+            (1, err),
+            "{args:?}: {}",
+            out.out
+        );
+    }
+    assert_eq!(snapshot(t.path()), before);
+    assert!(
+        !sys.calls()
+            .iter()
+            .any(|c| c.program == "osascript" || c.program == "env"),
+        "{:?}",
+        sys.calls()
+    );
 }
 
 #[test]

@@ -12,7 +12,7 @@ use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
 use yo_core::plan::{Note, Plan, Report, execute};
 use yo_core::reach::{
-    ResumeOpts, Typing, Via, ensure_guest, plan_focus, plan_reach, plan_relay_named, where_live,
+    ResumeOpts, Typing, Via, ensure_guest, plan_focus, plan_reach, plan_relay_to, where_live,
 };
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
@@ -313,32 +313,13 @@ fn up(
     .map_err(|a| ambiguous(&ctx, &a))?;
     let name = up.args.first().map_or("", String::as_str);
     if via == Via::Relay {
-        match &found {
-            // A name yo doesn't know may still be a Claude session's (one
-            // started outside yo, or in Claude's background): only the
-            // relay can look it up.
-            Resolved::New | Resolved::NearCommand { .. } => {
-                let plan = plan_relay_named(&ctx, name, relay_text.unwrap_or_default())?;
-                return run_plan(&ctx, &plan, up.dry_run, false, out);
-            }
-            Resolved::Agent(n) => {
-                return Err(format!(
-                    "{n} is an agent; --via=relay takes a running session's name (yo sessions lists them)"
-                )
-                .into());
-            }
-            Resolved::Home {
-                target: HomeTarget::New,
-                ..
-            } => {
-                return Err(format!(
-                    "no session is running in {name}'s home for the relay to reach"
-                )
-                .into());
-            }
-            _ => {}
-        }
-    } else if up.no_focus {
+        let plan = plan_relay_to(&ctx, &found, name, relay_text.unwrap_or_default())?;
+        return run_plan(&ctx, &plan, up.dry_run, false, out);
+    }
+    if up.via.is_some() {
+        found.check_via(name)?;
+    }
+    if up.no_focus {
         found.check_background(name)?;
     }
     let (plan, ready) = match found {
@@ -357,6 +338,7 @@ fn up(
                 dry_run: up.dry_run,
                 model: None,
                 window: Window::default(),
+                via: up.via,
             };
             return agent(&ctx, &a, out);
         }
@@ -478,7 +460,7 @@ fn agent(
             model: a.model.clone(),
             window: window(&a.window),
             background: a.no_focus,
-            via: Via::default(),
+            via: a.via.unwrap_or_default(),
         },
     )?;
     let launches = plan
