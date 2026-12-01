@@ -1022,9 +1022,9 @@ pub struct LaunchSpec {
 ## Runners: beyond iTerm
 
 Research for #145 (2026-11-30): what it takes to run sessions somewhere
-other than iTerm2, tmux first, and to run yo on Linux. None of it is built;
-the build issues proposed on #145 are where it would be, and
-[ordering](#ordering) says in what order.
+other than iTerm2, tmux first, and to run yo on Linux. Only part 1 of the
+runner seam is built (#148); the build issues proposed on #145 are where the
+rest would be, and [ordering](#ordering) says in what order.
 
 ### Where iTerm and macOS show today
 

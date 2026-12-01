@@ -162,7 +162,10 @@ impl Ctx {
 
     /// The pane yo runs in, as the runner showing it names it (iTerm:
     /// `ITERM_SESSION_ID`). `None` outside any, or inside a shared server,
-    /// whose environment is another session's.
+    /// whose environment is another session's. Runners can nest (tmux in
+    /// iTerm sets both variables), so the first kind in
+    /// [`runner::RunnerKind::ALL`] that finds one wins: an inner runner is
+    /// listed before an outer one.
     pub fn own_pane(&self) -> Option<runner::OwnPane> {
         runner::RunnerKind::ALL
             .iter()

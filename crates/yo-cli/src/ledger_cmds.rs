@@ -8,6 +8,7 @@ use yo_core::git;
 use yo_core::ledger::{Entry, State, state_of};
 use yo_core::plan::execute;
 use yo_core::reach::{ResumeOpts, await_tabless, check_resume, ensure_guest, plan_resume, tabless};
+use yo_core::runner::RunnerKind;
 use yo_core::runner::iterm::Iterm;
 use yo_core::session::{self, Found, classify};
 use yo_core::status::Lister;
@@ -187,8 +188,10 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     let dir: PathBuf = harness
         .session_cwd(sys, &id)
         .unwrap_or_else(|| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
+    // The pane yo runs in, while only iTerm's are adopted (#149).
+    let pane = ctx.own_pane().filter(|p| p.runner == RunnerKind::Iterm);
     // The title the tab already has, when yo titled it; else derived.
-    let tab_title = ctx.own_pane().and_then(|p| Iterm::own_title(sys, &p.id));
+    let tab_title = pane.as_ref().and_then(|p| Iterm::own_title(sys, &p.id));
     // Only --title replaces a recorded title; the tab's names a new record.
     let title = a.title.clone().or(tab_title);
     let e = session::record(
@@ -201,7 +204,7 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     )?;
     // Its tab, so yo can tell later whether it still has one, and a mark on
     // its pane, so a resume can reuse it.
-    if let Some(s) = ctx.own_pane().map(|p| p.id) {
+    if let Some(s) = pane.map(|p| p.id) {
         if let Some(tab) = Iterm::own_tab(sys, &s) {
             let _ = ctx.ledger().set_tab(&e.key, &tab);
         }
@@ -269,6 +272,7 @@ pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) ->
     }
     let iterm_id = ctx
         .own_pane()
+        .filter(|p| p.runner == RunnerKind::Iterm)
         .map(|p| p.id)
         .ok_or("not inside an iTerm2 session — no tab to retitle")?;
     if !Iterm::retitle_own(sys, &iterm_id, title)? {

@@ -178,6 +178,29 @@ fn a_session_is_torn_down_through_its_records_runner() {
 }
 
 #[test]
+fn a_session_is_quit_through_its_records_runner() {
+    let t = T::new();
+    let mut e = codex(&t);
+    e.record.runner = Some(RunnerKind::Second);
+    e.record.tab = Some("@3".into());
+    t.ctx().ledger().write(&mut e).unwrap();
+    let types = Types::new(&t, &[("/dev/ttys020", "@3", "[api] feat")], true);
+    let runners = Runners::pair(crate::runner::Untouched, &types);
+    let (_, plan) = plan_down_named(&t.ctx(), &runners, &e, yes()).unwrap();
+    let mut want = quit_c1(false);
+    if let Action::QuitSession { runner, .. } = &mut want {
+        *runner = RunnerKind::Second;
+    }
+    assert_eq!(plan.actions[0], want);
+    let run = Plan {
+        notes: vec![],
+        actions: vec![plan.actions[0].clone()],
+    };
+    execute(&t.ctx(), &run, &runners, &mut Said(Vec::new())).unwrap();
+    assert_eq!(types.typed.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn one_that_may_still_be_working_is_asked_about_and_refused_with_yes() {
     let t = T::new();
     let shows = Shows::new(&[("/dev/ttys009", "pty-W/40", "[api] feat")]);

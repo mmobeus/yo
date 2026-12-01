@@ -518,6 +518,90 @@ fn from_a_shell_its_session_is_ended_before_the_tab_closes() {
     );
 }
 
+/// `running`, on the second runner, in its tab `@3`.
+fn running_on_second(t: &T) {
+    running(t);
+    t.record(
+        "src__api-worktrees__feat",
+        Record {
+            worktree: t.wt(),
+            session_id: Some("s1".into()),
+            runner: Some(RunnerKind::Second),
+            tab: Some("@3".into()),
+            ..Record::default()
+        },
+    );
+}
+
+#[test]
+fn from_inside_it_its_tab_is_closed_through_its_own_runner() {
+    let t = T::new();
+    running_on_second(&t);
+    t.sys.set_env("YO_TEST_SECOND_PANE", "%5");
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s1");
+    let second = crate::runner::Recorder::default();
+    let runners = Runners::pair(crate::runner::Untouched, &second);
+    let (_, plan) = plan_down(&t.ctx(), &runners, &t.wt(), DownOpts::default()).unwrap();
+    let close = plan.actions.last().unwrap().clone();
+    assert_eq!(
+        close,
+        Action::CloseOwnTab {
+            pane: Some(OwnPane {
+                runner: RunnerKind::Second,
+                id: "%5".into(),
+            }),
+            tab: Some("@3".into()),
+        }
+    );
+    let run = Plan {
+        notes: vec![],
+        actions: vec![close],
+    };
+    execute(&t.ctx(), &run, &runners, &mut Said(Vec::new())).unwrap();
+    assert_eq!(second.calls(), [r#"close own %5 Some("@3")"#]);
+    // In another runner's pane (it wins, listed first), the recorded tab
+    // isn't one that runner gave: only its own pane is closed.
+    t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CHAT");
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
+    assert_eq!(
+        plan.actions.last(),
+        Some(&Action::CloseOwnTab {
+            pane: Some(OwnPane {
+                runner: RunnerKind::Iterm,
+                id: "w0t1p0:CHAT".into(),
+            }),
+            tab: None,
+        })
+    );
+}
+
+#[test]
+fn from_a_shell_its_tab_is_matched_through_its_own_runner() {
+    // Its recorded tab is the one the pane's runner says yo runs in: ended.
+    let t = T::new();
+    running_on_second(&t);
+    t.sys.set_env("YO_TEST_SECOND_PANE", "%5");
+    let second = crate::runner::Recorder::default();
+    let runners = Runners::pair(crate::runner::Untouched, &second);
+    let (_, plan) = plan_down(&t.ctx(), &runners, &t.wt(), DownOpts::default()).unwrap();
+    assert!(
+        plan.actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { pid: 30, .. }))
+    );
+    // From an iTerm pane, its tab can't be told to be this one: left running.
+    let t = T::new();
+    running_on_second(&t);
+    t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CLI");
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
+    assert!(
+        !plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { .. }))
+    );
+}
+
 #[test]
 fn from_inside_it_a_detached_helper_ends_it_after_the_close() {
     let t = T::new();

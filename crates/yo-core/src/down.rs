@@ -244,12 +244,12 @@ fn end_and_close(ctx: &Ctx, runners: &Runners<'_>, rec: Option<&Record>, plan: &
         })),
         _ => {}
     }
-    plan.actions.push(Action::CloseOwnTab {
-        pane,
-        tab: rec
-            .filter(|_| in_it)
-            .and_then(|r| r.tab().map(str::to_string)),
-    });
+    // The recorded tab only as the pane's own runner gave it: another
+    // runner's id means nothing to it.
+    let tab = rec
+        .filter(|r| in_it && pane.as_ref().is_none_or(|p| p.runner == r.runner()))
+        .and_then(|r| r.tab().map(str::to_string));
+    plan.actions.push(Action::CloseOwnTab { pane, tab });
 }
 
 /// The record for the session running in place in `dir`: the one

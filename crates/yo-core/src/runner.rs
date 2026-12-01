@@ -37,7 +37,9 @@ pub enum RunnerKind {
 }
 
 impl RunnerKind {
-    /// Every kind, one runner each in [`Runners`].
+    /// Every kind, one runner each in [`Runners`]; an inner runner (one
+    /// that runs inside another, as tmux does in iTerm) before an outer
+    /// one, for [`crate::Ctx::own_pane`].
     #[cfg(not(test))]
     pub const ALL: &[RunnerKind] = &[RunnerKind::Iterm];
     #[cfg(test)]
@@ -132,10 +134,7 @@ impl<'a> Runners<'a> {
     pub fn get(&self, kind: RunnerKind) -> &dyn Runner {
         match self.0.iter().find(|(k, _)| *k == kind) {
             Some((_, r)) => &**r,
-            // `new` makes one of each.
-            None => &DryLaunch {
-                kind: RunnerKind::Iterm,
-            },
+            None => unreachable!("Runners::new makes a runner of every kind"),
         }
     }
 
@@ -162,8 +161,8 @@ impl<'a> Runners<'a> {
     }
 }
 
-/// A runner for tests that says what it was asked, opens tabs as `@7`, and
-/// finds every session.
+/// A runner for tests that says what it was asked, opens tabs as `@7`,
+/// finds every session, and runs yo in tab `@3`.
 #[cfg(test)]
 #[derive(Default)]
 pub struct Recorder(pub std::sync::Mutex<Vec<String>>);
@@ -214,6 +213,9 @@ impl Runner for Recorder {
     fn type_line(&self, _: &dyn Sys, tty: &str, _: &str, line: &str) -> Typed {
         self.said(format!("type {tty} {line}"));
         Typed::Yes
+    }
+    fn own_tab(&self, _: &dyn Sys, _: &str) -> Option<String> {
+        Some("@3".into())
     }
 }
 
