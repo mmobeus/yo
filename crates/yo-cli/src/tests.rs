@@ -1616,9 +1616,13 @@ fn a_running_session_whose_tab_is_gone() {
             "running (no tab)  feat  api   claude   -      -",
         ]
     );
+    // The runner's own reason, once.
     assert!(
-        out.out
-            .contains("(no tab) = still running, but its tab was closed"),
+        out.out.contains(
+            "(no tab) = still running, but its tab was closed (iTerm can leave a chat running when\n\
+             its tab is closed showing CLI); end it with kill -HUP <pid> (yo sessions -o wide shows\n\
+             it), then yo resume <name>\n"
+        ),
         "{}",
         out.out
     );
