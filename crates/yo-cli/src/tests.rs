@@ -1000,7 +1000,7 @@ fn adopt_forget_and_title() {
     );
     sys.set_env("ITERM_SESSION_ID", "w0t1p0:UUID");
     let out = yo(&sys, &api, &["title", "x"]);
-    assert_eq!(out.err, "yo: couldn't find this session's iTerm tab\n");
+    assert_eq!(out.err, "yo: couldn't find this session's iTerm2 tab\n");
     let c = sys.calls().into_iter().last().unwrap();
     assert_eq!(c.args, ["-", "UUID", "x"]);
 }
@@ -1041,12 +1041,28 @@ fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
         .signal(yo_core::fake::FAKE_PID, yo_core::sys::Signal::Term);
     sys.set_foreground("ttys001", 11);
     let args: Vec<&str> = spawned.args.iter().map(String::as_str).collect();
-    let typed = [&["-"], &args[4..]].concat();
+    // `_type-in-pane --runner=iterm -- PID TTY`, then the script's own.
+    assert_eq!(args[..3], ["_type-in-pane", "--runner=iterm", "--"]);
+    let typed = [&["-"], &args[5..]].concat();
     sys.answer_ok("osascript", &typed, "ok\n");
     let out = yo(&sys, &api, &args);
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(sys.calls().iter().any(|c| c.args == typed));
     assert!(typed.last().unwrap().contains("--resume abcdef12-"));
+
+    // Started by a yo from before `--runner`: the default runner types it.
+    let older: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--runner=iterm")
+        .collect();
+    let before = sys.calls().iter().filter(|c| c.args == typed).count();
+    let out = yo(&sys, &api, &older);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        sys.calls().iter().filter(|c| c.args == typed).count(),
+        before + 1
+    );
 }
 
 /// A resume from elsewhere into the session's idle pane says so; a dry run
@@ -1614,9 +1630,13 @@ fn a_running_session_whose_tab_is_gone() {
             "running (no tab)  feat  api   claude   -      -",
         ]
     );
+    // The runner's own reason, once.
     assert!(
-        out.out
-            .contains("(no tab) = still running, but its tab was closed"),
+        out.out.contains(
+            "(no tab) = still running, but its tab was closed (iTerm can leave a chat running when\n\
+             its tab is closed showing CLI); end it with kill -HUP <pid> (yo sessions -o wide shows\n\
+             it), then yo resume <name>\n"
+        ),
         "{}",
         out.out
     );
@@ -2553,4 +2573,30 @@ fn setup_approve_question() {
         crate::setup::approve_question(&a),
         "Open codex now to approve yo's hooks? choose Trust all, then /quit to come back to setup."
     );
+}
+
+/// The hidden commands a runner starts name it; one yo doesn't know is
+/// refused, rather than reached through another.
+#[test]
+fn a_hidden_command_refuses_a_runner_it_does_not_know() {
+    let (_t, sys, api, _wt) = with_session();
+    for args in [
+        &["_end-session", "--runner=nope", "s1", "30"][..],
+        &[
+            "_type-in-pane",
+            "--runner=nope",
+            "--",
+            "1",
+            "/dev/ttys001",
+            "A",
+            "t",
+            "yo:yo",
+            "ls",
+        ],
+    ] {
+        let out = yo(&sys, &api, args);
+        assert_eq!(out.err, "yo: no runner 'nope'\n", "{args:?}");
+        assert_ne!(out.code, 0);
+        assert!(sys.signals().is_empty() && sys.calls().iter().all(|c| c.program != "osascript"));
+    }
 }

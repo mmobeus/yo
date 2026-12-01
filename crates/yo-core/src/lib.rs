@@ -179,7 +179,7 @@ impl Ctx {
     /// The runner new sessions launch on. Only iTerm so far; a `runner`
     /// setting (#150) chooses it.
     pub fn launch_runner(&self) -> runner::RunnerKind {
-        runner::RunnerKind::Iterm
+        runner::RunnerKind::default()
     }
 
     /// The ledger record yo launched this session for (`YO_SESSION_KEY`).

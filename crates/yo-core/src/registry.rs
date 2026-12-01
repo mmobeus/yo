@@ -92,13 +92,6 @@ pub enum WindowMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layout {
-    Auto,
-    Split,
-    Workgroup,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloneProtocol {
     Ssh,
     Https,
@@ -126,17 +119,12 @@ pub struct Defaults {
     pub memory: String,
     /// `YO_CLAUDE_SETTINGS`
     pub settings: Option<PathBuf>,
-    /// `YO_LAYOUT`
-    pub layout: Layout,
     /// `YO_WINDOW_MODE`
     pub window_mode: WindowMode,
     /// `YO_WINDOW_GROUP`
     pub window_group: String,
-    /// `YO_WIN_WIDTH`, `YO_WIN_HEIGHT`
-    pub win_width: String,
-    pub win_height: String,
-    /// `YO_ITERM_PROFILE`
-    pub iterm_profile: String,
+    /// Each runner's own settings.
+    pub runners: crate::runner::Settings,
     /// `YO_REVIEW_CMD`
     pub review_cmd: String,
     /// `YO_DEFAULT_REPO`
@@ -728,12 +716,7 @@ impl Defaults {
         let mode_s = or(get("YO_MODE", &d.mode), "worktree");
         let mode =
             Mode::parse(&mode_s).ok_or_else(|| bad("YO_MODE", "'here' or 'worktree'", &mode_s))?;
-        let layout = match or(get("YO_LAYOUT", &d.layout), "auto").as_str() {
-            "auto" => Layout::Auto,
-            "split" => Layout::Split,
-            "workgroup" => Layout::Workgroup,
-            other => return Err(bad("YO_LAYOUT", "'auto', 'split' or 'workgroup'", other)),
-        };
+        let runners = crate::runner::Settings::read(d, &get)?;
         // Unset: ~/.claude/memories. Set to nothing: off.
         let memories = match get_path("YO_MEMORIES", &d.memories) {
             None => Some(home.join(".claude/memories")),
@@ -780,12 +763,9 @@ impl Defaults {
             settings: get_path("YO_CLAUDE_SETTINGS", &d.settings)
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from),
-            layout,
             window_mode,
             window_group: or(get("YO_WINDOW_GROUP", &d.window_group), "yo"),
-            win_width: or(get("YO_WIN_WIDTH", &d.win_width), "1403"),
-            win_height: or(get("YO_WIN_HEIGHT", &d.win_height), "824"),
-            iterm_profile: or(get("YO_ITERM_PROFILE", &d.iterm_profile), "worksesh"),
+            runners,
             review_cmd: or(get("YO_REVIEW_CMD", &d.review_cmd), "/code-review"),
             default_repo: get("YO_DEFAULT_REPO", &d.default_repo).filter(|s| !s.is_empty()),
             clone_root,
@@ -797,7 +777,7 @@ impl Defaults {
     }
 }
 
-fn bad(var: &str, want: &str, got: &str) -> Error {
+pub(crate) fn bad(var: &str, want: &str, got: &str) -> Error {
     Error::Setting(format!("{var} must be {want} (got: '{got}')"))
 }
 
@@ -870,14 +850,15 @@ mod tests {
         assert_eq!(d.memory, "yo");
         assert_eq!(d.window_mode, WindowMode::Tab);
         assert_eq!(d.window_group, "yo");
+        let iterm = &d.runners.iterm;
         assert_eq!(
-            (d.win_width.as_str(), d.win_height.as_str()),
+            (iterm.width.as_str(), iterm.height.as_str()),
             ("1403", "824")
         );
         assert_eq!(d.review_cmd, "/code-review");
         assert_eq!(d.clone_root, PathBuf::from("/h/dev/src/github.com"));
         assert_eq!(d.clone_protocol, CloneProtocol::Ssh);
-        assert_eq!(d.layout, Layout::Auto);
+        assert_eq!(iterm.layout, crate::runner::iterm::Layout::Auto);
         assert!(d.event_text);
         assert!(d.notify);
     }

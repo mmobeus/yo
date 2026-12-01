@@ -8,8 +8,7 @@ use yo_core::git;
 use yo_core::ledger::{Entry, State, state_of};
 use yo_core::plan::execute;
 use yo_core::reach::{ResumeOpts, await_tabless, check_resume, ensure_guest, plan_resume, tabless};
-use yo_core::runner::RunnerKind;
-use yo_core::runner::iterm::Iterm;
+use yo_core::runner::{RunnerKind, Runners};
 use yo_core::session::{self, Found, classify};
 use yo_core::status::Lister;
 
@@ -188,10 +187,11 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     let dir: PathBuf = harness
         .session_cwd(sys, &id)
         .unwrap_or_else(|| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
-    // The pane yo runs in, while only iTerm's are adopted (#149).
-    let pane = ctx.own_pane().filter(|p| p.runner == RunnerKind::Iterm);
+    // The pane yo runs in, and the runner showing it.
+    let runners = title_runners(ctx);
+    let pane = ctx.own_pane().map(|p| (runners.get(p.runner), p.id));
     // The title the tab already has, when yo titled it; else derived.
-    let tab_title = pane.as_ref().and_then(|p| Iterm::own_title(sys, &p.id));
+    let tab_title = pane.as_ref().and_then(|(r, id)| r.own_title(sys, id));
     // Only --title replaces a recorded title; the tab's names a new record.
     let title = a.title.clone().or(tab_title);
     let e = session::record(
@@ -204,11 +204,11 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     )?;
     // Its tab, so yo can tell later whether it still has one, and a mark on
     // its pane, so a resume can reuse it.
-    if let Some(s) = pane.map(|p| p.id) {
-        if let Some(tab) = Iterm::own_tab(sys, &s) {
+    if let Some((r, id)) = pane {
+        if let Some(tab) = r.own_tab(sys, &id) {
             let _ = ctx.ledger().set_tab(&e.key, &tab);
         }
-        Iterm::mark_own(sys, &s, &e.key.0);
+        r.mark_own(sys, &id, &e.key.0);
     }
     let shown = e
         .record
@@ -262,21 +262,26 @@ pub fn forget(ctx: &Ctx, q: &str, cwd: &Path, out: &mut dyn Write) -> Res {
 /// title, puts every yo tab's title back.
 pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) -> Res {
     let sys = &*ctx.sys;
+    let runners = title_runners(ctx);
     let Some(title) = title.filter(|t| !t.is_empty()) else {
-        Iterm::resync_titles(sys);
+        for &k in RunnerKind::ALL {
+            runners.get(k).resync_titles(sys);
+        }
         writeln!(out, "==> session names reset to their yo titles")?;
         return Ok(0);
     };
     if ctx.inside_shared() {
         return Err("this session runs in a background server shared with other sessions, so yo can't tell which tab is its own".into());
     }
-    let iterm_id = ctx
-        .own_pane()
-        .filter(|p| p.runner == RunnerKind::Iterm)
-        .map(|p| p.id)
-        .ok_or("not inside an iTerm2 session — no tab to retitle")?;
-    if !Iterm::retitle_own(sys, &iterm_id, title)? {
-        return Err("couldn't find this session's iTerm tab".into());
+    let pane = ctx.own_pane().ok_or_else(|| {
+        format!(
+            "not inside an {} session — no tab to retitle",
+            yo_core::runner::names()
+        )
+    })?;
+    let runner = runners.get(pane.runner);
+    if !runner.retitle_own(sys, &pane.id, title)? {
+        return Err(format!("couldn't find this session's {} tab", pane.runner.name()).into());
     }
     let top = git::git(sys, cwd, &["rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
@@ -293,8 +298,14 @@ pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) ->
             "yo: (not in the ledger — the title won't survive a resume; yo adopt records it)"
         )?;
     }
-    // The workgroup may rename the session again shortly; hold the name.
-    Iterm::hold_title(sys, title);
+    // Something may rename the session again shortly; hold the name.
+    runner.hold_title(sys, title);
     writeln!(out, "==> titled: {title}")?;
     Ok(0)
+}
+
+/// The runners titles go through: the real ones, even with
+/// `YO_DRY_LAUNCH`, which only ever kept yo from opening tabs.
+fn title_runners(ctx: &Ctx) -> Runners<'static> {
+    Runners::real(&ctx.registry.defaults)
 }

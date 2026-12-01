@@ -373,9 +373,19 @@ fn legend(s: &mut String, rows: &[SessionStatus]) {
         );
     }
     if rows.iter().any(|r| r.no_tab) {
-        l.push_str(
-            "(no tab) = still running, but its tab was closed (iTerm can leave a chat running when\n\
-             its tab is closed showing CLI); end it with kill -HUP <pid> (yo sessions -o wide shows\n\
+        // How each runner of those comes to leave one running.
+        let mut why: Vec<&str> = Vec::new();
+        for r in rows.iter().filter(|r| r.no_tab) {
+            if let Some(w) = r.runner.unwrap_or_default().tabless_why()
+                && !why.contains(&w)
+            {
+                why.push(w);
+            }
+        }
+        let why: String = why.iter().map(|w| format!(" ({w})")).collect();
+        let _ = write!(
+            l,
+            "(no tab) = still running, but its tab was closed{why}; end it with kill -HUP <pid> (yo sessions -o wide shows\n\
              it), then yo resume <name>\n",
         );
     }
@@ -470,7 +480,7 @@ fn action(a: &Action) -> String {
             after_close,
             ..
         } => {
-            if *after_close {
+            if after_close.is_some() {
                 format!(
                     "end its {harness} session (pid {pid}) if it's still running once the tab closes"
                 )
@@ -641,29 +651,13 @@ impl Report for Progress<'_> {
                 spec.dir.display()
             ),
             Launched::Opened {
-                new_window,
-                split,
-                warnings,
-                ..
+                opened, warnings, ..
             } => {
                 let mut s = String::new();
                 for w in warnings {
                     let _ = writeln!(s, "yo: {w}");
                 }
-                let panes = if *split {
-                    "the session in left pane, shell in right"
-                } else {
-                    "the session alone; the shell is the workgroup's terminal peer"
-                };
-                let _ = if *new_window {
-                    writeln!(s, "==> opened iTerm2 window '{}' ({panes})", spec.title)
-                } else {
-                    writeln!(
-                        s,
-                        "==> opened iTerm2 tab '{}' in the '{}' window ({panes})",
-                        spec.title, spec.group
-                    )
-                };
+                let _ = writeln!(s, "==> opened {opened}");
                 s
             }
             Launched::Reused { here: false, .. } => {

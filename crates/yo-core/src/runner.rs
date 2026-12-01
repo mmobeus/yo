@@ -6,14 +6,17 @@
 //! [`iterm::Iterm`] or [`DryLaunch`] (`YO_DRY_LAUNCH`), which says what it
 //! would do and does nothing; [`Runners`], one of each kind, so a session
 //! is reached through the runner its record names; and the tabs a runner
-//! shows, for telling a running session with a tab from one whose tab is
-//! gone ([`tab_of`]).
+//! shows, and what each kind makes of them, for telling a running session
+//! with a tab from one whose tab is gone ([`RunnerKind::tab_of`]) or one
+//! hidden in it ([`RunnerKind::seen`]); titles; each runner's settings and
+//! its part of `yo setup`.
 //!
 //! A runner needn't have tabs or terminals at all (phase 5's ACP runner has
 //! neither): ids, panes and [`Tabs`] are each `None` or empty for one that
 //! doesn't.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +71,161 @@ impl RunnerKind {
             #[cfg(test)]
             RunnerKind::Second => sys.env_nonempty("YO_TEST_SECOND_PANE"),
         }
+    }
+
+    /// Its name in the ledger and on the command line (`iterm`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunnerKind::Iterm => "iterm",
+            #[cfg(test)]
+            RunnerKind::Second => "second",
+        }
+    }
+
+    /// The kind named `s`, as [`RunnerKind::as_str`] gives it.
+    pub fn parse(s: &str) -> Option<RunnerKind> {
+        RunnerKind::ALL.iter().copied().find(|k| k.as_str() == s)
+    }
+
+    /// For a resume run from the very pane it reuses (`yo _type-in-pane`,
+    /// detached): waits for that yo (`pid`) to exit, then types `r` once
+    /// the shell on `tty` is back. Needs no settings, so the helper reads
+    /// no config. `false`: nothing was typed.
+    pub fn type_when_free(self, sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
+        match self {
+            RunnerKind::Iterm => iterm::type_when_free(sys, pid, tty, r),
+            #[cfg(test)]
+            RunnerKind::Second => false,
+        }
+    }
+
+    /// Its name, for messages (`iTerm2`).
+    pub fn name(self) -> &'static str {
+        match self {
+            RunnerKind::Iterm => iterm::NAME,
+            #[cfg(test)]
+            RunnerKind::Second => "second",
+        }
+    }
+
+    /// What a [`Seen::Hidden`] session's tab shows instead, for messages
+    /// (iTerm: its workgroup's CLI view).
+    pub fn hidden_view(self) -> &'static str {
+        match self {
+            RunnerKind::Iterm => iterm::HIDDEN_VIEW,
+            #[cfg(test)]
+            RunnerKind::Second => "its other view",
+        }
+    }
+
+    /// How a session comes to run on with its tab closed, for `yo
+    /// sessions`' legend. `None`: closing its tab ends it.
+    pub fn tabless_why(self) -> Option<&'static str> {
+        match self {
+            RunnerKind::Iterm => Some(iterm::TABLESS_WHY),
+            #[cfg(test)]
+            RunnerKind::Second => None,
+        }
+    }
+
+    /// How long a session whose tab was just closed may still run (iTerm
+    /// keeps it for its undo window), before it's left running for good.
+    pub fn undo_window(self) -> Duration {
+        match self {
+            RunnerKind::Iterm => iterm::UNDO_WINDOW,
+            #[cfg(test)]
+            RunnerKind::Second => Duration::ZERO,
+        }
+    }
+
+    /// Whether the session on terminal `tty`, whose tab was recorded as
+    /// `tab`, still has one, by what this kind's runner shows (`tabs`:
+    /// `None` when it can't say).
+    pub fn tab_of(self, tabs: Option<&Tabs>, tab: Option<&str>, tty: Option<&str>) -> Tab {
+        match self {
+            RunnerKind::Iterm => iterm::tab_of(tabs, tab, tty),
+            #[cfg(test)]
+            RunnerKind::Second => tab_of_plain(tabs, tab, tty).unwrap_or(Tab::Gone),
+        }
+    }
+
+    /// What this kind's runner shows (`tabs`) of `s` in its recorded tab.
+    pub fn seen(self, tabs: &Tabs, s: &Sought<'_>) -> Seen {
+        match self {
+            RunnerKind::Iterm => iterm::seen(tabs, s),
+            #[cfg(test)]
+            RunnerKind::Second => seen_plain(tabs, s),
+        }
+    }
+}
+
+/// Every kind's name, for a message about none in particular: "iTerm2",
+/// later "iTerm2 or tmux".
+pub fn names() -> String {
+    let all: Vec<&str> = RunnerKind::ALL.iter().map(|k| k.name()).collect();
+    all.join(" or ")
+}
+
+/// A session looked for in the tab recorded for it ([`RunnerKind::seen`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Sought<'a> {
+    pub tab: &'a str,
+    /// Its terminal (`/dev/ttys003`), if it's running and has one.
+    pub tty: Option<&'a str>,
+    /// The title yo gave it, if any.
+    pub title: Option<&'a str>,
+}
+
+/// What a runner shows of a session in the tab recorded for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// Its terminal is in view there: typing reaches it.
+    InView,
+    /// The tab is its own, but shows something else (iTerm: a workgroup
+    /// showing its CLI), so it can be brought forward but not typed into.
+    Hidden,
+    /// The tab is open, but nothing in it shows it's still its own (after a
+    /// restart, an old tab id can be another tab's).
+    Unconfirmed,
+    /// The tab isn't open.
+    Closed,
+}
+
+/// [`RunnerKind::seen`] for a runner whose tabs show everything in them:
+/// in view by its terminal, its own by its title.
+pub(crate) fn seen_plain(tabs: &Tabs, s: &Sought<'_>) -> Seen {
+    if !tabs.tabs.iter().any(|t| t == s.tab) {
+        return Seen::Closed;
+    }
+    let here = || tabs.panes.iter().filter(|p| p.tab == s.tab);
+    if here().any(|p| s.tty == Some(p.tty.as_str())) {
+        Seen::InView
+    } else if here().any(|p| s.title.is_some_and(|t| !t.is_empty() && t == p.title)) {
+        Seen::Hidden
+    } else {
+        Seen::Unconfirmed
+    }
+}
+
+/// [`RunnerKind::tab_of`], as far as any runner can tell: `None` when
+/// neither its terminal is shown nor a tab recorded, which each runner
+/// answers for itself.
+pub(crate) fn tab_of_plain(
+    tabs: Option<&Tabs>,
+    tab: Option<&str>,
+    tty: Option<&str>,
+) -> Option<Tab> {
+    let Some(shown) = tabs else {
+        return Some(Tab::Unknown);
+    };
+    if tty.is_some_and(|t| shown.ttys.iter().any(|s| s == t))
+        || tab.is_some_and(|t| shown.tabs.iter().any(|s| s == t))
+    {
+        Some(Tab::Held)
+    } else if tab.is_some() {
+        Some(Tab::Gone)
+    } else {
+        None
     }
 }
 
@@ -186,8 +344,7 @@ impl Runner for Recorder {
     fn launch(&self, _: &dyn Sys, spec: &LaunchSpec) -> Result<Launched> {
         self.said(format!("launch {}", spec.title));
         Ok(Launched::Opened {
-            new_window: false,
-            split: false,
+            opened: format!("tab '{}'", spec.title),
             warnings: vec![],
             tab: Some("@7".into()),
         })
@@ -287,6 +444,21 @@ impl<R: Runner + Sync + ?Sized> Runner for &R {
     fn ends_sessions(&self) -> bool {
         (**self).ends_sessions()
     }
+    fn retitle_own(&self, sys: &dyn Sys, pane: &str, title: &str) -> Result<bool> {
+        (**self).retitle_own(sys, pane, title)
+    }
+    fn hold_title(&self, sys: &dyn Sys, title: &str) {
+        (**self).hold_title(sys, title);
+    }
+    fn own_title(&self, sys: &dyn Sys, pane: &str) -> Option<String> {
+        (**self).own_title(sys, pane)
+    }
+    fn mark_own(&self, sys: &dyn Sys, pane: &str, key: &str) {
+        (**self).mark_own(sys, pane, key);
+    }
+    fn resync_titles(&self, sys: &dyn Sys) {
+        (**self).resync_titles(sys);
+    }
 }
 
 /// What each runner shows ([`Runner::tabs`]), by kind.
@@ -353,6 +525,40 @@ pub trait Runner {
     fn ends_sessions(&self) -> bool {
         true
     }
+
+    // Titles, for `yo title` and `yo adopt`: these work on the pane yo runs
+    // in, `pane` as [`RunnerKind::own_pane`] gives it. A runner with no
+    // titles keeps the defaults, which do nothing.
+
+    /// Retitles every pane of the tab holding `pane`. `Ok(false)`: no such
+    /// tab.
+    fn retitle_own(&self, _sys: &dyn Sys, _pane: &str, _title: &str) -> Result<bool> {
+        Ok(false)
+    }
+    /// Keeps `title` as the session's name for a while, detached, when
+    /// something else (a harness, a workgroup) would rename it.
+    fn hold_title(&self, _sys: &dyn Sys, _title: &str) {}
+    /// The title yo gave `pane`'s tab, if any.
+    fn own_title(&self, _sys: &dyn Sys, _pane: &str) -> Option<String> {
+        None
+    }
+    /// Marks `pane` as running the session with ledger key `key`, so a
+    /// resume can reuse it.
+    fn mark_own(&self, _sys: &dyn Sys, _pane: &str, _key: &str) {}
+    /// Every session yo titled gets its title back.
+    fn resync_titles(&self, _sys: &dyn Sys) {}
+}
+
+/// A command for a pane that has run a session before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retype {
+    /// The runner's id for the pane.
+    pub pane: String,
+    pub title: String,
+    /// The window group's marker (`yo:<group>`).
+    pub marker: String,
+    /// The `cd` and the command, as one line.
+    pub line: String,
 }
 
 /// What [`Runner::type_line`] did.
@@ -395,24 +601,6 @@ pub enum Tab {
     /// The runner can't say, or the session's tab was never recorded and
     /// its terminal isn't shown (it may be a hidden member of its tab).
     Unknown,
-}
-
-/// Whether the session running as `pid`, whose tab was recorded as `tab`,
-/// still has one, by what the runner shows.
-pub fn tab_of(sys: &dyn Sys, tab: Option<&str>, pid: u32, shown: Option<&Tabs>) -> Tab {
-    let Some(shown) = shown else {
-        return Tab::Unknown;
-    };
-    let tty = tty_of(sys, pid);
-    if tty.is_some_and(|t| shown.ttys.contains(&t))
-        || tab.is_some_and(|t| shown.tabs.iter().any(|s| s == t))
-    {
-        Tab::Held
-    } else if tab.is_some() {
-        Tab::Gone
-    } else {
-        Tab::Unknown
-    }
 }
 
 /// The terminal process `pid` runs on, as runners show them
@@ -474,10 +662,11 @@ pub enum WindowChoice {
 pub enum Launched {
     /// Nothing ran: the line that would have.
     Dry { line: String },
-    /// In a new window or a tab; split with a shell beside it, or not.
+    /// In a new window or a tab.
     Opened {
-        new_window: bool,
-        split: bool,
+        /// What it opened, as yo says it (`iTerm2 tab 'feat' in the 'yo'
+        /// window (...)`).
+        opened: String,
         warnings: Vec<String>,
         /// The tab it opened in, if the runner could say.
         tab: Option<String>,
@@ -537,6 +726,80 @@ impl Runner for DryLaunch {
     }
 }
 
+/// Each runner's settings, read with the rest of the registry's defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub iterm: iterm::Settings,
+}
+
+impl Settings {
+    /// From the config's `defaults`, `get` giving each one's environment
+    /// variable if set, else the file's value.
+    pub fn read(
+        d: &crate::config::DefaultsCfg,
+        get: &dyn Fn(&str, &Option<crate::config::Text>) -> Option<String>,
+    ) -> Result<Settings> {
+        Ok(Settings {
+            iterm: iterm::Settings::read(d, get)?,
+        })
+    }
+}
+
+/// A runner's part of `yo setup`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    Iterm(iterm::SetupStep),
+}
+
+/// A [`SetupStep`] as setup lists it: `verb`, then `what`; then the file
+/// what was there is saved to, if any, saying what it holds; then a note
+/// for after, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupSaid {
+    pub verb: &'static str,
+    pub what: String,
+    pub saved: Option<(&'static str, PathBuf)>,
+    pub after: Option<&'static str>,
+}
+
+impl SetupStep {
+    pub fn said(&self) -> SetupSaid {
+        match self {
+            SetupStep::Iterm(s) => s.said(),
+        }
+    }
+
+    pub fn apply(&self, sys: &dyn Sys) -> Result<()> {
+        match self {
+            SetupStep::Iterm(s) => s.apply(sys),
+        }
+    }
+}
+
+/// What `yo setup` does for each runner (with `uninstall`: takes out what
+/// it put in), saving what it replaces in `backups`, named for `stamp`.
+pub fn setup(
+    sys: &dyn Sys,
+    uninstall: bool,
+    backups: &std::path::Path,
+    stamp: &str,
+    notes: &mut Vec<crate::plan::Note>,
+) -> Vec<SetupStep> {
+    let mut steps = Vec::new();
+    for kind in RunnerKind::ALL {
+        match kind {
+            RunnerKind::Iterm => steps.extend(
+                iterm::setup(sys, uninstall, backups, stamp, notes)
+                    .into_iter()
+                    .map(SetupStep::Iterm),
+            ),
+            #[cfg(test)]
+            RunnerKind::Second => {}
+        }
+    }
+    steps
+}
+
 /// How many lines the terminal yo is on shows, if it can be asked.
 pub fn terminal_rows(sys: &dyn Sys) -> Option<usize> {
     let spec = CommandSpec::new("stty").args(["-f", "/dev/tty", "size"]);
@@ -555,23 +818,48 @@ mod tests {
     use crate::fake::FakeSys;
 
     #[test]
-    fn a_session_has_a_tab_by_its_terminal_or_its_recorded_tab() {
-        let sys = FakeSys::new("/h");
-        sys.add_process(30, "claude", Some("ttys009"));
-        sys.add_process(31, "claude", Some("ttys010"));
+    fn a_plain_runner_shows_a_session_by_its_terminal_or_its_title() {
         let shown = Tabs {
-            ttys: vec!["/dev/ttys009".into(), "/dev/ttys011".into()],
-            tabs: vec!["pty-W/40".into(), "pty-W/41".into()],
-            panes: vec![],
+            ttys: vec!["/dev/ttys009".into()],
+            tabs: vec!["@1".into(), "@2".into()],
+            panes: vec![
+                Pane {
+                    tty: "/dev/ttys009".into(),
+                    tab: "@1".into(),
+                    title: "a".into(),
+                },
+                Pane {
+                    tty: String::new(),
+                    tab: "@2".into(),
+                    title: String::new(),
+                },
+            ],
         };
-        let s = Some(&shown);
-        assert_eq!(tab_of(&sys, None, 30, s), Tab::Held);
-        // Its terminal isn't shown, but its tab is (a workgroup showing CLI).
-        assert_eq!(tab_of(&sys, Some("pty-W/41"), 31, s), Tab::Held);
-        assert_eq!(tab_of(&sys, Some("pty-W/7"), 31, s), Tab::Gone);
-        // No tab recorded: it may be hidden in one, so yo can't say.
-        assert_eq!(tab_of(&sys, None, 31, s), Tab::Unknown);
-        assert_eq!(tab_of(&sys, Some("pty-W/7"), 31, None), Tab::Unknown);
+        let at = |tab, tty, title| Sought { tab, tty, title };
+        let k = RunnerKind::Second;
+        assert_eq!(
+            k.seen(&shown, &at("@1", Some("/dev/ttys009"), None)),
+            Seen::InView
+        );
+        assert_eq!(k.seen(&shown, &at("@1", None, Some("a"))), Seen::Hidden);
+        assert_eq!(
+            k.seen(&shown, &at("@1", None, Some("b"))),
+            Seen::Unconfirmed
+        );
+        // An untitled pane, with its terminal shown nowhere: no workgroup
+        // to hide it, so nothing says it's its own.
+        assert_eq!(
+            k.seen(&shown, &at("@2", Some("/dev/ttys010"), None)),
+            Seen::Unconfirmed
+        );
+        assert_eq!(k.seen(&shown, &at("@7", None, None)), Seen::Closed);
+        // With no tab recorded and its terminal not shown, it's gone.
+        assert_eq!(
+            k.tab_of(Some(&shown), None, Some("/dev/ttys010")),
+            Tab::Gone
+        );
+        assert_eq!(k.tab_of(Some(&shown), Some("@2"), None), Tab::Held);
+        assert_eq!(k.tab_of(None, Some("@2"), None), Tab::Unknown);
     }
 
     #[test]

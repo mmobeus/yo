@@ -15,10 +15,13 @@ use std::time::Duration;
 use crate::Ctx;
 use crate::sys::Signal;
 
-/// How long `yo _end-session` gives a session to end with its tab before
-/// ending it: past iTerm's undo window (5 seconds by default), in which a
-/// closed tab's session still runs, and may be brought back.
-pub const AFTER_CLOSE: Duration = Duration::from_secs(8);
+/// How long `yo _end-session` gives a session to end with its tab, closed
+/// by the runner of `kind`, before ending it: past the runner's undo window
+/// (iTerm's is 5 seconds by default), in which a closed tab's session still
+/// runs, and may be brought back.
+pub fn after_close(kind: crate::runner::RunnerKind) -> Duration {
+    kind.undo_window() + GRACE
+}
 
 /// How long each signal gets to work before the next.
 const GRACE: Duration = Duration::from_secs(3);

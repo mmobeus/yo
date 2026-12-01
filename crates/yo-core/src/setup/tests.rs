@@ -4,6 +4,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::*;
 use crate::fake::{FakeSys, TempDir, ok};
+use crate::runner::iterm;
 
 struct T {
     _dir: TempDir,
@@ -129,11 +130,21 @@ fn said(t: &T, p: &SetupPlan) -> Vec<String> {
                     Wrote::Unhook { .. } => "unhook",
                 }
             ),
-            Step::Workgroup { change, .. } => format!("workgroup {change:?}"),
-            Step::WorkgroupPresent => "workgroup-present".into(),
+            Step::Runner(SetupStep::Iterm(iterm::SetupStep::Workgroup { change, .. })) => {
+                format!("workgroup {change:?}")
+            }
+            Step::Runner(SetupStep::Iterm(iterm::SetupStep::Present)) => "workgroup-present".into(),
             Step::Manifest { contents, .. } => format!("manifest {}", contents.is_some()),
         })
         .collect()
+}
+
+/// yo's workgroup step among `steps`, if any.
+fn workgroup(steps: &[Step]) -> Option<&iterm::SetupStep> {
+    steps.iter().find_map(|s| match s {
+        Step::Runner(SetupStep::Iterm(w @ iterm::SetupStep::Workgroup { .. })) => Some(w),
+        _ => None,
+    })
 }
 
 #[test]
@@ -185,7 +196,7 @@ fn planning_changes_nothing() {
     t.workgroups(r#"[{"uniqueIdentifier": "builtin.claudeCode", "sessions": []}]"#);
     let opts = SetupOpts {
         merge_settings: true,
-        iterm: true,
+        runners: true,
         ..copy()
     };
     let p = t.plan(&opts);
@@ -448,17 +459,17 @@ fn the_yo_workgroup_is_added_once_and_taken_out() {
     t.workgroups(old);
     t.sys.answer("pgrep", &["-axq", "iTerm2"], ok(""));
     let iterm = SetupOpts {
-        iterm: true,
+        runners: true,
         ..copy()
     };
     let p = t.plan(&iterm);
-    let Some(Step::Workgroup {
-        change: GroupChange::Add,
+    let Some(iterm::SetupStep::Workgroup {
+        change: iterm::GroupChange::Add,
         new,
         backup,
         running,
         ..
-    }) = p.steps.iter().find(|s| matches!(s, Step::Workgroup { .. }))
+    }) = workgroup(&p.steps)
     else {
         panic!("{:?}", p.steps)
     };
@@ -515,14 +526,11 @@ fn the_yo_workgroup_is_added_once_and_taken_out() {
         uninstall: true,
         ..iterm
     });
-    let Some(Step::Workgroup {
-        change: GroupChange::Remove,
+    let Some(iterm::SetupStep::Workgroup {
+        change: iterm::GroupChange::Remove,
         new,
         ..
-    }) = un
-        .steps
-        .iter()
-        .find(|s| matches!(s, Step::Workgroup { .. }))
+    }) = workgroup(&un.steps)
     else {
         panic!("{:?}", un.steps)
     };
@@ -556,15 +564,15 @@ fn an_older_yo_workgroup_s_shell_gets_the_profile() {
     members.extend(theirs.clone());
     t.workgroups(&groups(&members));
     let iterm = SetupOpts {
-        iterm: true,
+        runners: true,
         ..copy()
     };
     let p = t.plan(&iterm);
-    let Some(Step::Workgroup {
-        change: GroupChange::Update,
+    let Some(iterm::SetupStep::Workgroup {
+        change: iterm::GroupChange::Update,
         new,
         ..
-    }) = p.steps.iter().find(|s| matches!(s, Step::Workgroup { .. }))
+    }) = workgroup(&p.steps)
     else {
         panic!("{:?}", p.steps)
     };
@@ -591,15 +599,15 @@ fn an_iterm_with_no_workgroups_yet_gets_yo_s() {
     t.sys
         .answer_ok("osascript", &["-l", "JavaScript", "-"], &v.to_string());
     let p = t.plan(&SetupOpts {
-        iterm: true,
+        runners: true,
         ..copy()
     });
-    let Some(Step::Workgroup {
-        change: GroupChange::Add,
+    let Some(iterm::SetupStep::Workgroup {
+        change: iterm::GroupChange::Add,
         old,
         new,
         ..
-    }) = p.steps.iter().find(|s| matches!(s, Step::Workgroup { .. }))
+    }) = workgroup(&p.steps)
     else {
         panic!("{:?}", p.steps)
     };
@@ -619,7 +627,7 @@ fn unreadable_workgroups_are_a_warning_not_a_failure() {
         t.sys
             .answer_ok("osascript", &["-l", "JavaScript", "-"], &prefs.to_string());
         let p = t.plan(&SetupOpts {
-            iterm: true,
+            runners: true,
             ..copy()
         });
         assert!(

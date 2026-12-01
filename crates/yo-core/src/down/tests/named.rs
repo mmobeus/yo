@@ -98,7 +98,7 @@ fn end_s1() -> Action {
         harness: "claude".into(),
         id: "s1".into(),
         pid: 30,
-        after_close: false,
+        after_close: None,
     }
 }
 

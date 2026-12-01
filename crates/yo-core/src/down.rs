@@ -38,7 +38,7 @@ use crate::harness::{LiveSession, LiveStatus};
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Mode;
-use crate::runner::{RunnerKind, Runners, Tabs, tty_of};
+use crate::runner::{RunnerKind, Runners, Seen, Sought, Tabs, tty_of};
 use crate::{Ctx, Error, Result, git};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -228,7 +228,7 @@ fn end_and_close(ctx: &Ctx, runners: &Runners<'_>, rec: Option<&Record>, plan: &
             harness: l.harness,
             id: l.id,
             pid: l.pid,
-            after_close: in_it,
+            after_close: pane.as_ref().filter(|_| in_it).map(|p| p.runner),
         }),
         Some(l) if !in_it => plan.notes.push(Note::Info(match here {
             Some(_) => format!(
@@ -350,6 +350,8 @@ pub struct Other {
     pub name: String,
     pub found: Found,
     pub activity: Activity,
+    /// The runner its record names, which shows its tab.
+    pub runner: RunnerKind,
     pub tab: OtherTab,
     /// For one whose harness can't say whether it's working: why yo can't
     /// quit it by typing into it, if it can't.
@@ -406,10 +408,10 @@ fn plan_named(
         )));
     };
     // The tab is looked at before anything changes: once its session has
-    // ended, a hidden chat can't be told from a stale tab.
+    // ended, a hidden one can't be told from a stale tab.
     let runner = rec.runner();
     let shown = runners.get(runner).tabs(sys);
-    let tab = confirm_tab(ctx, shown.as_ref(), rec, live.as_ref());
+    let tab = confirm_tab(ctx, runner, shown.as_ref(), rec, live.as_ref());
     let shared = live.as_ref().and_then(|l| {
         l.shared
             .as_ref()
@@ -461,7 +463,7 @@ fn plan_named(
             harness: l.harness,
             id: l.id,
             pid: l.pid,
-            after_close: false,
+            after_close: None,
         });
     }
     // Only a yo worktree whose checkout is still the recorded directory is
@@ -491,6 +493,7 @@ fn plan_named(
             name,
             found,
             activity,
+            runner,
             tab,
             cant_quit,
             shared: shared.is_some(),
@@ -525,13 +528,20 @@ fn quit_session(
         OtherTab::NoneRecorded => return Err("no tab is recorded for it".into()),
         OtherTab::NotOpen => return Err("its recorded tab isn't open".into()),
         OtherTab::Unconfirmed(_) => return Err("its recorded tab no longer shows it".into()),
-        OtherTab::CantTell => return Err("yo can't see iTerm2's tabs".into()),
+        OtherTab::CantTell => return Err(format!("yo can't see {}'s tabs", runner.name())),
     };
-    // Confirmed, but hidden there: its tab shows its CLI peer, and typing
-    // would go to the shell.
-    let in_view = shown.is_some_and(|s| s.panes.iter().any(|p| &p.tab == t && p.tty == tty));
-    if !in_view {
-        return Err("its tab is showing something else (iTerm's CLI view)".into());
+    // Confirmed, but hidden there: its tab shows something else, which
+    // would get the typing.
+    let sought = Sought {
+        tab: t,
+        tty: Some(&tty),
+        title: None,
+    };
+    if shown.map(|s| runner.seen(s, &sought)) != Some(Seen::InView) {
+        return Err(format!(
+            "its tab is showing something else ({})",
+            runner.hidden_view()
+        ));
     }
     Ok(Action::QuitSession {
         runner,
@@ -590,11 +600,11 @@ fn running(ctx: &Ctx, rec: &Record) -> Option<(Option<LiveSession>, Activity)> {
     Some((None, Activity::NotRunning))
 }
 
-/// Whether `rec`'s recorded tab is open and still its own: something in it
-/// shows its title or its terminal, or it's running with its terminal shown
-/// nowhere (hidden in that tab: a workgroup showing CLI).
+/// Whether `rec`'s recorded tab is open and still its own, as its runner
+/// (`runner`, showing `shown`) sees it: in view there, or hidden in it.
 fn confirm_tab(
     ctx: &Ctx,
+    runner: RunnerKind,
     shown: Option<&Tabs>,
     rec: &Record,
     live: Option<&LiveSession>,
@@ -605,27 +615,16 @@ fn confirm_tab(
     let Some(shown) = shown else {
         return OtherTab::CantTell;
     };
-    if !shown.tabs.iter().any(|t| t == tab) {
-        return OtherTab::NotOpen;
-    }
     let tty = live.and_then(|l| tty_of(&*ctx.sys, l.pid));
-    let title = rec.title.as_deref().filter(|t| !t.is_empty());
-    let shows_it = shown.panes.iter().any(|p| {
-        p.tab == tab && (title == Some(p.title.as_str()) || tty.as_deref() == Some(p.tty.as_str()))
-    });
-    // Hidden, only where it could be: its terminal is shown nowhere, and its
-    // tab has a pane that could be its peer (no yo title, as a workgroup's
-    // CLI has none, or its own). Running outside iTerm, its old tab id may
-    // be another session's, showing another title.
-    let peer = shown
-        .panes
-        .iter()
-        .any(|p| p.tab == tab && (p.title.is_empty() || title == Some(p.title.as_str())));
-    let hidden = peer && tty.as_ref().is_some_and(|t| !shown.ttys.contains(t));
-    if shows_it || hidden {
-        OtherTab::Close(tab.to_string())
-    } else {
-        OtherTab::Unconfirmed(tab.to_string())
+    let sought = Sought {
+        tab,
+        tty: tty.as_deref(),
+        title: rec.title.as_deref().filter(|t| !t.is_empty()),
+    };
+    match runner.seen(shown, &sought) {
+        Seen::InView | Seen::Hidden => OtherTab::Close(tab.to_string()),
+        Seen::Unconfirmed => OtherTab::Unconfirmed(tab.to_string()),
+        Seen::Closed => OtherTab::NotOpen,
     }
 }
 
@@ -856,13 +855,16 @@ pub fn describe(o: &Other, plan: &Plan) -> Vec<String> {
         l.push("  (it may still be running: no session id recorded yet, so yo can't tell)".into());
     }
     l.push(match &o.tab {
-        OtherTab::Close(t) => format!("  close its iTerm2 tab ({t})"),
+        OtherTab::Close(t) => format!("  close its {} tab ({t})", o.runner.name()),
         OtherTab::NoneRecorded => "  (no tab recorded for it: none to close)".into(),
         OtherTab::NotOpen => "  (its tab is already closed)".into(),
         OtherTab::Unconfirmed(t) => format!(
             "  leave tab {t} open: it no longer shows this session's title or terminal (close it by hand if it's this one's)"
         ),
-        OtherTab::CantTell => "  leave its tab as it is: yo can't see iTerm2's tabs (close it by hand if it's open)".into(),
+        OtherTab::CantTell => format!(
+            "  leave its tab as it is: yo can't see {}'s tabs (close it by hand if it's open)",
+            o.runner.name()
+        ),
     });
     l.extend(note_lines(&plan.notes));
     l
