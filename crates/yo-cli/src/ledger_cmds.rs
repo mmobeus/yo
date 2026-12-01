@@ -189,9 +189,11 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
         .unwrap_or_else(|| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
     // The pane yo runs in, and the runner showing it.
     let runners = title_runners(ctx);
-    let pane = ctx.own_pane().map(|p| (runners.get(p.runner), p.id));
+    let pane = ctx
+        .own_pane()
+        .map(|p| (runners.get(p.runner), p.runner, p.id));
     // The title the tab already has, when yo titled it; else derived.
-    let tab_title = pane.as_ref().and_then(|(r, id)| r.own_title(sys, id));
+    let tab_title = pane.as_ref().and_then(|(r, _, id)| r.own_title(sys, id));
     // Only --title replaces a recorded title; the tab's names a new record.
     let title = a.title.clone().or(tab_title);
     let e = session::record(
@@ -204,9 +206,9 @@ pub fn adopt(ctx: &Ctx, a: &Adopt, cwd: &Path, out: &mut dyn Write) -> Res {
     )?;
     // Its tab, so yo can tell later whether it still has one, and a mark on
     // its pane, so a resume can reuse it.
-    if let Some((r, id)) = pane {
+    if let Some((r, kind, id)) = pane {
         if let Some(tab) = r.own_tab(sys, &id) {
-            let _ = ctx.ledger().set_tab(&e.key, &tab);
+            let _ = ctx.ledger().set_tab(&e.key, kind, &tab);
         }
         r.mark_own(sys, &id, &e.key.0);
     }

@@ -303,12 +303,14 @@ impl Ledger {
         )
     }
 
-    /// Records the tab session `key` was opened in. `false` when there's no
-    /// such record.
-    pub fn set_tab(&self, key: &Key, tab: &str) -> Result<bool> {
+    /// Records the tab session `key` was opened in, and the runner whose
+    /// tab it is. `false` when there's no such record.
+    pub fn set_tab(&self, key: &Key, runner: RunnerKind, tab: &str) -> Result<bool> {
         let Some(mut e) = self.all().into_iter().find(|e| &e.key == key) else {
             return Ok(false);
         };
+        // A tab is its runner's: checked, and reached, through that one.
+        e.record.runner = Some(runner);
         e.record.tab = Some(tab.to_string());
         self.write(&mut e)?;
         Ok(true)

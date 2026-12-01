@@ -491,7 +491,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 {
                     // Best effort: without it, only its terminal tells
                     // whether it still has a tab.
-                    let _ = ctx.ledger().set_tab(k, t);
+                    let _ = ctx.ledger().set_tab(k, spec.runner, t);
                 }
                 out.launched(spec, &l);
             }

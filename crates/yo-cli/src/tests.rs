@@ -961,6 +961,41 @@ fn resume_all_dry_and_not() {
 }
 
 #[test]
+fn adopt_inside_tmux_records_its_window_and_runner() {
+    let (t, sys, api, _wt) = with_session();
+    sys.set_env(
+        "CLAUDE_CODE_SESSION_ID",
+        "11111111-2222-4333-8444-555555555555",
+    );
+    sys.set_env("TMUX", "/tmp/tmux-501/default,1,0");
+    sys.set_env("TMUX_PANE", "%4");
+    let tmux = |args: &[&str], out: &str| {
+        let mut a = vec!["-S", "/tmp/tmux-501/default"];
+        a.extend_from_slice(args);
+        sys.answer_ok("tmux", &a, out);
+    };
+    tmux(
+        &["display-message", "-p", "-t", "%4", "#{@yo-title}"],
+        "Mine\n",
+    );
+    tmux(
+        &["display-message", "-p", "-t", "%4", "#{window_id}"],
+        "@3\n",
+    );
+    let out = yo(&sys, &api, &["adopt"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    let rec = fs::read_to_string(
+        t.path()
+            .join(".local/state/yo/sessions/id-11111111-2222-4333-8444-555555555555.json"),
+    )
+    .unwrap();
+    // Its window is tmux's, so the record says so, or it'd read as iTerm's.
+    assert!(rec.contains(r#""runner": "tmux""#), "{rec}");
+    assert!(rec.contains(r#""tab": "@3""#), "{rec}");
+    assert!(rec.contains(r#""title": "Mine""#), "{rec}");
+}
+
+#[test]
 fn adopt_forget_and_title() {
     let (t, sys, api, _wt) = with_session();
     let out = yo(&sys, &api, &["adopt"]);
