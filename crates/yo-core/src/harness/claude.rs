@@ -19,6 +19,7 @@ use crate::registry::{Registry, Repo};
 use crate::sys::Sys;
 use crate::{Ctx, Error, Result};
 
+pub mod background;
 pub mod relay;
 
 /// Its name, in config and the ledger.
@@ -102,10 +103,21 @@ impl Harness for Claude {
         Some(&relay::ClaudeRelay)
     }
 
+    /// `claude --bg`, `attach` and `stop`.
+    fn background(&self) -> Option<&dyn super::Background> {
+        Some(&background::ClaudeBackground)
+    }
+
+    /// A background session's commands get `CLAUDE_JOB_DIR`, and the
+    /// environment its supervisor was started with.
+    fn in_background(&self, sys: &dyn Sys) -> bool {
+        sys.env_nonempty("CLAUDE_JOB_DIR").is_some()
+    }
+
     /// Interactive sessions from `~/.claude/sessions/<pid>.json` whose
     /// process is alive and is still `claude` (a pid can be reused after a
-    /// reboot). Background sessions (`kind` other than `interactive`) are
-    /// left out, as bash leaves them.
+    /// reboot): interactive ones, and background ones (`kind: "bg"`, with
+    /// their job id). Other kinds (`claude -p`) are left out.
     fn live(&self, sys: &dyn Sys) -> Vec<LiveSession> {
         let dir = sys.home().join(".claude/sessions");
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -494,7 +506,8 @@ fn tool_summary(input: &Value, cwd: &str) -> String {
         )
 }
 
-/// One session file, if it's an interactive session with an id and a pid.
+/// One session file, if it's an interactive or background session with an
+/// id and a pid.
 /// A step of Claude's setup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prep {
@@ -740,16 +753,22 @@ fn session(d: &Value) -> Option<LiveSession> {
         Value::String(s) => s.trim().parse().ok()?,
         _ => return None,
     };
-    if d.get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("interactive")
-        != "interactive"
-    {
-        return None;
-    }
+    // A background session (`claude --bg`) has its job id; any other kind
+    // (a `claude -p`, an SDK's) isn't a session yo reaches.
+    let background = match d.get("kind").and_then(Value::as_str) {
+        None | Some("interactive") => None,
+        Some("bg") => Some(
+            d["jobId"]
+                .as_str()
+                .filter(|j| super::valid_background_id(j))?
+                .to_string(),
+        ),
+        Some(_) => return None,
+    };
     let id = d["sessionId"].as_str().filter(|s| valid_session_id(s))?;
     Some(LiveSession {
         shared: None,
+        background,
         context_pct: None,
         focus: super::LiveFocus::default(),
         harness: "claude".to_string(),
@@ -805,11 +824,23 @@ mod tests {
             10,
             r#"{"pid":10,"sessionId":"s10","cwd":"/w/a","kind":"interactive","name":"a-1","updatedAt":5}"#,
         );
-        // background, not interactive
+        // neither interactive nor background (`claude --bg`'s are "bg")
         write(
             t.path(),
             11,
             r#"{"pid":11,"sessionId":"s11","cwd":"/w/b","kind":"background"}"#,
+        );
+        // background, as 2.1.333 writes it (trimmed), with its job id
+        write(
+            t.path(),
+            19,
+            r#"{"pid":19,"sessionId":"8c7538c7-3f60","cwd":"/w/i","kind":"bg","jobId":"8c7538c7","status":"waiting","waitingFor":"permission prompt"}"#,
+        );
+        // background, with no job id yo can use
+        write(
+            t.path(),
+            20,
+            r#"{"pid":20,"sessionId":"s20","cwd":"/w/j","kind":"bg","jobId":"a b"}"#,
         );
         // no id yet
         write(t.path(), 12, r#"{"pid":12,"cwd":"/w/c"}"#);
@@ -832,16 +863,37 @@ mod tests {
             r#"{"pid":"17","sessionId":"s17","cwd":"/w/g"}"#,
         );
         fs::write(t.path().join(".claude/sessions/16.json"), "not json").unwrap();
-        for pid in [10, 11, 12, 15, 17, 18] {
+        for pid in [10, 11, 12, 15, 17, 18, 19, 20] {
             sys.add_process(pid, "claude", None);
         }
         sys.add_process(14, "vim", None);
         let live = Claude.live(&sys);
         let ids: Vec<&str> = live.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["s10", "s15", "s17"]);
+        assert_eq!(ids, ["s10", "s15", "s17", "8c7538c7-3f60"]);
+        assert_eq!(live[0].background, None);
+        assert_eq!(live[3].background.as_deref(), Some("8c7538c7"));
+        assert_eq!(
+            live[3].status,
+            Some(LiveStatus::Waiting(Some("permission prompt".into())))
+        );
         assert_eq!(live[0].name.as_deref(), Some("a-1"));
         assert_eq!(live[0].cwd, PathBuf::from("/w/a"));
         assert_eq!(live[0].updated_at, 5);
+    }
+
+    #[test]
+    fn a_background_session_s_environment_is_its_supervisor_s() {
+        let t = TempDir::new().unwrap();
+        let sys = FakeSys::new(t.path());
+        assert!(!Claude.in_background(&sys));
+        sys.set_env("YO_SESSION_KEY", "someone-else");
+        assert_eq!(
+            super::super::session_key(&sys).as_deref(),
+            Some("someone-else")
+        );
+        sys.set_env("CLAUDE_JOB_DIR", "/h/.claude/jobs/8c7538c7");
+        assert!(Claude.in_background(&sys));
+        assert_eq!(super::super::session_key(&sys), None);
     }
 
     #[test]

@@ -21,7 +21,7 @@
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
-| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)) |
+| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)). Step 2 in progress (#165): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)) |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
 
@@ -1342,7 +1342,8 @@ research preview) and `claude --help`, then tried:
 - **Its permission prompts are answered by attaching.** Nothing else answers
   them, and a cross-session message never does.
 - **Prompting it in your voice means attaching.** `SendMessage` reaches it,
-  as a peer. Resuming a stopped one with a prompt (`claude --resume ID --bg
+  as a peer. (Step 2 found more on resuming: see
+  [the background runner](#the-background-runner).) Resuming a stopped one with a prompt (`claude --resume ID --bg
   'text'`) started a new session with a new id rather than continuing the
   old one. The supervisor's sockets (`/tmp/cc-daemon-UID/...`) and state
   files (`~/.claude/daemon/roster.json`) aren't a stable interface, the docs
@@ -1454,45 +1455,88 @@ both share a live session with their own TUI, which ACP doesn't. So:
 
 ### The background runner
 
-A background session is a record whose runner is `bg`. Its harness says how
-it runs in the background, through a new optional capability:
+A background session is a record with a background id (`background`:
+Claude's job id), which takes it over and stops it. Its harness says how it
+runs in the background, through a new optional capability:
 
 ```rust
 pub trait Harness {
     // ...
     fn background(&self) -> Option<&dyn Background> { None }
+    fn in_background(&self, sys: &dyn Sys) -> bool { false } // inside one: its environment is its server's
 }
 
 pub trait Background {
-    fn start(&self, s: &SessionSpec) -> Plan;            // Claude: `claude --bg ...`; Codex: thread/start then turn/start
-    fn take_over(&self, id: &str) -> Argv;               // the command a tab runs: `claude attach ID`, `codex --remote unix://PATH resume ID`
-    fn send(&self, id: &str, text: &str) -> Option<Plan>; // in your voice without a tab: Codex's turn/start (or turn/steer); Claude: None
-    fn stop(&self, id: &str) -> Plan;                     // `claude stop ID`; Codex: turn/interrupt, then let the thread unload
+    fn start(&self, s: &SessionSpec) -> Argv;          // `claude --bg ...`: prints its background id
+    fn started(&self, out: &str) -> Option<String>;    // that id, from what start printed
+    fn wake(&self, command: &str, id: &str) -> Argv;   // a stopped one, again: `claude --bg --resume ID`
+    fn take_over(&self, command: &str, bg: &str) -> Argv; // the command a tab runs: `claude attach JOB`
+    fn stop(&self, command: &str, bg: &str) -> Argv;   // `claude stop JOB`
+    fn taking_over(&self, line: &str, bg: &str) -> bool; // whether a process's command line takes `bg` over
 }
 ```
 
-- **Starting:** `yo --bg NAME 'brief'` (short for `--runner=bg`, the setting
-  and flag the tmux runner adds, #150), with everything a tab session gets:
-  the worktree, the codename, the settings layer and hooks, `--name`. The
-  record carries the harness's background id (Claude's job id, for `attach`
-  and `stop`) beside its session id.
-- **Status** comes from where it comes from now. Claude's session files
-  cover background sessions already (`kind: "bg"`), with `waitingFor`.
-  Codex's app-server writes rollouts, which yo reads for working, idle and
-  focus. Whether Codex's `PermissionRequest` hook runs inside an app-server
-  thread is to check: if it doesn't, a background Codex session's "needs
-  you" comes from `thread/status/changed`, which needs a client listening,
-  so from the daemon.
-- **Taking over** (`yo NAME` on a background session) opens a tab through
-  the tab runner (iTerm or tmux) running `take_over`, and focuses it if one
-  is open already. Closing that tab leaves the session running in the
-  background. The record keeps its runner, `bg`, and gains the tab.
-- **Sending** (`yo NAME 'text'`) is in your voice where it can be: typed
-  into its tab when one is open, else `send` (Codex). A Claude background
-  session with no tab is opened in one and typed into, as a focused send.
-  With `--no-focus`, it goes through the relay instead, and yo says so.
-- **Down** stops it through the harness (`stop`), then removes the worktree
-  as for any session. Claude's `claude rm` deletes a worktree it made
+The plan had `send` too (in your voice without a tab: Codex's
+`turn/start`), and `start` and `stop` as plans. Claude has nothing to send
+through, so `send` comes with Codex (step 3), the first with a server; and
+each is a command yo runs (`sh -c`), since Claude's are. Codex's will be
+calls to its app-server, which may make them plans after all.
+
+As built in step 2 (#165), checked against Claude Code 2.1.333:
+
+- **Starting:** `yo --bg NAME 'brief'` (or `--runner=bg`), with everything
+  a tab session gets: the worktree, the codename, the settings layer and
+  hooks, `--name`. The record's `runner` (and later `tab`) is where it's
+  taken over, so a background session isn't a runner of its own: `bg`
+  would have implemented none of a runner's methods, and yo would have lost
+  which runner the takeover tab is in. The `runner` setting doesn't take
+  `bg`: it's chosen per session.
+- **Ids:** `--bg` ignores `--session-id` (it warns), so the record is
+  written with none, and `Action::StartBackground` reads the job id from
+  what `claude --bg` prints (`backgrounded · 8c7538c7 · NAME`), then the
+  session id from the session file with that `jobId` (the job id is the
+  session id's first 8 characters). `learn_ids` fills in any it missed, and
+  the `SessionStart` hook finds the record by its directory.
+- **Its environment is the supervisor's.** A background session runs in a
+  process the supervisor forked before it was asked for, so it has the
+  environment the supervisor was started with, not that of the `claude
+  --bg` that started it. The supervisor is transient (it exits when it has
+  no sessions), and is started by whichever `claude --bg`, `attach` or
+  `stop` finds none. So yo runs those without the variables of the session
+  or tab it runs in (`env -u`, as the relay does), and inside a background
+  session (`CLAUDE_JOB_DIR` is set: `Harness::in_background`) yo ignores
+  `YO_SESSION_KEY` and the pane variables, which are whoever's started the
+  supervisor (`harness::session_key`, `Ctx::env_foreign`).
+- **Status** needed only the session files' `kind: "bg"` (with `jobId`) let
+  in: `LiveSession::background`. At a permission prompt, the file says
+  `status: "waiting"`, `waitingFor: "permission prompt"`, as a tab
+  session's does, so `needs you` and its notification work unchanged. `yo
+  sessions` adds `(background)`, and `-o wide`'s runner says `bg`. Such a
+  session is never `(no tab)`.
+- **Taking over** (`yo NAME`, `Action::TakeOver`): a running session found
+  live with a background id, or a stopped background record, opens a tab
+  through the tab runner running `take_over`, recorded as the record's tab,
+  unless the recorded tab is still taking it over (its foreground process
+  is `claude attach JOB`), which is brought forward instead. `attach` on a
+  stopped session starts it again, under its own id. Closing the tab, or
+  detaching, leaves the session running.
+- **Sending** (`yo NAME 'text'`): typed into the tab taking it over. Into a
+  new one, it's typed once the takeover is in front, the session is running
+  and a moment has passed: typed 0.3s after the tab opened, Claude took the
+  text but not its Enter. `--no-focus` types into a tab that's taking it
+  over, without bringing it forward, else goes through the relay, and yo
+  says so.
+- **Resuming** (`yo resume`, `resume-all`): `claude --bg --resume ID` with
+  the full session id and no other flag continues a stopped one under its
+  own id, with its saved options (`--settings`, `--model`, `--name`). Any
+  other flag, or a job id, starts a copy under a new id, which is what the
+  research saw. With a message, `yo resume` takes it over instead.
+- **Down** stops it through the harness (`claude stop JOB`, which keeps the
+  conversation), never a signal, then removes the worktree as for any
+  session, and closes the tab taking it over if one still is. From inside
+  it, the stop is left to run a moment after yo is done, since it ends yo
+  too. `stop` takes the job id or name, not the session id; stopping a
+  stopped one succeeds. Claude's `claude rm` deletes a worktree it made
   itself, which yo's aren't, so yo uses `stop` only.
 - **Approvals** are answered in the harness's TUI, by taking over: see
   [open questions](#open-questions).
@@ -1591,12 +1635,14 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   between markers made from a fresh v4 UUID per run, which the text can't
   fake. The check after the run is still what decides: whatever the model
   did, only one exact call counts.
-- **`--via=tab|relay`** is built. `bg` comes with background sessions,
-  and the `messages` setting isn't built yet. `--via=relay` takes a NAME
+- **`--via=tab|relay`** is built. `bg` comes with Codex's background
+  sessions (step 3), the first with a server to send through, and the
+  `messages` setting isn't built yet. `--via=relay` takes a NAME
   yo has no session for as a session's name, for the first harness with a
   relay (Claude), and the relay looks it up: a
-  `claude --bg` session is reached this way, since yo's live sessions
-  leave background ones out until step 2. Neither `--via` ever starts or
+  `claude --bg` session yo didn't start is reached this way (yo's live
+  sessions include background ones from step 2, so one it did start is
+  found by name as any other). Neither `--via` ever starts or
   resumes a session: a stopped one, an agent whose home isn't running and
   a NAME naming nothing (for `tab`) are refused.
 - **Dry runners (`YO_DRY_LAUNCH`) dry the relay too**: it says what it

@@ -115,6 +115,32 @@ pub fn plan_focus(
         };
         return plan_relay(harness, label, &to, m);
     }
+    // One its harness runs in the background is taken over in a tab.
+    if let Some(l) = live.iter().find(|l| l.pid == pid && l.background.is_some()) {
+        let entries = ctx.ledger().all();
+        let e = entries.iter().find(|e| {
+            e.record.id() == Some(l.id.as_str())
+                && e.record
+                    .harness
+                    .as_deref()
+                    .unwrap_or(crate::harness::DEFAULT)
+                    == harness
+        });
+        return plan_take_over(
+            ctx,
+            &TakeOverAsk {
+                harness,
+                bg: l.background.as_deref().unwrap_or_default(),
+                dir: e.map_or(&l.cwd, |e| &e.record.worktree),
+                entry: e,
+                label,
+                window: WindowChoice::Config,
+                running: true,
+            },
+            typing,
+            relay_name.filter(|_| typing.via == Via::Auto && message.is_some()),
+        );
+    }
     // A session in a shared server has no tab of its own to find.
     if let Some(how) = live
         .iter()
@@ -388,9 +414,113 @@ pub fn where_live<'a>(
     Where { runner, tab: None }
 }
 
+/// What [`plan_take_over`] takes over.
+struct TakeOverAsk<'a> {
+    harness: &'a str,
+    bg: &'a str,
+    /// Where its tab opens.
+    dir: &'a Path,
+    /// Its ledger record, if yo has one: where the tab is recorded, and
+    /// what it's titled and grouped by.
+    entry: Option<&'a Entry>,
+    label: &'a str,
+    window: WindowChoice,
+    running: bool,
+}
+
+/// A background session taken over: its takeover tab brought forward, or
+/// a new one opened running its harness's take over command (which, for
+/// a stopped one, starts it again), with the message typed in. With
+/// `typing.background`, the message is typed into a takeover tab without
+/// bringing it forward, or with none, relayed to `relay`.
+fn plan_take_over(
+    ctx: &Ctx,
+    t: &TakeOverAsk<'_>,
+    typing: Typing<'_>,
+    relay: Option<String>,
+) -> Result<Plan> {
+    let reg = &ctx.registry;
+    let h = ctx.harness(t.harness)?;
+    let b = h
+        .background()
+        .ok_or_else(|| crate::harness::no_background(t.harness))?;
+    let rec = t.entry.map(|e| &e.record);
+    let repo = t.entry.and_then(|e| repo_of(ctx, e));
+    let picked = rec
+        .and_then(|r| r.profile.as_deref())
+        .filter(|p| reg.profile(p).is_some());
+    let label_of = repo
+        .map(|x| x.key.clone())
+        .or_else(|| reg.profile_of(repo, picked).map(|p| p.name.clone()))
+        .unwrap_or_else(|| basename(t.dir));
+    let command = h.command(reg, repo, picked);
+    let message = typing.message.filter(|m| !m.is_empty());
+    let mut notes = Vec::new();
+    if !t.running {
+        notes.push(Note::Info(format!(
+            "{} is stopped: taking it over starts it again",
+            t.label
+        )));
+    }
+    Ok(Plan {
+        notes,
+        actions: vec![Action::TakeOver {
+            harness: t.harness.to_string(),
+            bg: t.bg.to_string(),
+            label: t.label.to_string(),
+            tab: rec.and_then(|r| r.tab().map(str::to_string)),
+            launch: LaunchSpec {
+                dir: t.dir.to_path_buf(),
+                title: rec
+                    .and_then(|r| r.title.clone())
+                    .unwrap_or_else(|| t.label.to_string()),
+                argv: b.take_over(&command, t.bg),
+                window: t.window,
+                // The runner it was taken over in before; else where new
+                // sessions launch.
+                runner: rec.map_or_else(|| ctx.launch_runner(None), |r| r.runner()),
+                group: reg.window_group(repo, picked).replace("{repo}", &label_of),
+                record: t.entry.map(|e| e.key.clone()),
+                reuse: false,
+            },
+            message: message.map(str::to_string),
+            background: typing.background && message.is_some() && t.running,
+            relay,
+        }],
+    })
+}
+
 /// A ledger session, as `yo NAME` reaches it: focused if it's running,
-/// else resumed. `label` is what the progress calls it.
+/// else resumed. `label` is what the progress calls it. A stopped
+/// background session is taken over, which starts it again in its tab.
 pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) -> Result<Plan> {
+    if let (Some(bg), State::Ready | State::Ended | State::NoId) = (e.record.background(), st)
+        && o.via == Via::Auto
+    {
+        let harness = e
+            .record
+            .harness
+            .as_deref()
+            .unwrap_or(crate::harness::DEFAULT);
+        return plan_take_over(
+            ctx,
+            &TakeOverAsk {
+                harness,
+                bg,
+                dir: &e.record.worktree,
+                entry: Some(e),
+                label,
+                window: o.window,
+                running: false,
+            },
+            Typing {
+                message: o.message.as_deref(),
+                background: false,
+                via: o.via,
+            },
+            None,
+        );
+    }
     match st {
         State::Running { pid } => plan_focus(
             ctx,
@@ -477,8 +607,15 @@ pub fn check_resume(
 /// the runner shows, `shown`, holds neither its terminal nor its tab).
 pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: &Shown) -> Option<u32> {
     match state_of(rec, live) {
-        // A shared server never had a tab, and isn't one to end.
-        State::Running { pid } if live.iter().any(|l| l.pid == pid && l.shared.is_some()) => None,
+        // A shared server never had a tab, and isn't one to end; nor has a
+        // background session, which needs none.
+        State::Running { pid }
+            if live
+                .iter()
+                .any(|l| l.pid == pid && (l.shared.is_some() || l.background.is_some())) =>
+        {
+            None
+        }
         State::Running { pid } => {
             let kind = rec.runner();
             // A runner that can't say what it shows never says gone: no
@@ -573,12 +710,38 @@ pub fn plan_resume(ctx: &Ctx, e: &Entry, o: &ResumeOpts) -> Result<Plan> {
     let r = &e.record;
     let harness = ctx.harness_of(r)?;
     let name = r.name.clone().unwrap_or_else(|| e.key.0.clone());
+    crate::create::check_flags(harness, o.model.is_some(), None)?;
+    let repo = repo_of(ctx, e);
+    // A background session starts again in the background, as it was; with
+    // a message, it's taken over, and the message typed in.
+    if let (Some(_), Some(b)) = (r.background(), harness.background()) {
+        if o.message.as_deref().is_some_and(|m| !m.is_empty()) {
+            return plan_reach(ctx, e, State::Ready, &name, o);
+        }
+        let id = r
+            .id()
+            .ok_or_else(|| Error::Refused(format!("{name} has no session id to resume (yo {name} takes it over, which starts it again)")))?;
+        let mut plan = Plan::default();
+        if o.model.is_some() {
+            plan.notes.push(Note::Warn(format!(
+                "{name} runs in the background, and starts again with the model it had; --model is left out"
+            )));
+        }
+        let picked = r.profile.as_deref().filter(|p| reg.profile(p).is_some());
+        plan.actions.push(Action::StartBackground {
+            harness: harness.name().to_string(),
+            label: name,
+            dir: r.worktree.clone(),
+            argv: b.wake(&harness.command(reg, repo, picked), id),
+            record: e.key.clone(),
+            woke: true,
+        });
+        return Ok(plan);
+    }
     let id = r
         .id()
         .ok_or_else(|| Error::Refused(format!("{name} has no session id to resume")))?;
-    crate::create::check_flags(harness, o.model.is_some(), None)?;
     let mut plan = Plan::default();
-    let repo = repo_of(ctx, e);
     if let (Some(k), None) = (&r.repo, repo) {
         plan.notes.push(Note::Warn(format!(
             "repo '{k}' is no longer configured; resuming {name} without its settings"
@@ -1655,6 +1818,7 @@ mod tests {
             status: None,
             status_since: None,
             shared: None,
+            background: None,
             context_pct: None,
             focus: Default::default(),
         };

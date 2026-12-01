@@ -31,6 +31,10 @@ pub struct CreateRequest {
     pub harness: Option<String>,
     /// `--runner`
     pub runner: Option<crate::runner::RunnerKind>,
+    /// `--bg` (`--runner=bg`): run it in the background, through its
+    /// harness's own background mode. `runner` is then where it's taken
+    /// over.
+    pub background: bool,
     /// The positional arguments.
     pub args: Vec<String>,
 }
@@ -160,6 +164,14 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
     let repo: Option<&Repo> = repo_key.as_deref().and_then(|k| reg.repo(k));
     let harness = ctx.harness(&reg.harness(req.harness.as_deref(), repo, picked.as_deref()))?;
     check_flags(harness, req.model.is_some(), agent)?;
+    let background = match req.background {
+        true => Some(
+            harness
+                .background()
+                .ok_or_else(|| crate::harness::no_background(harness.name()))?,
+        ),
+        false => None,
+    };
     let pr_review = gh.as_ref().is_some_and(|r| r.kind == GhKind::Pr);
 
     // Worktree or in place. A profile home that is no registered clone has
@@ -388,7 +400,9 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
     // harness reports it; a session in place is still keyed by the id yo
     // made up, which is only a file name then.
     let made = sys.new_session_id();
-    let id = (harness.ids() == IdPolicy::Picked).then(|| made.clone());
+    // A background session's id is its harness's (Claude's `--bg` ignores
+    // `--session-id`): the record gets it once it's started.
+    let id = (harness.ids() == IdPolicy::Picked && background.is_none()).then(|| made.clone());
     let key = match mode {
         Mode::Here => Key::for_id(&made),
         Mode::Worktree => Key::for_worktree(&sys.home(), &wt),
@@ -434,6 +448,20 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         args: prepared.args,
         remote_control: None,
     };
+    if let Some(b) = background {
+        // No YO_SESSION_KEY: the session runs in its harness's background
+        // server's environment, not this one, and its hooks find its record
+        // by its directory.
+        plan.actions.push(Action::StartBackground {
+            harness: harness.name().to_string(),
+            label: name,
+            dir: wt,
+            argv: b.start(&spec),
+            record: key,
+            woke: false,
+        });
+        return Ok(plan);
+    }
     let mut argv = harness.tui_command(&spec);
     argv.env.insert(0, ("YO_SESSION_KEY".into(), key.0.clone()));
 

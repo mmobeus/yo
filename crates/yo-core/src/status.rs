@@ -71,6 +71,9 @@ pub struct SessionStatus {
     pub no_tab: bool,
     /// Running in a server shared with other sessions.
     pub daemon: bool,
+    /// Its harness runs it in the background (its background id): `runner`
+    /// and `tab` are where it was last taken over.
+    pub background: Option<String>,
     /// How a person deals with it there.
     #[serde(skip)]
     pub daemon_note: Option<String>,
@@ -300,6 +303,8 @@ impl SessionStatus {
             w.push_str(" (no tab)");
         } else if self.daemon {
             w.push_str(" (daemon)");
+        } else if self.background.is_some() && self.pid.is_some() {
+            w.push_str(" (background)");
         }
         w
     }
@@ -468,6 +473,7 @@ fn status(ctx: &Ctx, e: &Entry, live: &[LiveSession], shown: &Shown, now: i64) -
         no_tab: tabless(ctx, r, live, shown).is_some(),
         daemon: daemon_note.is_some(),
         daemon_note,
+        background: r.background().map(str::to_string),
         since,
         pid: match ledger {
             State::Running { pid } => Some(pid),
@@ -540,6 +546,7 @@ mod tests {
             status,
             status_since: since,
             shared: None,
+            background: None,
             context_pct: None,
             focus: Default::default(),
         }

@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub mod agent;
+pub mod background;
 pub mod config;
 pub mod create;
 pub mod down;
@@ -96,7 +97,8 @@ impl Ctx {
 
     /// Gives each record of a harness that reports its own ids, and has
     /// none yet, the id the harness has reported since: oldest records
-    /// first, each id to one record. Best effort: a ledger that can't be
+    /// first, each id to one record. A background session's record gets
+    /// the id of the live session with its background id. Best effort: a ledger that can't be
     /// written stays as it was.
     pub fn learn_ids(&self) {
         let ledger = self.ledger();
@@ -110,10 +112,27 @@ impl Ctx {
             .filter(|e| e.record.id().is_none())
             .collect();
         waiting.sort_by_key(|e| e.record.created_at);
+        let mut live: Option<Vec<LiveSession>> = None;
         for mut e in waiting {
             let Ok(h) = self.harness_of(&e.record) else {
                 continue;
             };
+            // A background session's id is its live session's, found by
+            // its background id.
+            if let Some(bg) = e.record.background() {
+                let live = live.get_or_insert_with(|| self.live());
+                if let Some(l) = live.iter().find(|l| {
+                    l.harness == h.name()
+                        && l.background.as_deref() == Some(bg)
+                        && !taken.contains(&l.id)
+                }) {
+                    e.record.session_id = Some(l.id.clone());
+                    if ledger.write(&mut e).is_ok() {
+                        taken.push(l.id.clone());
+                    }
+                }
+                continue;
+            }
             let (Some(since), Some(codename)) = (e.record.created_at, e.record.codename.clone())
             else {
                 continue;
@@ -154,15 +173,23 @@ impl Ctx {
             .any(|l| l.id == id && l.shared.is_some())
     }
 
-    /// `var`, when it's this session's own: inside a shared server, the
-    /// environment is the server's, so its tab and record are another's.
+    /// `var`, when it's this session's own: inside a shared server or a
+    /// background session, the environment is the server's, so its tab and
+    /// record are another's.
     fn own_env(&self, var: &str) -> Option<String> {
-        self.sys.env_nonempty(var).filter(|_| !self.inside_shared())
+        self.sys.env_nonempty(var).filter(|_| !self.env_foreign())
+    }
+
+    /// Whether yo runs where the environment isn't its session's own: in a
+    /// shared server, or a background session
+    /// ([`harness::Harness::in_background`]).
+    pub fn env_foreign(&self) -> bool {
+        self.harnesses.iter().any(|h| h.in_background(&*self.sys)) || self.inside_shared()
     }
 
     /// The pane yo runs in, as the runner showing it names it (iTerm:
-    /// `ITERM_SESSION_ID`). `None` outside any, or inside a shared server,
-    /// whose environment is another session's. Runners can nest (tmux in
+    /// `ITERM_SESSION_ID`). `None` outside any, or inside a shared server or a
+    /// background session, whose environment is another session's. Runners can nest (tmux in
     /// iTerm sets both variables), so the first kind in
     /// [`runner::RunnerKind::ALL`] that finds one wins: an inner runner is
     /// listed before an outer one.
@@ -173,7 +200,7 @@ impl Ctx {
                 k.own_pane(&*self.sys)
                     .map(|id| runner::OwnPane { runner: k, id })
             })
-            .filter(|_| !self.inside_shared())
+            .filter(|_| !self.env_foreign())
     }
 
     /// The runner a new session launches on: `set`, as the `runner`

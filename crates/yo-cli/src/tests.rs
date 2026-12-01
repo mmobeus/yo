@@ -855,6 +855,46 @@ fn create_with_a_dry_launch() {
 }
 
 #[test]
+fn create_in_the_background_with_a_dry_launch() {
+    let (_t, sys, api) = with_clone();
+    sys.set_env("YO_DRY_LAUNCH", "1");
+    let a = api.display().to_string();
+    let wt = api.with_file_name("api-worktrees").join("feat");
+    sys.answer_ok("git", &["-C", &a, "fetch", "origin", "main"], "");
+    sys.answer_ok(
+        "git",
+        &[
+            "-C",
+            &a,
+            "worktree",
+            "add",
+            "-b",
+            "feat",
+            &wt.to_string_lossy(),
+            "origin/main",
+        ],
+        "",
+    );
+    // --runner=bg is --bg.
+    let out = yo(&sys, &api, &["--runner=bg", "feat"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(out.out.contains(&format!(
+        "==> dry start in the background: [feat] in {}\n        env -u CLAUDECODE ",
+        wt.display()
+    )));
+    assert!(
+        out.out.contains(" claude --permission-mode auto --bg "),
+        "{}",
+        out.out
+    );
+    assert!(!out.out.contains("dry launch:"), "{}", out.out);
+    assert!(out.out.ends_with("==> ready.\n"));
+    // A runner it doesn't know.
+    let err = crate::cli::Cli::from_args(["yo", "--runner=nope", "feat2"]).unwrap_err();
+    assert!(err.to_string().contains("one of tmux, iterm, bg"), "{err}");
+}
+
+#[test]
 fn the_session_hook_updates_its_record_and_never_fails() {
     let (t, sys, api) = with_clone();
     sys.set_env("YO_DRY_LAUNCH", "1");

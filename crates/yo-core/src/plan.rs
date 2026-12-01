@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::end::{Ended, QUIT_WAIT, end_session, exits_within};
-use crate::harness::{Prep, QuitKeys};
+use crate::harness::{Argv, Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
 use crate::runner::{Focused, LaunchSpec, Launched, OwnPane, RunnerKind, Runners, Typed, tty_of};
 use crate::sys::CommandSpec;
@@ -172,6 +172,46 @@ pub enum Action {
         /// Its name to its harness's relay, if it has one
         /// ([`crate::harness::Harness::relay`]): where `message` goes when
         /// yo can't find its tab.
+        relay: Option<String>,
+    },
+    /// Starts a session in the background through its harness
+    /// ([`crate::harness::Harness::background`]): runs `argv` in `dir`,
+    /// which prints the session's background id, then records that id in
+    /// `record`, with its session id once the harness has it. `woke`: a
+    /// stopped one started again, as it was.
+    StartBackground {
+        harness: String,
+        /// yo's name for it, for the progress.
+        label: String,
+        dir: PathBuf,
+        argv: Argv,
+        record: Key,
+        woke: bool,
+    },
+    /// Stops `harness`'s background session (`argv` stops it), keeping
+    /// its conversation. `detached`: yo runs inside it, so the stop is
+    /// left to run once yo has finished.
+    StopBackground {
+        harness: String,
+        label: String,
+        argv: Argv,
+        detached: bool,
+    },
+    /// Takes over `harness`'s background session `bg`: brings forward the
+    /// tab it was taken over in (`launch.record`'s, if a tab there is
+    /// still taking it over), else opens one with `launch`; then types
+    /// `message`. With `background` (only with a message), the message is
+    /// typed into such a tab without bringing it forward, or with none
+    /// open, sent through the relay to `relay` if it's running.
+    TakeOver {
+        harness: String,
+        bg: String,
+        label: String,
+        /// The tab it was last taken over in, in `launch.runner`.
+        tab: Option<String>,
+        launch: LaunchSpec,
+        message: Option<String>,
+        background: bool,
         relay: Option<String>,
     },
     /// `message` sent through `harness`'s relay
@@ -628,6 +668,72 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                                     "end it (kill -HUP {pid}) and yo resume it"
                                 )));
                             }
+                        }
+                    }
+                }
+            }
+            Action::StartBackground {
+                harness,
+                label,
+                dir,
+                argv,
+                record,
+                woke,
+            } => crate::background::start(
+                ctx,
+                runners,
+                &crate::background::Start {
+                    harness,
+                    label,
+                    dir,
+                    argv,
+                    record,
+                    woke: *woke,
+                },
+                out,
+            )?,
+            Action::StopBackground {
+                harness,
+                label,
+                argv,
+                detached,
+            } => crate::background::stop(ctx, runners, harness, label, argv, *detached, out)?,
+            Action::TakeOver {
+                harness,
+                bg,
+                label,
+                tab,
+                launch,
+                message,
+                background,
+                relay,
+            } => {
+                let t = crate::background::TakeOver {
+                    harness,
+                    bg,
+                    label,
+                    tab: tab.as_deref(),
+                    launch,
+                    message: message.as_deref(),
+                    background: *background,
+                };
+                if crate::background::take_over(ctx, runners, &t, out)?
+                    == crate::background::Took::NoTab
+                {
+                    // Asked not to bring anything forward, and there's no
+                    // tab to type into without it: the relay, as another
+                    // session's message.
+                    match (relay, message) {
+                        (Some(to), Some(m)) => {
+                            out.note(&Note::Info(format!(
+                                "{label} is running in the background, with no tab taking it over, so yo relays your message;"
+                            )));
+                            relay_one(ctx, runners, harness, to, m, out)?;
+                        }
+                        _ => {
+                            return Err(Error::Refused(format!(
+                                "{label} runs in the background with no tab taking it over, and yo can't relay to it: your message was not delivered (yo {label} 'text' takes it over and types it)"
+                            )));
                         }
                     }
                 }

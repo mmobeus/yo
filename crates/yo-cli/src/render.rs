@@ -309,8 +309,11 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
             (None, Some(p)) => format!("({p})"),
             (None, None) => "-".into(),
         },
-        // A record naming none is iTerm's.
-        Column::Runner => s.runner.unwrap_or_default().as_str().to_string(),
+        // A record naming none is iTerm's; a background session's is bg.
+        Column::Runner => match &s.background {
+            Some(_) => "bg".to_string(),
+            None => s.runner.unwrap_or_default().as_str().to_string(),
+        },
         Column::Harness => s.harness.clone(),
         Column::Since => ago(s.since),
         Column::Title => dash(&s.title),
@@ -374,6 +377,14 @@ fn legend(s: &mut String, rows: &[SessionStatus]) {
         let _ = writeln!(
             l,
             "(daemon) = in a background server shared with other sessions, which yo leaves alone:\n{how}"
+        );
+    }
+    if rows
+        .iter()
+        .any(|r| r.background.is_some() && r.pid.is_some())
+    {
+        l.push_str(
+            "(background) = run by its harness with no tab of its own (yo --bg): yo <name> takes it over in a tab\n",
         );
     }
     if rows.iter().any(|r| r.no_tab) {
@@ -532,6 +543,59 @@ fn action(a: &Action) -> String {
         Action::Relay { to, message, .. } => {
             format!("relay to {to}, as another session's message: {message}")
         }
+        Action::StartBackground {
+            label,
+            dir,
+            argv,
+            woke,
+            ..
+        } => format!(
+            "{} [{label}] in the background in {}\n      {}",
+            if *woke { "start again" } else { "start" },
+            dir.display(),
+            argv.line()
+        ),
+        Action::StopBackground {
+            harness,
+            argv,
+            detached,
+            ..
+        } => format!(
+            "stop its {harness} background session{}\n      {}",
+            if *detached { ", once yo is done" } else { "" },
+            argv.line()
+        ),
+        Action::TakeOver {
+            tab,
+            launch,
+            message,
+            background,
+            relay,
+            ..
+        } => {
+            let typed = message
+                .as_deref()
+                .map(|m| format!(", then type: {m}"))
+                .unwrap_or_default();
+            let tab = tab
+                .as_deref()
+                .map(|t| format!("bring forward the tab taking it over ({t}) if it still is, "))
+                .unwrap_or_default();
+            if *background {
+                format!(
+                    "{}type into the tab taking it over, without bringing it forward: {}{}",
+                    tab,
+                    message.as_deref().unwrap_or_default(),
+                    relayed(relay.as_deref()),
+                )
+            } else {
+                format!(
+                    "{tab}else open [{}] taking it over{typed}\n      {}",
+                    launch.title,
+                    launch.argv.line()
+                )
+            }
+        }
         Action::Launch(l) => format!(
             "open [{}] in {}{}\n      {}",
             l.title,
@@ -650,6 +714,9 @@ impl Report for Progress<'_> {
                 keys.line
             ),
             Action::Launch(_)
+            | Action::StartBackground { .. }
+            | Action::StopBackground { .. }
+            | Action::TakeOver { .. }
             | Action::Focus { .. }
             | Action::Relay { .. }
             | Action::DropRecord(_)

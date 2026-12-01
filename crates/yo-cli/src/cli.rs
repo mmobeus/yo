@@ -229,9 +229,13 @@ pub struct Up {
     /// The coding agent to run it on: claude, codex.
     #[arg(long, value_name = "H", value_parser = agent_name)]
     pub harness: Option<String>,
-    /// Where it runs: iterm, tmux.
-    #[arg(long, value_name = "R", value_parser = runner_kind)]
-    pub runner: Option<yo_core::runner::RunnerKind>,
+    /// Where it runs: iterm, tmux, or bg (in the background).
+    #[arg(long, value_name = "R", value_parser = runner_arg)]
+    pub runner: Option<RunnerArg>,
+    /// Run it in the background (Claude's `claude --bg`), with no tab:
+    /// `yo NAME` takes it over in one. Short for --runner=bg.
+    #[arg(long)]
+    pub bg: bool,
     /// With a message for a running session: type it into its tab without
     /// bringing the tab forward.
     #[arg(long)]
@@ -436,14 +440,43 @@ fn model(v: &str) -> Result<String, String> {
     }
 }
 
-fn runner_kind(v: &str) -> Result<yo_core::runner::RunnerKind, String> {
-    yo_core::runner::RunnerKind::parse(v).ok_or_else(|| {
-        let all: Vec<&str> = yo_core::runner::RunnerKind::ALL
-            .iter()
-            .map(|k| k.as_str())
-            .collect();
-        format!("one of {}", all.join(", "))
-    })
+/// `--runner`: a runner, or `bg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunnerArg {
+    Tab(yo_core::runner::RunnerKind),
+    /// In the background, through the harness's own background mode.
+    Background,
+}
+
+impl Up {
+    /// The runner `--runner` names, if it names one.
+    pub fn runner_kind(&self) -> Option<yo_core::runner::RunnerKind> {
+        match self.runner {
+            Some(RunnerArg::Tab(k)) => Some(k),
+            _ => None,
+        }
+    }
+
+    /// `--bg`, or `--runner=bg`.
+    pub fn background(&self) -> bool {
+        self.bg || self.runner == Some(RunnerArg::Background)
+    }
+}
+
+fn runner_arg(v: &str) -> Result<RunnerArg, String> {
+    if v == "bg" {
+        return Ok(RunnerArg::Background);
+    }
+    yo_core::runner::RunnerKind::parse(v)
+        .map(RunnerArg::Tab)
+        .ok_or_else(|| {
+            let all: Vec<&str> = yo_core::runner::RunnerKind::ALL
+                .iter()
+                .map(|k| k.as_str())
+                .chain(["bg"])
+                .collect();
+            format!("one of {}", all.join(", "))
+        })
 }
 
 fn via(v: &str) -> Result<yo_core::reach::Via, String> {

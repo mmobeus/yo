@@ -341,10 +341,11 @@ impl<'a> Runners<'a> {
 }
 
 /// A runner for tests that says what it was asked, opens tabs as `@7`,
-/// finds every session, and runs yo in tab `@3`.
+/// finds every session, runs yo in tab `@3`, and shows the tabs it's
+/// given (none: it can't say).
 #[cfg(test)]
 #[derive(Default)]
-pub struct Recorder(pub std::sync::Mutex<Vec<String>>);
+pub struct Recorder(pub std::sync::Mutex<Vec<String>>, pub Option<Tabs>);
 
 #[cfg(test)]
 impl Recorder {
@@ -394,6 +395,9 @@ impl Runner for Recorder {
     }
     fn own_tab(&self, _: &dyn Sys, _: &str) -> Option<String> {
         Some("@3".into())
+    }
+    fn tabs(&self, _: &dyn Sys) -> Option<Tabs> {
+        self.1.clone()
     }
 }
 

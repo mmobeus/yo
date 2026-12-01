@@ -288,7 +288,7 @@ pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) ->
     let top = git::git(sys, cwd, &["rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
         .unwrap_or_else(|| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()));
-    let key = sys.env_nonempty("YO_SESSION_KEY");
+    let key = ctx.own_key_env();
     let id = ctx.own_session();
     if !ctx
         .ledger()

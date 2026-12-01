@@ -414,6 +414,7 @@ fn draws_the_new_sessions_form() {
             field: Field::Input,
             place: 1,
             harness: 2,
+            background: true,
             title: "A title".into(),
             input: "issue_5".into(),
             ..Form::default()
@@ -421,11 +422,12 @@ fn draws_the_new_sessions_form() {
     };
     let s = screen(&app, 70, 14);
     assert_eq!(
-        s[1..8],
+        s[1..9],
         [
             "┌ new session ───────────────────────────────────────────────────────┐",
             "│  repo/profile  repo api                                            │",
             "│  harness       codex                                               │",
+            "│  runs in       the background (yo --bg)                            │",
             "│  model                                                             │",
             "│  title         A title                                             │",
             "│> name or URL   issue_5▏                                            │",

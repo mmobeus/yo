@@ -210,6 +210,39 @@ fn end_and_close(ctx: &Ctx, runners: &Runners<'_>, rec: Option<&Record>, plan: &
     } else {
         here == Some(true)
     };
+    // A background session is stopped through its harness, wherever yo
+    // runs: it has no tab of its own, and its worktree is going. From
+    // inside it, the stop ends yo too, so it comes last, detached, after
+    // the tab taking it over (if one still is) is closed.
+    if let Some(l) = &live
+        && l.background.is_some()
+    {
+        let label = rec
+            .and_then(|r| r.name.clone())
+            .unwrap_or_else(|| l.id.clone());
+        let stop = stop_background(ctx, rec, l, &label, in_it);
+        if in_it {
+            if let Some(r) = rec
+                && let OtherTab::Close(t) = confirm_tab(
+                    ctx,
+                    r.runner(),
+                    runners.get(r.runner()).tabs(&*ctx.sys).as_ref(),
+                    r,
+                    Some(l),
+                )
+            {
+                plan.actions.push(Action::CloseTab {
+                    runner: r.runner(),
+                    tab: t,
+                });
+            }
+            plan.actions.extend(stop);
+            return;
+        }
+        plan.actions.extend(stop);
+        plan.actions.push(Action::CloseOwnTab { pane, tab: None });
+        return;
+    }
     // A shared server is never ended; from inside it, nothing says which
     // tab is the session's, so none is closed.
     if let Some(l) = &live
@@ -459,12 +492,16 @@ fn plan_named(
         plan.notes.push(Note::Warn(left_shared(harness, how)));
     }
     if let Some(l) = live.filter(|l| l.shared.is_none()) {
-        plan.actions.push(Action::EndSession {
-            harness: l.harness,
-            id: l.id,
-            pid: l.pid,
-            after_close: None,
-        });
+        plan.actions
+            .push(match stop_background(ctx, Some(rec), &l, &name, false) {
+                Some(stop) => stop,
+                None => Action::EndSession {
+                    harness: l.harness,
+                    id: l.id,
+                    pid: l.pid,
+                    after_close: None,
+                },
+            });
     }
     // Only a yo worktree whose checkout is still the recorded directory is
     // removed; anything else on disk is left as it is.
@@ -500,6 +537,33 @@ fn plan_named(
         },
         plan,
     ))
+}
+
+/// How to stop `l`, if its harness runs it in the background: through the
+/// harness (`claude stop`), not a signal, which its supervisor would answer
+/// by starting it again. `rec`: its record, for the command it runs on.
+fn stop_background(
+    ctx: &Ctx,
+    rec: Option<&Record>,
+    l: &LiveSession,
+    label: &str,
+    detached: bool,
+) -> Option<Action> {
+    let bg = l.background.as_deref()?;
+    let h = ctx.harness(&l.harness).ok()?;
+    let b = h.background()?;
+    let repo = rec
+        .and_then(|r| r.repo.as_deref())
+        .and_then(|k| ctx.registry.repo(k));
+    let picked = rec
+        .and_then(|r| r.profile.as_deref())
+        .filter(|p| ctx.registry.profile(p).is_some());
+    Some(Action::StopBackground {
+        harness: l.harness.clone(),
+        label: label.to_string(),
+        argv: b.stop(&h.command(&ctx.registry, repo, picked), bg),
+        detached,
+    })
 }
 
 /// How to quit `live`, which may be working, the way a person would
@@ -615,6 +679,19 @@ fn confirm_tab(
     let Some(shown) = shown else {
         return OtherTab::CantTell;
     };
+    // A background session's tab is one taking it over, and its own only
+    // while it still is.
+    if let Some(bg) = live.and_then(|l| l.background.as_deref())
+        && let Some(b) = live
+            .and_then(|l| ctx.harness(&l.harness).ok())
+            .and_then(|h| h.background())
+    {
+        return match crate::background::takeover_tty(ctx, b, shown, tab, bg) {
+            Some(_) => OtherTab::Close(tab.to_string()),
+            None if shown.tabs.iter().any(|t| t == tab) => OtherTab::Unconfirmed(tab.to_string()),
+            None => OtherTab::NotOpen,
+        };
+    }
     let tty = live.and_then(|l| tty_of(&*ctx.sys, l.pid));
     let sought = Sought {
         tab,
@@ -838,6 +915,18 @@ pub fn describe(o: &Other, plan: &Plan) -> Vec<String> {
         l.push(format!(
             "  quit its {harness} session (pid {pid}) with {line}, typed into its tab ({how})"
         ));
+    } else if let Some(harness) = plan.actions.iter().find_map(|a| match a {
+        Action::StopBackground { harness, .. } => Some(harness),
+        _ => None,
+    }) {
+        let how = match o.activity {
+            Activity::Idle => "idle",
+            Activity::Busy => "STILL WORKING",
+            _ => "running; yo can't tell whether it's still working",
+        };
+        l.push(format!(
+            "  stop its {harness} background session ({how}), keeping its conversation"
+        ));
     } else if let Some((harness, pid)) = plan.actions.iter().find_map(|a| match a {
         Action::EndSession { harness, pid, .. } => Some((harness, pid)),
         _ => None,
@@ -854,8 +943,13 @@ pub fn describe(o: &Other, plan: &Plan) -> Vec<String> {
     } else if o.activity == Activity::Unknown && !o.shared {
         l.push("  (it may still be running: no session id recorded yet, so yo can't tell)".into());
     }
+    let bg = plan
+        .actions
+        .iter()
+        .any(|a| matches!(a, Action::StopBackground { .. }));
     l.push(match &o.tab {
         OtherTab::Close(t) => format!("  close its {} tab ({t})", o.runner.name()),
+        OtherTab::NoneRecorded if bg => "  (no tab takes it over: none to close)".into(),
         OtherTab::NoneRecorded => "  (no tab recorded for it: none to close)".into(),
         OtherTab::NotOpen => "  (its tab is already closed)".into(),
         OtherTab::Unconfirmed(t) => format!(

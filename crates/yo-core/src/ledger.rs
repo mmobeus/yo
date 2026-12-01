@@ -77,6 +77,11 @@ pub struct Record {
     /// so yo can tell a session with a tab from one whose tab is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,
+    /// Its harness's background id (Claude's job id), for a session its
+    /// harness runs in the background: what takes it over and stops it.
+    /// `runner` and `tab` are then the tab it was last taken over in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
     /// Unix seconds, as bash writes them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<i64>,
@@ -120,6 +125,14 @@ impl Record {
         self.session_id
             .as_deref()
             .filter(|s| crate::harness::valid_session_id(s))
+    }
+
+    /// Its background id, for a session its harness runs in the
+    /// background, if it's one yo can pass on.
+    pub fn background(&self) -> Option<&str> {
+        self.background
+            .as_deref()
+            .filter(|b| crate::harness::valid_background_id(b))
     }
 }
 
@@ -316,6 +329,21 @@ impl Ledger {
         Ok(true)
     }
 
+    /// Records a background session's ids: `bg`, its harness's background
+    /// id, and `id`, its session id, once yo has it. `false`: no such
+    /// record.
+    pub fn set_background(&self, key: &Key, bg: &str, id: Option<&str>) -> Result<bool> {
+        let Some(mut e) = self.all().into_iter().find(|e| &e.key == key) else {
+            return Ok(false);
+        };
+        e.record.background = Some(bg.to_string());
+        if let Some(id) = id {
+            e.record.session_id = Some(id.to_string());
+        }
+        self.write(&mut e)?;
+        Ok(true)
+    }
+
     /// Removes a record. `false` when there was none.
     pub fn drop(&self, key: &Key) -> Result<bool> {
         let f = self.dir().join(format!("{}.json", key.0));
@@ -348,7 +376,7 @@ impl Ledger {
         if !crate::harness::valid_session_id(id) {
             return;
         }
-        let key = self.sys.env_nonempty("YO_SESSION_KEY");
+        let key = crate::harness::session_key(&*self.sys);
         for mut e in self.all() {
             match &key {
                 Some(k) if e.key.0 != *k => continue,
@@ -435,6 +463,9 @@ impl Ledger {
                     e.record.session_id = Some(l.id.clone());
                     // The id is only the session's own harness's (#81).
                     e.record.harness = Some(l.harness.clone());
+                    // And so is its background id, if it runs in the
+                    // background: one in a tab now has none.
+                    e.record.background = l.background.clone();
                     e.record.ended_at = None;
                     self.write(&mut e)?;
                     recs.insert(e.key, e.record);
@@ -682,6 +713,7 @@ mod tests {
             status: None,
             status_since: None,
             shared: None,
+            background: None,
             context_pct: None,
             focus: Default::default(),
         }
@@ -845,6 +877,35 @@ mod tests {
         // Matched by key, a deliberate end with another id leaves it alone.
         t.ledger.hook(&end("zzz", Path::new("/nowhere"), true));
         assert_eq!(t.get("other").ended_at, None);
+    }
+
+    #[test]
+    fn a_background_session_s_hook_ignores_the_key_it_inherited() {
+        let t = setup();
+        let wt = t.worktree("feat");
+        t.put(
+            "feat",
+            Record {
+                worktree: wt.clone(),
+                background: Some("8c7538c7".into()),
+                ..Record::default()
+            },
+        );
+        t.put(
+            "tab",
+            Record {
+                worktree: "/elsewhere".into(),
+                session_id: Some("t".into()),
+                ..Record::default()
+            },
+        );
+        // Its supervisor was started from tab's session, and handed on its
+        // key: the session's own record is found by its directory.
+        t.sys.set_env("YO_SESSION_KEY", "tab");
+        t.sys.set_env("CLAUDE_JOB_DIR", "/h/.claude/jobs/8c7538c7");
+        t.ledger.hook(&start("8c7538c7-1", &wt));
+        assert_eq!(t.get("feat").session_id.as_deref(), Some("8c7538c7-1"));
+        assert_eq!(t.get("tab").session_id.as_deref(), Some("t"));
     }
 
     #[test]

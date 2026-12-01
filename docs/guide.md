@@ -194,6 +194,29 @@ To run one session on a different model without changing your default:
 yo --model=sonnet my-fix
 ```
 
+### In the background
+
+A session doesn't need a tab. `--bg` starts one with Claude Code's own
+background mode (`claude --bg`), and gets on with its brief with no tab
+open:
+
+```sh
+yo --bg flaky-retry 'find out why the retry test is flaky'
+yo sessions                      # working (background), needs you (background), ...
+yo flaky-retry                   # take it over: a tab running claude attach
+yo flaky-retry 'and the other one?'   # take it over and type that in
+yo down flaky-retry              # stop it (claude stop) and remove its worktree
+```
+
+Taking it over opens Claude's own TUI on the live session, and closing that
+tab leaves it running; `yo flaky-retry` again brings back a tab that's still
+taking it over. A permission prompt shows as `needs you` in `yo sessions`,
+and is answered by taking it over. `--no-focus` types into a tab that's
+taking it over, and with none, sends through the relay, as another session's
+message. `yo resume` starts a stopped one again in the background. Only
+Claude sessions can run in the background for now; the
+[reference](reference.md#background-sessions) has the details.
+
 ### Codex
 
 Sessions run on Claude Code unless you pick another coding agent. To run one on

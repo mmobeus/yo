@@ -381,6 +381,7 @@ impl Api for Local {
             harness: given(&s.harness),
             model: given(&s.model),
             title: given(&s.title),
+            background: s.background,
             args: vec![input.clone(), s.brief.clone()],
             ..CreateRequest::default()
         };
@@ -439,7 +440,10 @@ fn session(s: &SessionStatus) -> Session {
         repo: s.repo.clone(),
         profile: s.profile.clone(),
         harness: s.harness.clone(),
-        runner: s.runner.unwrap_or_default().as_str().to_string(),
+        runner: match &s.background {
+            Some(_) => "bg".to_string(),
+            None => s.runner.unwrap_or_default().as_str().to_string(),
+        },
         branch: s.branch.clone(),
         pr: s.pr.as_ref().map(|p| Pr {
             number: p.number,

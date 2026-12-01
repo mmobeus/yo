@@ -242,7 +242,7 @@ fn ends_its_launch(sys: &Arc<dyn Sys>, paths: &Paths, h: &dyn Harness, ev: &Hook
     let HookEvent::End { id, .. } = ev else {
         return true;
     };
-    let Some(key) = sys.env_nonempty("YO_SESSION_KEY") else {
+    let Some(key) = harness::session_key(&**sys) else {
         return true;
     };
     let all = Ledger::new(sys.clone(), paths.clone()).all();
@@ -295,7 +295,7 @@ fn yo_record(
     session: &str,
 ) -> Option<crate::ledger::Record> {
     let all = Ledger::new(sys.clone(), paths.clone()).all();
-    let Some(key) = sys.env_nonempty("YO_SESSION_KEY") else {
+    let Some(key) = harness::session_key(&**sys) else {
         return all
             .into_iter()
             .find(|e| e.record.id() == Some(session))
@@ -371,7 +371,7 @@ fn record(
             machine,
             harness: Some(harness.to_string()),
             session: Some(session),
-            key: sys.env_nonempty("YO_SESSION_KEY"),
+            key: harness::session_key(sys),
             kind: kind.tidied(settings.text),
         })
     });

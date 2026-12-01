@@ -200,6 +200,7 @@ impl Harness for Codex {
                 status: None,
                 status_since: None,
                 shared: is_daemon(sys, *pid).then(|| IN_DAEMON.to_string()),
+                background: None,
                 context_pct: None,
                 focus: LiveFocus::default(),
             });
