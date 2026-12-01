@@ -138,13 +138,21 @@ fn focus_brings_a_running_session_forward_and_refuses_a_stopped_one() {
 #[test]
 fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one_with_it() {
     let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+    // At its permission prompt, unseen Enter could answer it: refused.
+    assert_eq!(
+        local.send("a", "go on").unwrap_err().0,
+        "a is waiting on you (permission prompt), so yo didn't type your message: \
+         unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
+    );
+    idle(&t);
     let done = local.send("a", "go on").unwrap();
     assert_eq!(
         done.notes,
         ["dry type: /dev/ttys003, without bringing it forward: go on"]
     );
     // The same for Codex: typed, not `codex queue`d.
-    let (_c, mut codex) = self::local(&[("a", "api", "codex")]);
+    let (c, mut codex) = self::local(&[("a", "api", "codex")]);
+    idle(&c);
     assert_eq!(
         codex.send("a", "go on").unwrap().notes,
         ["dry type: /dev/ttys003, without bringing it forward: go on"]
@@ -157,6 +165,15 @@ fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one
         local.send("nope", "hi").unwrap_err().0,
         "no session 'nope' in the ledger"
     );
+}
+
+/// Session `a`, done with its turn rather than at its prompt.
+fn idle(t: &TempDir) {
+    let f = t.path().join(".claude/sessions/41.json");
+    let live = serde_json::json!({
+        "pid": 41, "sessionId": "s-a", "cwd": t.path().join("a"), "status": "idle",
+    });
+    fs::write(f, live.to_string()).unwrap();
 }
 
 #[test]

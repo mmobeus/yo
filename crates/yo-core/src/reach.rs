@@ -7,7 +7,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::harness::{LiveSession, PrepareAsk, SessionSpec};
+use crate::events::EventLog;
+use crate::harness::{LiveSession, LiveStatus, PrepareAsk, SessionSpec};
 use crate::ledger::{Entry, Record, State, state_of};
 use crate::place::{self, PlaceTo};
 use crate::plan::{Action, Note, Plan};
@@ -42,6 +43,12 @@ pub struct Typing<'a> {
 /// or only the message typed if `typing` says so. `harness` (its name) says
 /// how else to reach it, if its tab can't be found; one yo doesn't know
 /// offers no other way.
+///
+/// A message typed in the background ends with Enter that nobody sees, so
+/// it's planned against what the session is doing ([`waits`]): refused if
+/// it's waiting on a person (Enter could answer a permission prompt), and
+/// typed with its tab brought forward, as a focused send is, if yo can't
+/// tell.
 pub fn plan_focus(
     ctx: &Ctx,
     harness: &str,
@@ -50,21 +57,21 @@ pub fn plan_focus(
     label: &str,
     rc: Option<&str>,
     typing: Typing<'_>,
-) -> Plan {
+) -> Result<Plan> {
     let message = typing.message.filter(|m| !m.is_empty());
+    let live = ctx.live();
     // A session in a shared server has no tab of its own to find.
-    if let Some(how) = ctx
-        .live()
-        .into_iter()
+    if let Some(how) = live
+        .iter()
         .find(|l| l.pid == pid && l.shared.is_some())
-        .and_then(|l| l.shared)
+        .and_then(|l| l.shared.clone())
     {
         let lost = if message.is_some() {
             " (your message was not delivered)"
         } else {
             ""
         };
-        return Plan {
+        return Ok(Plan {
             notes: vec![
                 Note::Info(format!(
                     "{label} is running in a background server shared with other sessions, which yo can't reach{lost};"
@@ -72,8 +79,27 @@ pub fn plan_focus(
                 Note::Detail(how),
             ],
             actions: Vec::new(),
-        };
+        });
     }
+    let mut notes = Vec::new();
+    let background = typing.background
+        && message.is_some()
+        && match waits(ctx, harness, live.iter().find(|l| l.pid == pid)) {
+            Waits::No => true,
+            Waits::Yes(why) => {
+                let on = why.map_or_else(String::new, |w| format!(" ({w})"));
+                return Err(Error::Refused(format!(
+                    "{label} is waiting on you{on}, so yo didn't type your message: \
+                     unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
+                )));
+            }
+            Waits::Unknown => {
+                notes.push(Note::Info(format!(
+                    "yo can't tell whether {label} is waiting on a prompt, so it types your message with its tab brought forward"
+                )));
+                false
+            }
+        };
     let reach = ctx.harness(harness).ok().and_then(|h| h.reach_hint(rc));
     let tty = ctx.sys.procs().tty(pid).map(|t| {
         if t.starts_with("/dev/") {
@@ -82,8 +108,8 @@ pub fn plan_focus(
             format!("/dev/{t}")
         }
     });
-    Plan {
-        notes: Vec::new(),
+    Ok(Plan {
+        notes,
         actions: vec![Action::Focus {
             pid,
             tty,
@@ -91,8 +117,47 @@ pub fn plan_focus(
             label: label.to_string(),
             reach,
             message: message.map(str::to_string),
-            background: typing.background && message.is_some(),
+            background,
         }],
+    })
+}
+
+/// Whether a running session waits on a person, as far as yo can tell.
+#[derive(Debug, PartialEq)]
+enum Waits {
+    /// It does, on what if it says.
+    Yes(Option<String>),
+    No,
+    /// yo can't tell: its harness says nothing yo knows, or says it's
+    /// working but can't say when it stops at a prompt.
+    Unknown,
+}
+
+/// What `l`, a session of `harness` running, waits on. Idle is never at a
+/// prompt (a prompt comes within a turn). Working is known for a harness
+/// that says when it waits ([`crate::harness::Capabilities::says_waiting`]),
+/// or for one whose hook logs a prompt (Codex's `PermissionRequest`), when
+/// yo's hooks are in its hooks file and approved, as [`crate::status`]
+/// reads it.
+fn waits(ctx: &Ctx, harness: &str, l: Option<&LiveSession>) -> Waits {
+    let (Some(l), Ok(h)) = (l, ctx.harness(harness)) else {
+        return Waits::Unknown;
+    };
+    match &l.status {
+        Some(LiveStatus::Waiting(why)) => Waits::Yes(why.clone()),
+        Some(LiveStatus::Idle) => Waits::No,
+        Some(LiveStatus::Working) if h.capabilities().says_waiting => Waits::No,
+        Some(LiveStatus::Working)
+            if h.global_hook(&*ctx.sys)
+                .is_some_and(|g| g.current && g.approved) =>
+        {
+            let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&[(&l.harness, &l.id)]);
+            match crate::status::asked(&needs, l) {
+                Some((_, why)) => Waits::Yes(why),
+                None => Waits::No,
+            }
+        }
+        _ => Waits::Unknown,
     }
 }
 
@@ -100,7 +165,7 @@ pub fn plan_focus(
 /// else resumed. `label` is what the progress calls it.
 pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) -> Result<Plan> {
     match st {
-        State::Running { pid } => Ok(plan_focus(
+        State::Running { pid } => plan_focus(
             ctx,
             e.record
                 .harness
@@ -114,7 +179,7 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
                 message: o.message.as_deref(),
                 background: o.background,
             },
-        )),
+        ),
         _ => plan_resume(ctx, e, o),
     }
 }
@@ -638,7 +703,7 @@ mod tests {
     fn a_background_message_is_typed_without_focusing() {
         let t = TempDir::new().unwrap();
         let (c, sys) = ctx(&t);
-        sys.add_process(42, "claude", Some("ttys003"));
+        claude(&t, &sys, 42, Some("ttys003"), r#""idle""#);
         let bg = |message: Option<&str>| ResumeOpts {
             message: message.map(str::to_string),
             background: true,
@@ -696,7 +761,8 @@ mod tests {
         // Its terminal isn't shown (the tab shows the workgroup's CLI):
         // the tab isn't brought forward, and the message didn't go.
         let t = TempDir::new().unwrap();
-        let (c, _) = ctx(&t);
+        let (c, sys) = ctx(&t);
+        claude(&t, &sys, 43, None, r#""idle""#);
         let mut e = entry(&t);
         e.record.tab = Some("pty-W/40".into());
         let p = plan_reach(
@@ -722,6 +788,163 @@ mod tests {
             "{:?}",
             said.0
         );
+    }
+
+    /// A Claude session running as `pid` on terminal `tty`, its session
+    /// file's `status` (JSON) as given.
+    fn claude(t: &TempDir, sys: &FakeSys, pid: u32, tty: Option<&str>, status: &str) {
+        let dir = t.path().join(".claude/sessions");
+        fs::create_dir_all(&dir).unwrap();
+        let cwd = t.path().join("src/api-worktrees/feat");
+        fs::write(
+            dir.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid": {pid}, "sessionId": "{ID}", "cwd": "{}", "status": {status}}}"#,
+                cwd.display()
+            ),
+        )
+        .unwrap();
+        sys.add_process(pid, "claude", tty);
+    }
+
+    fn bg(c: &Ctx, e: &Entry, pid: u32) -> Result<Plan> {
+        plan_reach(
+            c,
+            e,
+            State::Running { pid },
+            "feat",
+            &ResumeOpts {
+                message: Some("hi".into()),
+                background: true,
+                ..ResumeOpts::default()
+            },
+        )
+    }
+
+    fn typed_in_background(p: &Plan) -> bool {
+        match &p.actions[..] {
+            [Action::Focus { background, .. }] => *background,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_background_message_is_refused_while_the_session_needs_you() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        claude(
+            &t,
+            &sys,
+            42,
+            Some("ttys003"),
+            r#""waiting", "waitingFor": "permission prompt""#,
+        );
+        match bg(&c, &entry(&t), 42) {
+            Err(Error::Refused(m)) => assert!(
+                m.starts_with("feat is waiting on you (permission prompt), so yo didn't type"),
+                "{m}"
+            ),
+            other => panic!("{other:?}"),
+        }
+        // Focused, the person sees the prompt: as ever.
+        let p = plan_reach(
+            &c,
+            &entry(&t),
+            State::Running { pid: 42 },
+            "feat",
+            &ResumeOpts {
+                message: Some("hi".into()),
+                ..ResumeOpts::default()
+            },
+        )
+        .unwrap();
+        assert!(!typed_in_background(&p));
+        // Working, it says so when it stops: typed in the background.
+        claude(&t, &sys, 42, Some("ttys003"), r#""busy""#);
+        assert!(typed_in_background(&bg(&c, &entry(&t), 42).unwrap()));
+    }
+
+    #[test]
+    fn a_background_message_brings_the_tab_forward_when_yo_cant_tell() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        // A status yo doesn't know.
+        claude(&t, &sys, 42, Some("ttys003"), r#""thinking-hard""#);
+        let p = bg(&c, &entry(&t), 42).unwrap();
+        assert!(!typed_in_background(&p));
+        let mut said = Said::default();
+        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        assert_eq!(
+            said.0[0],
+            "yo can't tell whether feat is waiting on a prompt, so it types your message with its tab brought forward"
+        );
+    }
+
+    #[test]
+    fn a_working_codex_session_is_known_only_through_yos_approved_hooks() {
+        use crate::events::{Event, EventKind};
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        let cwd = t.path().join("src/api-worktrees/feat");
+        // Its rollout says a turn started: working.
+        fake.rollout(
+            "2026/11/27",
+            ID,
+            &cwd,
+            "2026-11-27T03:53:30.908Z",
+            "cli",
+            "Plucky Gary",
+        );
+        fake.running(&[(ID, 40, &cwd)]);
+        let mut e = entry(&t);
+        e.record.harness = Some("codex".into());
+        let live = c.live();
+        assert_eq!(live[0].status, Some(LiveStatus::Working), "{live:?}");
+
+        // Without yo's hooks, a prompt goes unlogged: can't tell.
+        assert!(!typed_in_background(&bg(&c, &e, 40).unwrap()));
+
+        // With them, approved: no prompt logged, so typed in the background.
+        let codex = t.path().join(".codex");
+        let hook = c.harness("codex").unwrap().global_hook(&*c.sys).unwrap();
+        fs::write(&hook.path, hook.with.unwrap()).unwrap();
+        // Installed, not approved yet: Codex runs none of them.
+        assert!(!typed_in_background(&bg(&c, &e, 40).unwrap()));
+        let file = hook.path;
+        let approvals: String = ["session_end", "permission_request"]
+            .iter()
+            .map(|key| {
+                format!(
+                    "[hooks.state.\"{}:{key}:0:0\"]\ntrusted_hash = \"x\"\n",
+                    file.display()
+                )
+            })
+            .collect();
+        fs::write(codex.join("config.toml"), approvals).unwrap();
+        assert!(typed_in_background(&bg(&c, &e, 40).unwrap()));
+
+        // Its hook logged a prompt after it last wrote: refused.
+        EventLog::new(&*c.sys, &c.paths)
+            .append(&Event {
+                v: 1,
+                ts: live[0].updated_at + 1,
+                machine: crate::machine::MachineId("m".into()),
+                harness: Some("codex".into()),
+                session: Some(ID.into()),
+                key: None,
+                kind: EventKind::NeedsInput {
+                    why: "permission_prompt".into(),
+                },
+            })
+            .unwrap();
+        match bg(&c, &e, 40) {
+            Err(Error::Refused(m)) => assert!(
+                m.starts_with("feat is waiting on you (permission prompt)"),
+                "{m}"
+            ),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// Types into any terminal; focusing fails the test.

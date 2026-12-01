@@ -316,7 +316,7 @@ fn up(
         Resolved::Live(l) => {
             let name = &up.args[0];
             (
-                plan_focus(&ctx, &l.harness, l.pid, None, name, None, typing),
+                plan_focus(&ctx, &l.harness, l.pid, None, name, None, typing)?,
                 false,
             )
         }
@@ -353,7 +353,7 @@ fn up(
                         &format!("{name}'s home"),
                         None,
                         typing,
-                    ),
+                    )?,
                     false,
                 ),
                 HomeTarget::Ledger(e, st) => {

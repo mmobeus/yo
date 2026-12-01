@@ -240,7 +240,10 @@ Usage:
                        and Codex; it needs a message, and never starts a
                        session, an agent's or NAME-home's included (it says
                        how to start one instead). A stopped one is still
-                       resumed in a tab.
+                       resumed in a tab. One that needs you (a permission
+                       prompt) is refused, since Enter typed unseen could
+                       answer it; one yo can't tell about has its tab
+                       brought forward.
                        A repo or profile NAME keeps its own meaning (`yo
                        <repo>`), any flag but --dry-run and --no-focus skips
                        1-4 (`yo --repo=R NAME`), and

@@ -142,7 +142,7 @@ it's typed in, which it takes over until you quit, and needs one.
 | --- | --- |
 | ↑ ↓, `j` `k` | move |
 | Enter | bring the selected session's tab to the front, as `yo NAME` does a running one. One that isn't running is left alone, with a line saying `yo resume` reopens it |
-| `m` | type a one-line message, and Enter sends it as `yo NAME --no-focus 'message'` does: typed into a running session's tab, which stays where it is, so you stay in the TUI (Enter then goes to it), or a stopped session is resumed with it as its next prompt. The footer says which. The same for Claude and Codex. Esc cancels |
+| `m` | type a one-line message, and Enter sends it as `yo NAME --no-focus 'message'` does: typed into a running session's tab, which stays where it is, so you stay in the TUI (Enter then goes to it), or a stopped session is resumed with it as its next prompt; a session that needs you is refused, and one yo can't tell about has its tab brought forward (see [`yo NAME`](#yo-name)). The footer says which. The same for Claude and Codex. Esc cancels |
 | `u` | resume a session that isn't running, as `yo resume NAME` does, refusing what that refuses (one still running, with its tab or without, or whose directory is gone) |
 | `d` | tear the selected session down: a pane shows what `yo down NAME --dry-run` says, and `y` does it. It's planned as `yo down NAME --yes` is (the `y` is your yes), so a session still working, one yo can't tell is idle and can't quit, and uncommitted work are refused, with the reason in the footer. To lose uncommitted work, use `yo down NAME --discard` in a shell |
 | `D` | tear down the sessions the selected one started, as `yo down --children` does from inside it: those that may still be working, or have uncommitted work, are skipped and listed. `y` tears down only those the pane listed, so one skipped then, or started since, is left |
@@ -344,6 +344,16 @@ no session, an agent whose home has none, or a `NAME-home` repo with none.
 It says how to start one instead. Only the session's own terminal will do: if its tab is showing the
 workgroup's CLI, or it has no tab, the message isn't delivered, and yo says
 so. A stopped session is resumed in a tab, as without it.
+
+Typed unseen, the message's Enter could answer a prompt nobody saw, so
+`--no-focus` (and `yo tui`'s `m`) first checks what the session is doing.
+One that needs you (`needs you` in `yo sessions`: Claude's session file
+says it's waiting, or a Codex session's `PermissionRequest` hook logged a
+prompt since it last moved on) is refused, saying why, and nothing is
+typed. One yo can't tell about gets the message with its tab brought
+forward, as without the flag, and yo says why: a status it doesn't know, or
+a working Codex session without yo's hooks in `~/.codex/hooks.json`,
+current and approved (`yo setup` adds them).
 
 ### Reopening in the same tab
 
