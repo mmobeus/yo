@@ -1376,10 +1376,11 @@ This replaces the phase list in #9. Each phase is useful on its own.
    is refused, saying why, since Enter could approve a tool call nobody
    saw. One whose state yo can't tell (a status it doesn't know; Codex
    working, with no prompt logged, when yo's hooks aren't current and
-   approved, so a prompt would go unlogged, or yo can't read its event
-   log) falls back to the focused send, its tab brought forward, saying
-   why. A prompt the hook logged counts whatever state the hooks are in,
-   as `yo sessions` reads it (`status::asked`). Idle is never at a prompt.
+   approved, so a prompt would go unlogged, or yo can't read every day of
+   its event log) falls back to the focused send, its tab brought forward,
+   saying why. A prompt the hook logged counts whatever state the hooks
+   are in, and whatever other days yo couldn't read (#143), as
+   `yo sessions` reads it (`status::asked`). Idle is never at a prompt.
    The check is made again just before typing (`plan::execute`, #140), but
    stays best effort: a session can reach a prompt in between, and
    Claude's session file can lag one. A delivery that needs no tab is phase 5's: ACP

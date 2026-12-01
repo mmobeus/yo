@@ -594,26 +594,24 @@ fn a_codex_prompt_is_yo_s_before_the_id_only_from_its_launch() {
 }
 
 #[test]
-fn a_day_that_cant_be_read_fails_needs_input() {
+fn a_day_that_cant_be_read_leaves_needs_input_incomplete() {
     let (_t, sys, paths) = sandbox();
     let log = EventLog::new(&*sys, &paths);
     hook(sys.clone(), None, ASKS);
     let s = [("claude", "s")];
-    assert_eq!(log.needs_input(&s).unwrap().len(), 1);
+    let n = log.needs_input(&s);
+    assert_eq!((n.asked.len(), n.complete), (1, true));
     // A day's name that isn't a file (a directory reads as no file on any
-    // system, as root too): a prompt logged there would go unseen.
+    // system, as root too): a prompt logged there would go unseen. What
+    // the other days logged is still there.
     fs::create_dir(paths.events().join("2026-11-28.jsonl")).unwrap();
-    assert!(log.needs_input(&s).is_err());
-    // The rest is read, as best effort, as ever.
+    let n = log.needs_input(&s);
+    assert_eq!((n.asked.len(), n.complete), (1, false));
     let mut n = 0;
     log.each(|_| n += 1);
     assert_eq!(n, 1);
     // No log at all has no prompt in it.
     let (_t, sys, paths) = sandbox();
-    assert!(
-        EventLog::new(&*sys, &paths)
-            .needs_input(&s)
-            .unwrap()
-            .is_empty()
-    );
+    let n = EventLog::new(&*sys, &paths).needs_input(&s);
+    assert!(n.asked.is_empty() && n.complete);
 }

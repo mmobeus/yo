@@ -175,13 +175,11 @@ fn waits(ctx: &Ctx, harness: &str, l: Option<&LiveSession>) -> Waits {
                 return Waits::Unknown(None);
             };
             let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&[(&l.harness, &l.id)]);
-            if let Ok(n) = &needs
-                && let Some((_, why)) = crate::status::asked(n, l)
-            {
+            if let Some((_, why)) = crate::status::asked(&needs, l) {
                 return Waits::Yes(why);
             }
             let name = h.name();
-            Waits::Unknown(Some(if needs.is_err() {
+            Waits::Unknown(Some(if !needs.complete {
                 "yo couldn't read its event log".to_string()
             } else if hook.installed.is_none() {
                 format!("yo's {name} hooks aren't installed: yo setup adds them")
@@ -971,6 +969,16 @@ mod tests {
         fs::write(codex.join("config.toml"), approvals).unwrap();
         assert!(typed_in_background(&bg(&c, &e, 40).unwrap()));
 
+        // Approved but not current (yo moved, say): what they run now
+        // might not log a prompt, so none logged can't tell.
+        let text = fs::read_to_string(&file).unwrap();
+        let exe = c.sys.exe().to_string_lossy().into_owned();
+        let stale = || fs::write(&file, text.replace(&exe, "/old/yo")).unwrap();
+        stale();
+        cant_tell("yo's codex hooks aren't current: yo setup fixes that");
+        fs::write(&file, &text).unwrap();
+        assert!(typed_in_background(&bg(&c, &e, 40).unwrap()));
+
         // A log yo can't read could hold a prompt: can't tell.
         let unreadable = c.paths.events().join("2026-11-26.jsonl");
         fs::create_dir_all(&unreadable).unwrap();
@@ -1003,15 +1011,17 @@ mod tests {
 
         // yo's hooks out of date (yo moved, say), the prompt they logged
         // still counts, as yo sessions shows it: one rule for both.
-        let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, text.replace(&hook.command, "/old/yo hook")).unwrap();
-        assert!(
-            !c.harness("codex")
-                .unwrap()
-                .global_hook(&*c.sys)
-                .unwrap()
-                .current
-        );
+        stale();
+        let now = c.harness("codex").unwrap().global_hook(&*c.sys).unwrap();
+        assert!(now.installed.is_some() && !now.current);
+        refused();
+        let all = crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), None);
+        assert_eq!(all[0].state, crate::status::Status::NeedsYou);
+
+        // Another day of the log yo can't read hides only what was logged
+        // there: the prompt logged on a day it can read (today's) still
+        // counts.
+        fs::create_dir_all(c.paths.events().join("2026-11-25.jsonl")).unwrap();
         refused();
         let all = crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), None);
         assert_eq!(all[0].state, crate::status::Status::NeedsYou);

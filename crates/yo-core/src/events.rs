@@ -556,14 +556,19 @@ impl<'a> EventLog<'a> {
     }
 
     /// When each of `sessions` (harness, session id) last asked for a person
-    /// (unix ms), and why, for those that have. An error if a day file
-    /// couldn't be read, since a prompt logged there would go unseen.
-    pub fn needs_input(&self, sessions: &[(&str, &str)]) -> Result<NeedsInput> {
-        let mut found = NeedsInput::new();
+    /// (unix ms), and why, for those that have, from every day file that
+    /// could be read; and whether that was all of them, since a prompt
+    /// logged in one that couldn't would go unseen.
+    pub fn needs_input(&self, sessions: &[(&str, &str)]) -> NeedsInput {
+        let mut found = NeedsInput {
+            asked: HashMap::new(),
+            complete: true,
+        };
         if sessions.is_empty() {
-            return Ok(found);
+            return found;
         }
-        self.try_each(|ev| {
+        let asked = &mut found.asked;
+        let read = self.try_each(|ev| {
             let (Some(h), Some(s), EventKind::NeedsInput { why }) =
                 (&ev.harness, &ev.session, &ev.kind)
             else {
@@ -573,17 +578,24 @@ impl<'a> EventLog<'a> {
                 return;
             }
             let k = (h.clone(), s.clone());
-            if found.get(&k).is_none_or(|(ts, _)| ev.ts >= *ts) {
-                found.insert(k, (ev.ts, clean(why, WORD)));
+            if asked.get(&k).is_none_or(|(ts, _)| ev.ts >= *ts) {
+                asked.insert(k, (ev.ts, clean(why, WORD)));
             }
-        })?;
-        Ok(found)
+        });
+        found.complete = read.is_ok();
+        found
     }
 }
 
-/// [`EventLog::needs_input`]'s: (harness, session id) to when (unix ms)
-/// and why.
-pub type NeedsInput = HashMap<(String, String), (i64, String)>;
+/// [`EventLog::needs_input`]'s.
+#[derive(Debug)]
+pub struct NeedsInput {
+    /// (harness, session id) to when (unix ms) it last asked, and why.
+    pub asked: HashMap<(String, String), (i64, String)>,
+    /// Whether every day file was read. A prompt found counts either way;
+    /// none found says there was none only if this is true.
+    pub complete: bool,
+}
 
 /// A file pruned since the log was listed has nothing to read.
 fn read_lines(path: &Path, f: &mut impl FnMut(Event)) -> Result<()> {
