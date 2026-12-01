@@ -307,6 +307,10 @@ fn sessions_columns_and_filters() {
     let (_t, sys, home) = live_states();
     let ask = home.join("src/api-worktrees/ask").display().to_string();
     sys.answer_ok("git", &["-C", &ask, "branch", "--show-current"], "feat/ask");
+    // ask runs in tmux.
+    let rec = home.join(".local/state/yo/sessions/src__api-worktrees__ask.json");
+    let text = fs::read_to_string(&rec).unwrap();
+    fs::write(&rec, text.replacen('{', r#"{"runner": "tmux", "#, 1)).unwrap();
 
     let out = yo(
         &sys,
@@ -317,12 +321,14 @@ fn sessions_columns_and_filters() {
             "--columns=name,runner,pid,session-id,branch,started-by,created",
         ],
     );
-    // A record naming no runner is iTerm's.
     assert_eq!(
         out.out,
         "NAME  RUNNER  PID  SESSION-ID  BRANCH    STARTED-BY  CREATED\n\
-         ask   iterm   43   s-ask       feat/ask  boss        2h\n"
+         ask   tmux    43   s-ask       feat/ask  boss        2h\n"
     );
+    // A record naming no runner is iTerm's.
+    let out = yo(&sys, &home, &["sessions", "--columns=name,runner"]);
+    assert!(out.out.contains("\ndone  iterm\n"), "{}", out.out);
 
     let wide = yo(&sys, &home, &["sessions", "-o", "wide", "--needs-me"]);
     assert_eq!(

@@ -44,10 +44,14 @@ fn local_with(sessions: &[(&str, &str, &str)]) -> (TempDir, Local, Arc<FakeSys>)
     for (name, repo, harness) in sessions {
         let dir = home.join(name);
         fs::create_dir_all(&dir).unwrap();
-        let rec = serde_json::json!({
+        let mut rec = serde_json::json!({
             "worktree": dir, "sessionId": format!("s-{name}"), "name": name,
             "repo": repo, "harness": harness, "brief": format!("do {name}"),
         });
+        // b runs in tmux; the rest name no runner, so they're iTerm's.
+        if *name == "b" {
+            rec["runner"] = "tmux".into();
+        }
         fs::write(ledger.join(format!("{name}.json")), rec.to_string()).unwrap();
         let dir = dir.to_string_lossy().into_owned();
         let branch = format!("issue_{name}");
@@ -89,6 +93,10 @@ fn sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by() {
         ]
     );
     assert_eq!(all.rows[0].brief.as_deref(), Some("do a"));
+    assert_eq!(
+        (all.rows[0].runner.as_str(), all.rows[1].runner.as_str()),
+        ("iterm", "tmux")
+    );
     // gh's state, as the API says it.
     let pr = Pr {
         number: 9,
