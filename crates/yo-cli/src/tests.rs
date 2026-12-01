@@ -2188,6 +2188,31 @@ fn via_never_starts_or_resumes_a_session() {
 }
 
 #[test]
+fn via_wont_start_an_agents_home() {
+    let (t, sys) = homes();
+    fs::remove_file(t.path().join(".local/state/yo/sessions/cindy.json")).unwrap();
+    let before = snapshot(t.path());
+    let out = yo(&sys, t.path(), &["--via=tab", "cindy", "hi"]);
+    assert_eq!(
+        (out.code, out.err.as_str()),
+        (
+            1,
+            "yo: Cindy's home has no running session for --via to reach; start it with `yo agent cindy`\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert_eq!(snapshot(t.path()), before);
+    assert!(
+        !sys.calls()
+            .iter()
+            .any(|c| c.program == "osascript" || c.args.iter().any(|a| a == "fetch")),
+        "{:?}",
+        sys.calls()
+    );
+}
+
+#[test]
 fn via_reaches_a_running_agents_home_and_a_live_home() {
     let (t, sys) = homes();
     // Named as Claude names them, so the relay could address them; ops's
