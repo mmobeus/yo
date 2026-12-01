@@ -164,6 +164,7 @@ pub enum Column {
     Name,
     Repo,
     Harness,
+    Runner,
     Since,
     Title,
     Pid,
@@ -183,7 +184,8 @@ pub enum Column {
 /// Where a session's tab goes.
 #[derive(Debug, Default, Args)]
 pub struct Window {
-    /// A new iTerm window, not a tab in the shared one.
+    /// A window of its own (in tmux, a tmux session of its own), not a tab
+    /// in the shared one.
     #[arg(long, visible_alias = "window", overrides_with = "tab")]
     pub new_window: bool,
     /// A tab in the shared window.

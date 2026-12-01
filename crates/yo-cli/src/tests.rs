@@ -307,6 +307,10 @@ fn sessions_columns_and_filters() {
     let (_t, sys, home) = live_states();
     let ask = home.join("src/api-worktrees/ask").display().to_string();
     sys.answer_ok("git", &["-C", &ask, "branch", "--show-current"], "feat/ask");
+    // ask runs in tmux.
+    let rec = home.join(".local/state/yo/sessions/src__api-worktrees__ask.json");
+    let text = fs::read_to_string(&rec).unwrap();
+    fs::write(&rec, text.replacen('{', r#"{"runner": "tmux", "#, 1)).unwrap();
 
     let out = yo(
         &sys,
@@ -314,14 +318,17 @@ fn sessions_columns_and_filters() {
         &[
             "sessions",
             "--needs-me",
-            "--columns=name,pid,session-id,branch,started-by,created",
+            "--columns=name,runner,pid,session-id,branch,started-by,created",
         ],
     );
     assert_eq!(
         out.out,
-        "NAME  PID  SESSION-ID  BRANCH    STARTED-BY  CREATED\n\
-         ask   43   s-ask       feat/ask  boss        2h\n"
+        "NAME  RUNNER  PID  SESSION-ID  BRANCH    STARTED-BY  CREATED\n\
+         ask   tmux    43   s-ask       feat/ask  boss        2h\n"
     );
+    // A record naming no runner is iTerm's.
+    let out = yo(&sys, &home, &["sessions", "--columns=name,runner"]);
+    assert!(out.out.contains("\ndone  iterm\n"), "{}", out.out);
 
     let wide = yo(&sys, &home, &["sessions", "-o", "wide", "--needs-me"]);
     assert_eq!(
@@ -336,6 +343,7 @@ fn sessions_columns_and_filters() {
             "NAME",
             "REPO",
             "HARNESS",
+            "RUNNER",
             "SINCE",
             "TITLE",
             "PID",
@@ -706,16 +714,22 @@ fn runner_flag_is_checked_recorded_and_always_creates() {
     let err = Cli::from_args(["yo", "--runner=kitty", "feat"]).unwrap_err();
     assert!(err.to_string().contains("one of tmux, iterm"), "{err}");
 
+    // The runner that isn't this OS's default, so a dropped flag shows.
+    let other = if cfg!(target_os = "macos") {
+        "tmux"
+    } else {
+        "iterm"
+    };
     let (t, sys, api) = with_clone();
     sys.set_env("YO_DRY_LAUNCH", "1");
-    let out = yo(&sys, &api, &["--runner=tmux", "--here", "-"]);
+    let out = yo(&sys, &api, &[&format!("--runner={other}"), "--here", "-"]);
     assert_eq!(out.code, 0, "{}", out.err);
     let rec = fs::read_to_string(
         t.path()
             .join(".local/state/yo/sessions/id-11111111-2222-4333-8444-555555555555.json"),
     )
     .unwrap();
-    assert!(rec.contains(r#""runner": "tmux""#), "{rec}");
+    assert!(rec.contains(&format!(r#""runner": "{other}""#)), "{rec}");
 
     // A flag: a new session named feat, not the one the ledger has.
     let (_t, sys, api, _wt) = with_session();

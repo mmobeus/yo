@@ -54,7 +54,8 @@ as `--flag=value` or `--flag value`.
 | `--watch` | keep showing them, redrawn in place every 2 seconds, until ctrl-c ([watching](#watching)) |
 
 The columns are `state`, `name`, `repo`, `harness`, `since` and `title`;
-`-o wide` adds `pid`, `session-id`, `codename`, `agent`, `branch`,
+`-o wide` adds `runner` (`iterm` or `tmux`, after `harness`), `pid`,
+`session-id`, `codename`, `agent`, `branch`,
 `started-by` (`--from`), `created`, `activity`, `cost`, `context`, `tool`
 and `prompt`. Under the table, yo says what the states shown mean.
 

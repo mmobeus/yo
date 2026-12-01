@@ -428,7 +428,7 @@ fn details(s: &Session, now: i64) -> Paragraph<'static> {
     let name = s.name.clone().unwrap_or_else(|| s.key.clone());
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
-        .block(Block::bordered().title(format!(" {name} · {} ", s.harness)))
+        .block(Block::bordered().title(format!(" {name} · {} · {} ", s.harness, s.runner)))
 }
 
 /// How long ago, in its largest whole unit, as `yo sessions` says it.

@@ -1012,7 +1012,8 @@ pub struct LaunchSpec {
   hub. The trait makes no assumption of a tab, a tty or a local process.
 - **Other terminals** (tmux first) and yo on Linux: researched in #145, in
   [runners: beyond iTerm](#runners-beyond-iterm). The runner seam (#148,
-  #149) and the tmux runner (#150) are built; Linux (#151, #152) isn't.
+  #149) and the tmux runner (#150, PRs #160 and #163) are built; Linux
+  (#151, #152) isn't.
 
 ## Runners: beyond iTerm
 
@@ -1106,7 +1107,9 @@ behind the trait first:
   `macos-latest`, and the tap carries darwin checksums only.
 
 **Cosmetic:** comments that say iTerm, and "iTerm2 tab" in the skills yo
-installs. They get runner-neutral words when a second runner lands.
+installs. They get runner-neutral words when a second runner lands. Done
+with tmux (#150): the skills say "tab (an iTerm2 tab, or a tmux window)",
+and comments name iTerm only as an example.
 
 ### tmux, method by method
 
@@ -1291,9 +1294,10 @@ someone uses it without tmux, so none is proposed yet.
    without building any of ACP.
 2. **The tmux runner**, on macOS first, where it can be tried beside iTerm,
    with the `runner` setting, the `$TMUX` default and the `RUNNER` column.
-   In progress (#150): the runner, the `runner` and `tmuxSocket` settings,
-   `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column and
-   runner-neutral words in the skills next.
+   Done (#150): the runner, the `runner` and `tmuxSocket` settings,
+   `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column (in
+   `-o wide`, and beside the harness in the TUI's detail pane) and
+   runner-neutral words in the skills (PR #163). Follow-up: #161.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux.
 4. **Linux releases** and Homebrew on Linux.
