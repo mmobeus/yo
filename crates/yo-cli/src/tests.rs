@@ -708,16 +708,22 @@ fn runner_flag_is_checked_recorded_and_always_creates() {
     let err = Cli::from_args(["yo", "--runner=kitty", "feat"]).unwrap_err();
     assert!(err.to_string().contains("one of tmux, iterm"), "{err}");
 
+    // The runner that isn't this OS's default, so a dropped flag shows.
+    let other = if cfg!(target_os = "macos") {
+        "tmux"
+    } else {
+        "iterm"
+    };
     let (t, sys, api) = with_clone();
     sys.set_env("YO_DRY_LAUNCH", "1");
-    let out = yo(&sys, &api, &["--runner=tmux", "--here", "-"]);
+    let out = yo(&sys, &api, &[&format!("--runner={other}"), "--here", "-"]);
     assert_eq!(out.code, 0, "{}", out.err);
     let rec = fs::read_to_string(
         t.path()
             .join(".local/state/yo/sessions/id-11111111-2222-4333-8444-555555555555.json"),
     )
     .unwrap();
-    assert!(rec.contains(r#""runner": "tmux""#), "{rec}");
+    assert!(rec.contains(&format!(r#""runner": "{other}""#)), "{rec}");
 
     // A flag: a new session named feat, not the one the ledger has.
     let (_t, sys, api, _wt) = with_session();
