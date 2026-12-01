@@ -69,15 +69,42 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
         } => Some(format!("{harness} (pid {pid})")),
         _ => None,
     });
-    let tab = match (&ending, in_tab) {
-        (Some(s), true) => format!("  end its {s}, still running, and close this {runner} tab."),
-        (Some(s), false) => {
-            format!("  end its {s}, still running (not inside {runner}: no tab to close)")
-        }
-        (None, true) => format!("  and close this {runner} tab, which ends the session in it."),
-        // The notes say why.
-        (None, false) if shared => "  close no tab".to_string(),
-        (None, false) => format!("  (not inside {runner}: no tab to close)"),
+    // A background session, stopped through its harness rather than ended.
+    let stopping = plan.actions.iter().find_map(|a| match a {
+        Action::StopBackground {
+            harness, detached, ..
+        } => Some((harness.clone(), *detached)),
+        _ => None,
+    });
+    let takeover = plan.actions.iter().find_map(|a| match a {
+        Action::CloseTab { tab, .. } => Some(tab.clone()),
+        _ => None,
+    });
+    let tab = match (&stopping, &ending, in_tab) {
+        (Some((h, detached)), _, _) => format!(
+            "  stop its {h} background session (claude stop){}{}{}.",
+            if *detached { ", once yo is done" } else { "" },
+            takeover
+                .map(|t| format!(", and close the tab taking it over ({t})"))
+                .unwrap_or_default(),
+            if in_tab {
+                format!(", and close this {runner} tab")
+            } else {
+                String::new()
+            },
+        ),
+        (None, ending, in_tab) => match (ending, in_tab) {
+            (Some(s), true) => {
+                format!("  end its {s}, still running, and close this {runner} tab.")
+            }
+            (Some(s), false) => {
+                format!("  end its {s}, still running (not inside {runner}: no tab to close)")
+            }
+            (None, true) => format!("  and close this {runner} tab, which ends the session in it."),
+            // The notes say why.
+            (None, false) if shared => "  close no tab".to_string(),
+            (None, false) => format!("  (not inside {runner}: no tab to close)"),
+        },
     };
     let lead = |what: &str| {
         if d.dry_run {
@@ -105,6 +132,8 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             say(out, &note_lines(&plan.notes))?;
             let q = if shared {
                 "Forget this session?"
+            } else if stopping.is_some() {
+                "Stop its background session?"
             } else if ending.is_some() {
                 "End its session and close this tab?"
             } else {
@@ -130,6 +159,8 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             (
                 if shared {
                     "Remove the worktree?"
+                } else if stopping.is_some() {
+                    "Remove the worktree and stop its background session?"
                 } else if ending.is_some() {
                     "Remove the worktree, end its session and close this tab?"
                 } else {

@@ -65,6 +65,18 @@ pub trait Harness: Send + Sync {
     fn relay(&self) -> Option<&dyn Relay> {
         None
     }
+    /// Its own background mode: sessions it runs with no tab, which its
+    /// TUI can take over (Claude: `claude --bg`). `None` (the default):
+    /// its sessions run only in a tab.
+    fn background(&self) -> Option<&dyn Background> {
+        None
+    }
+    /// Whether yo runs inside one of its background sessions, whose
+    /// environment is its background server's, not the session's own: a
+    /// `YO_SESSION_KEY` or tab there is whoever's started the server.
+    fn in_background(&self, _sys: &dyn Sys) -> bool {
+        false
+    }
     /// How to quit one of its running sessions by typing into its terminal,
     /// the way a person would, for `down`: for a harness a signal doesn't
     /// end cleanly (Codex), and so quit this way whether it's idle or
@@ -150,6 +162,29 @@ pub trait Relay: Send + Sync {
     /// (Claude: "with SendMessage, from yo-relay"). `Error::Failed`: it
     /// wasn't delivered, and why.
     fn send(&self, ctx: &Ctx, to: &str, text: &str) -> Result<String>;
+}
+
+/// A harness's own background mode ([`Harness::background`]): see
+/// "Background sessions" in the design. Each command is the harness's
+/// command as configured (`command`, shell words); one that addresses a
+/// session takes its background id (`bg`, Claude's job id), as
+/// [`Background::started`] read it.
+pub trait Background: Send + Sync {
+    /// The command that starts `s` in the background and returns at once,
+    /// printing its background id.
+    fn start(&self, s: &SessionSpec) -> Argv;
+    /// The background id in what [`Background::start`] printed.
+    fn started(&self, out: &str) -> Option<String>;
+    /// The command that starts stopped session `id` (its session id)
+    /// again in the background, as it was.
+    fn wake(&self, command: &str, id: &str) -> Argv;
+    /// The command a tab runs to take over session `bg`: its TUI, on the
+    /// live session.
+    fn take_over(&self, command: &str, bg: &str) -> Argv;
+    /// The command that stops session `bg`, keeping its conversation.
+    fn stop(&self, command: &str, bg: &str) -> Argv;
+    /// Whether a process running command line `line` is taking over `bg`.
+    fn taking_over(&self, line: &str, bg: &str) -> bool;
 }
 
 /// A harness's hooks file, and yo's hooks in it (one command, for each
@@ -438,6 +473,10 @@ pub struct LiveSession {
     /// yo never signals or types into such a process, and what's in its
     /// environment (a tab, a record) isn't this session's.
     pub shared: Option<String>,
+    /// Its background id, for a session the harness runs in the background
+    /// ([`Harness::background`]): it has no tab of its own, `pid` is the
+    /// harness's, and its environment is its background server's.
+    pub background: Option<String>,
     /// How full its context is, in percent, where the harness's own report
     /// says (Codex: its rollout). A harness that logs usage says it there.
     pub context_pct: Option<f32>,
@@ -467,6 +506,22 @@ pub fn valid_session_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// `YO_SESSION_KEY`, the ledger record yo launched this session for, when
+/// it's this session's own: inside a background session the environment is
+/// its server's ([`Harness::in_background`]), and a key there is whoever's
+/// started the server.
+pub fn session_key(sys: &dyn Sys) -> Option<String> {
+    sys.env_nonempty("YO_SESSION_KEY")
+        .filter(|_| !all().iter().any(|h| h.in_background(sys)))
+}
+
+/// Whether `b` looks like a background id yo can pass on (Claude's job id,
+/// `8c7538c7`): letters, digits, `-` and `_`, at most 64 of them. It ends
+/// up on command lines.
+pub fn valid_background_id(b: &str) -> bool {
+    !b.is_empty() && b.len() <= 64 && valid_session_id(b)
+}
+
 /// Whether the person can be asked a question: at a terminal, and outside
 /// a harness's session (whose terminal isn't the person's).
 pub fn can_ask(sys: &dyn Sys) -> bool {
@@ -476,6 +531,20 @@ pub fn can_ask(sys: &dyn Sys) -> bool {
 /// Every harness yo has.
 pub fn all() -> Vec<Box<dyn Harness>> {
     vec![Box::new(claude::Claude), Box::new(codex::Codex)]
+}
+
+/// What refuses a background session for a harness with no background
+/// mode: which harnesses have one.
+pub fn no_background(harness: &str) -> crate::Error {
+    let with: Vec<String> = all()
+        .iter()
+        .filter(|h| h.background().is_some())
+        .map(|h| h.name().to_string())
+        .collect();
+    crate::Error::Refused(format!(
+        "{harness} has no background mode (--bg runs: {})",
+        with.join(", ")
+    ))
 }
 
 /// The program each harness runs (the first word of its default command):

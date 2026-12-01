@@ -1114,3 +1114,212 @@ fn an_unapproved_codex_hook_is_warned_about() {
     .unwrap();
     assert!(!unapproved(&t.plan(codex).unwrap()));
 }
+
+fn start_background(p: &Plan) -> (&Argv, &Key) {
+    p.actions
+        .iter()
+        .find_map(|a| match a {
+            Action::StartBackground { argv, record, .. } => Some((argv, record)),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn in_the_background() {
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.background = true;
+        })
+        .unwrap();
+    // Started by its harness, not launched in a tab.
+    assert!(!p.actions.iter().any(|a| matches!(a, Action::Launch(_))));
+    let (argv, key) = start_background(&p);
+    let line = argv.line();
+    assert!(
+        line.contains(" claude --permission-mode auto --bg "),
+        "{line}"
+    );
+    assert!(line.contains("--name feat"), "{line}");
+    // `--bg` ignores `--session-id`, and the session never sees yo's
+    // environment: the record learns its id once it's started.
+    assert!(!line.contains("--session-id"), "{line}");
+    assert!(!line.contains("YO_SESSION_KEY="), "{line}");
+    assert!(argv.command.starts_with("env -u CLAUDECODE"), "{line}");
+    let e = record(&p);
+    assert_eq!(&e.key, key);
+    assert_eq!(e.record.session_id, None);
+    assert_eq!(e.record.background, None);
+    // Where it's taken over.
+    assert_eq!(e.record.runner, Some(outside_tmux()));
+
+    // A harness with no background mode.
+    t.sys.push_ids([ID]);
+    let m = refused(t.plan(|r| {
+        r.args = args(&["feat2"]);
+        r.harness = Some("codex".into());
+        r.background = true;
+    }));
+    assert_eq!(m, "codex has no background mode (--bg runs: claude)");
+}
+
+#[test]
+fn starting_in_the_background_records_its_ids() {
+    use crate::runner::Recorder;
+    let t = T::new("");
+    let ctx = t.ctx();
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.background = true;
+        })
+        .unwrap();
+    t.git("api", &["fetch", "origin", "main"], "");
+    let wt = t.home.join("src/api-worktrees/feat");
+    t.git(
+        "api",
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat",
+            &wt.to_string_lossy(),
+            "origin/main",
+        ],
+        "",
+    );
+    let (argv, key) = start_background(&p);
+    let line = argv.line();
+    // As 2.1.333 says it.
+    t.sys.answer(
+        "sh",
+        &["-c", &line],
+        ok("Starting background service…\nbackgrounded · 8c7538c7 · feat\n"),
+    );
+    // Its session file, once it's running.
+    let sessions = t.home.join(".claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join("40.json"),
+        format!(
+            r#"{{"pid":40,"sessionId":"8c7538c7-1111","cwd":"{}","kind":"bg","jobId":"8c7538c7","status":"busy"}}"#,
+            wt.display()
+        ),
+    )
+    .unwrap();
+    t.sys.add_process(40, "claude", None);
+    let runner = Recorder::default();
+    let mut rep = Rec::default();
+    execute(&ctx, &p, &Runners::only(&runner), &mut rep).unwrap();
+    let rec = ctx
+        .ledger()
+        .all()
+        .into_iter()
+        .find(|e| &e.key == key)
+        .unwrap();
+    assert_eq!(rec.record.background.as_deref(), Some("8c7538c7"));
+    assert_eq!(rec.record.session_id.as_deref(), Some("8c7538c7-1111"));
+    // Run in its worktree, through sh.
+    let start = t
+        .sys
+        .calls()
+        .into_iter()
+        .find(|c| c.program == "sh")
+        .unwrap();
+    assert_eq!(start.cwd.as_deref(), Some(wt.as_path()));
+    assert!(runner.calls().is_empty(), "{:?}", runner.calls());
+}
+
+#[test]
+fn a_background_start_that_says_no_id_fails() {
+    use crate::runner::Recorder;
+    let t = T::new("");
+    let ctx = t.ctx();
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.background = true;
+        })
+        .unwrap();
+    t.git("api", &["fetch", "origin", "main"], "");
+    let wt = t.home.join("src/api-worktrees/feat");
+    t.git(
+        "api",
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat",
+            &wt.to_string_lossy(),
+            "origin/main",
+        ],
+        "",
+    );
+    let (argv, _) = start_background(&p);
+    t.sys.answer(
+        "sh",
+        &["-c", &argv.line()],
+        crate::sys::Output {
+            status: Some(1),
+            stdout: Vec::new(),
+            stderr: b"Workspace not trusted.\n".to_vec(),
+        },
+    );
+    let mut rep = Rec::default();
+    match execute(&ctx, &p, &Runners::only(Recorder::default()), &mut rep) {
+        Err(Error::Failed(m)) => assert_eq!(
+            m,
+            "claude didn't start feat in the background: Workspace not trusted."
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// With dry runners (`YO_DRY_LAUNCH`), it only says what it would run.
+#[test]
+fn a_dry_background_start_runs_nothing() {
+    let t = T::new("");
+    let ctx = t.ctx();
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.background = true;
+        })
+        .unwrap();
+    t.git("api", &["fetch", "origin", "main"], "");
+    let wt = t.home.join("src/api-worktrees/feat");
+    t.git(
+        "api",
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat",
+            &wt.to_string_lossy(),
+            "origin/main",
+        ],
+        "",
+    );
+    execute(&ctx, &p, &Runners::dry(), &mut Rec::default()).unwrap();
+    assert!(!t.sys.calls().iter().any(|c| c.program == "sh"));
+}
+
+#[test]
+fn a_background_session_records_where_it_is_taken_over() {
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.background = true;
+            r.runner = Some(RunnerKind::Tmux);
+        })
+        .unwrap();
+    assert!(
+        p.actions
+            .iter()
+            .any(|a| matches!(a, Action::StartBackground { .. }))
+    );
+    assert_eq!(record(&p).record.runner, Some(RunnerKind::Tmux));
+}

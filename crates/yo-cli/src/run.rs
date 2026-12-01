@@ -267,6 +267,7 @@ fn has_flags(up: &Up) -> bool {
         || up.agent.is_some()
         || up.harness.is_some()
         || up.runner.is_some()
+        || up.bg
 }
 
 /// `yo [flags] [REPO|PROFILE] [INPUT] [EXTRA]`: reach what NAME names, or
@@ -619,7 +620,8 @@ fn create(
         model: up.model.clone(),
         agent: up.agent.clone(),
         harness: up.harness.clone(),
-        runner: up.runner,
+        runner: up.runner_kind(),
+        background: up.background(),
         args: up.args.clone(),
     };
     // A URL's repo nobody registered goes somewhere first: planning the

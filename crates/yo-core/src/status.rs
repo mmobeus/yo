@@ -71,6 +71,9 @@ pub struct SessionStatus {
     pub no_tab: bool,
     /// Running in a server shared with other sessions.
     pub daemon: bool,
+    /// Its harness runs it in the background (its background id): `runner`
+    /// and `tab` are where it was last taken over.
+    pub background: Option<String>,
     /// How a person deals with it there.
     #[serde(skip)]
     pub daemon_note: Option<String>,
@@ -272,6 +275,16 @@ impl Lister {
 }
 
 impl SessionStatus {
+    /// Where it runs, as `yo sessions -o wide` and the yo API say it: its
+    /// runner (a record naming none is iTerm's), or `bg` for a background
+    /// session, whatever runner it's taken over in.
+    pub fn runner_label(&self) -> String {
+        match &self.background {
+            Some(_) => "bg".to_string(),
+            None => self.runner.unwrap_or_default().as_str().to_string(),
+        }
+    }
+
     /// The state as `yo sessions` and `yo tui` say it: the state, what it
     /// waits for, and where it is.
     pub fn state_words(&self) -> String {
@@ -300,6 +313,8 @@ impl SessionStatus {
             w.push_str(" (no tab)");
         } else if self.daemon {
             w.push_str(" (daemon)");
+        } else if self.background.is_some() && self.pid.is_some() {
+            w.push_str(" (background)");
         }
         w
     }
@@ -468,6 +483,7 @@ fn status(ctx: &Ctx, e: &Entry, live: &[LiveSession], shown: &Shown, now: i64) -
         no_tab: tabless(ctx, r, live, shown).is_some(),
         daemon: daemon_note.is_some(),
         daemon_note,
+        background: r.background().map(str::to_string),
         since,
         pid: match ledger {
             State::Running { pid } => Some(pid),
@@ -540,6 +556,7 @@ mod tests {
             status,
             status_since: since,
             shared: None,
+            background: None,
             context_pct: None,
             focus: Default::default(),
         }

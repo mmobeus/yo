@@ -82,6 +82,8 @@ pub struct Form {
     pub place: usize,
     /// 0 for the config's, else `options.harnesses[harness - 1]`.
     pub harness: usize,
+    /// In the background (`yo --bg`), rather than in a tab.
+    pub background: bool,
     pub model: String,
     pub title: String,
     /// A name, or an issue's or PR's URL.
@@ -96,15 +98,17 @@ pub enum Field {
     #[default]
     Place,
     Harness,
+    Runs,
     Model,
     Title,
     Input,
 }
 
 impl Field {
-    pub const ALL: [Field; 5] = [
+    pub const ALL: [Field; 6] = [
         Field::Place,
         Field::Harness,
+        Field::Runs,
         Field::Model,
         Field::Title,
         Field::Input,
@@ -164,6 +168,7 @@ impl Form {
                 .checked_sub(1)
                 .and_then(|i| o.harnesses.get(i).cloned()),
             model: text(&self.model),
+            background: self.background,
             title: text(&self.title),
             input: text(&self.input),
             brief,
@@ -176,12 +181,16 @@ impl Form {
             Field::Model => Some(&mut self.model),
             Field::Title => Some(&mut self.title),
             Field::Input => Some(&mut self.input),
-            Field::Place | Field::Harness => None,
+            Field::Place | Field::Harness | Field::Runs => None,
         }
     }
 
     /// The next (or previous) choice in a field that has them.
     fn choose(&mut self, o: &StartOptions, by: isize) {
+        if self.field == Field::Runs {
+            self.background = !self.background;
+            return;
+        }
         let (at, n) = match self.field {
             Field::Place => (&mut self.place, places(o).len()),
             Field::Harness => (&mut self.harness, o.harnesses.len() + 1),
@@ -913,10 +922,12 @@ mod tests {
         assert!(app.editing.is_none());
         press(&mut app, KeyCode::Tab);
         press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
         typed(&mut app, "op");
         app.reply(Reply::StartOptions(Ok(options())));
         assert_eq!(the_form(&app).model, "op");
         typed(&mut app, "us");
+        press(&mut app, KeyCode::BackTab);
         press(&mut app, KeyCode::BackTab);
         press(&mut app, KeyCode::BackTab);
         // It starts on the default repo.
@@ -937,6 +948,13 @@ mod tests {
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Down);
+        // In a tab, or the background: either way round.
+        assert_eq!(the_form(&app).field, Field::Runs);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Left);
+        assert!(the_form(&app).background);
+        press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Tab);
         typed(&mut app, "Do X");
         press(&mut app, KeyCode::Tab);
@@ -956,6 +974,7 @@ mod tests {
                 profile: Some("work".into()),
                 harness: Some("claude".into()),
                 model: Some("opus".into()),
+                background: true,
                 title: Some("Do X".into()),
                 input: Some("issue_9".into()),
                 brief: "line one\nline two".into(),

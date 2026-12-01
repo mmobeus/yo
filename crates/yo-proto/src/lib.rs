@@ -134,7 +134,7 @@ pub struct Session {
     pub repo: Option<String>,
     pub profile: Option<String>,
     pub harness: String,
-    /// Where it runs (`iterm`, `tmux`).
+    /// Where it runs (`iterm`, `tmux`, or `bg`: in the background).
     pub runner: String,
     pub branch: Option<String>,
     pub pr: Option<Pr>,
@@ -265,6 +265,10 @@ pub struct Start {
     pub harness: Option<String>,
     /// `--model`.
     pub model: Option<String>,
+    /// `--bg`: in the background, through the harness's own background
+    /// mode (Claude's), rather than in a tab.
+    #[serde(default)]
+    pub background: bool,
     /// `--title`.
     pub title: Option<String>,
     /// The session's name, or an issue's or PR's URL; `None` for an

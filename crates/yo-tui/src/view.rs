@@ -162,7 +162,7 @@ fn start_form(o: Option<&yo_proto::StartOptions>, form: &Form) -> Paragraph<'sta
     let row = |field: Field, label: &str, value: String| {
         let on = form.field == field;
         let value = match field {
-            Field::Place | Field::Harness if on => format!("‹ {value} ›"),
+            Field::Place | Field::Harness | Field::Runs if on => format!("‹ {value} ›"),
             _ if on => format!("{value}▏"),
             _ => value,
         };
@@ -180,6 +180,15 @@ fn start_form(o: Option<&yo_proto::StartOptions>, form: &Form) -> Paragraph<'sta
     Paragraph::new(vec![
         row(Field::Place, "repo/profile", place),
         row(Field::Harness, "harness", harness),
+        row(
+            Field::Runs,
+            "runs in",
+            if form.background {
+                "the background (yo --bg)".into()
+            } else {
+                "a tab".into()
+            },
+        ),
         row(Field::Model, "model", form.model.clone()),
         row(Field::Title, "title", form.title.clone()),
         row(Field::Input, "name or URL", form.input.clone()),
