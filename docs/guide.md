@@ -389,7 +389,8 @@ If the session is running, its tab comes to the front and your message is
 typed in. With `--no-focus`, the message is typed in and the tab stays where
 it is, unless the session is waiting on you (a permission prompt, say): then
 yo doesn't send it, since an Enter you didn't see could answer the prompt.
-If yo can't tell whether it's waiting, the tab comes forward. If not, it's resumed with your message. Any of these names work:
+If yo can't tell whether it's waiting, the tab comes forward. If the session
+isn't running, it's resumed with your message. Any of these names work:
 yo's session name, a session id, or the session's Claude name, which its
 statusline shows after 📡. Names that match nothing start a new session, as
 always. The exact lookup order is in the [reference](reference.md#yo-name).

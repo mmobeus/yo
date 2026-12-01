@@ -1700,7 +1700,7 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
         (
             1,
             "yo: feat is waiting on you (permission prompt), so yo didn't type your message: \
-             unseen, its Enter could answer that. Bring its tab forward (yo tui's Enter) and answer it first\n"
+             unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first\n"
         ),
         "{}",
         out.out

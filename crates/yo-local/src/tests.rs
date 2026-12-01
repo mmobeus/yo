@@ -142,7 +142,7 @@ fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one
     assert_eq!(
         local.send("a", "go on").unwrap_err().0,
         "a is waiting on you (permission prompt), so yo didn't type your message: \
-         unseen, its Enter could answer that. Bring its tab forward (yo tui's Enter) and answer it first"
+         unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
     );
     idle(&t);
     let done = local.send("a", "go on").unwrap();

@@ -90,7 +90,7 @@ pub fn plan_focus(
                 let on = why.map_or_else(String::new, |w| format!(" ({w})"));
                 return Err(Error::Refused(format!(
                     "{label} is waiting on you{on}, so yo didn't type your message: \
-                     unseen, its Enter could answer that. Bring its tab forward (yo tui's Enter) and answer it first"
+                     unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
                 )));
             }
             Waits::Unknown => {
