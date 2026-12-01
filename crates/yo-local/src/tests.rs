@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 
 use yo_core::fake::{FakeSys, TempDir};
-use yo_core::runner::DryLaunch;
+use yo_core::runner::Runners;
 
 use super::*;
 
@@ -63,7 +63,7 @@ fn local_with(sessions: &[(&str, &str, &str)]) -> (TempDir, Local, Arc<FakeSys>)
     sys.add_process(41, "claude", Some("ttys003"));
     let ctx = Ctx::load(sys.clone(), home).unwrap();
     let cwd = home.to_path_buf();
-    (t, Local::new(ctx, Box::new(DryLaunch), cwd), sys)
+    (t, Local::new(ctx, Runners::dry(), cwd), sys)
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn codex_working() -> (TempDir, Local) {
         })
         .collect();
     fs::write(t.path().join(".codex/config.toml"), approvals).unwrap();
-    let local = Local::new(ctx, Box::new(DryLaunch), t.path().to_path_buf());
+    let local = Local::new(ctx, Runners::dry(), t.path().to_path_buf());
     (t, local)
 }
 
@@ -491,7 +491,7 @@ fn starter() -> (TempDir, Local) {
     sys.push_ids((1..=9).map(|i| format!("00000000-0000-4000-8000-00000000000{i}")));
     let ctx = Ctx::load(sys, home).unwrap();
     let cwd = home.to_path_buf();
-    (t, Local::new(ctx, Box::new(DryLaunch), cwd))
+    (t, Local::new(ctx, Runners::dry(), cwd))
 }
 
 #[test]

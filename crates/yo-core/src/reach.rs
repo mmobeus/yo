@@ -13,7 +13,7 @@ use crate::ledger::{Entry, Record, State, state_of};
 use crate::place::{self, PlaceTo};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Repo;
-use crate::runner::{LaunchSpec, Tab, Tabs, WindowChoice, tab_of};
+use crate::runner::{LaunchSpec, Shown, Tab, Where, WindowChoice, tab_of};
 use crate::{Ctx, Error, Result};
 
 /// How to reopen a session.
@@ -51,7 +51,7 @@ pub fn plan_focus(
     ctx: &Ctx,
     harness: &str,
     pid: u32,
-    tab: Option<&str>,
+    at: Where<'_>,
     label: &str,
     rc: Option<&str>,
     typing: Typing<'_>,
@@ -100,10 +100,11 @@ pub fn plan_focus(
     Ok(Plan {
         notes,
         actions: vec![Action::Focus {
+            runner: at.runner,
             harness: harness.to_string(),
             pid,
             tty,
-            tab: tab.map(str::to_string),
+            tab: at.tab.map(str::to_string),
             label: label.to_string(),
             reach,
             message: message.map(str::to_string),
@@ -206,7 +207,7 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
                 .as_deref()
                 .unwrap_or(crate::harness::DEFAULT),
             pid,
-            e.record.tab(),
+            Where::of(&e.record),
             label,
             e.record.remote_control.as_deref(),
             Typing {
@@ -248,12 +249,12 @@ pub fn check_resume(
     ctx: &Ctx,
     e: &Entry,
     live: &[LiveSession],
-    shown: impl FnOnce() -> Option<Tabs>,
+    shown: impl FnOnce() -> Shown,
 ) -> Result<()> {
     let name = e.record.name.clone().unwrap_or_else(|| e.key.0.clone());
     match state_of(&e.record, live) {
         State::Running { pid } => {
-            if tabless(ctx, &e.record, live, shown().as_ref()).is_some() {
+            if tabless(ctx, &e.record, live, &shown()).is_some() {
                 return Err(Error::Refused(format!(
                     "{name} is still running (pid {pid}), but its tab was closed; end it with kill -HUP {pid}, then yo resume {name}"
                 )));
@@ -275,11 +276,13 @@ pub fn check_resume(
 
 /// The pid of `rec`'s session, if it's running but its tab is gone (what
 /// the runner shows, `shown`, holds neither its terminal nor its tab).
-pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: Option<&Tabs>) -> Option<u32> {
+pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: &Shown) -> Option<u32> {
     match state_of(rec, live) {
         // A shared server never had a tab, and isn't one to end.
         State::Running { pid } if live.iter().any(|l| l.pid == pid && l.shared.is_some()) => None,
-        State::Running { pid } if tab_of(&*ctx.sys, rec.tab(), pid, shown) == Tab::Gone => {
+        State::Running { pid }
+            if tab_of(&*ctx.sys, rec.tab(), pid, shown.of(rec.runner())) == Tab::Gone =>
+        {
             Some(pid)
         }
         _ => None,
@@ -298,7 +301,7 @@ const EXIT_POLL: Duration = Duration::from_millis(500);
 pub fn await_tabless(
     ctx: &Ctx,
     entries: &[Entry],
-    shown: Option<&Tabs>,
+    shown: &Shown,
     live: &[LiveSession],
 ) -> Option<Vec<LiveSession>> {
     let any = |live: &[LiveSession]| {
@@ -432,6 +435,8 @@ pub fn plan_resume(ctx: &Ctx, e: &Entry, o: &ResumeOpts) -> Result<Plan> {
         title: r.title.clone().unwrap_or(name),
         argv,
         window: o.window,
+        // The runner it ran on before, whatever new sessions launch on.
+        runner: r.runner(),
         group: reg.window_group(repo, picked).replace("{repo}", &label),
         record: Some(e.key.clone()),
         reuse: o.window == WindowChoice::Config,
@@ -454,7 +459,7 @@ mod tests {
     use crate::fake::{FakeSys, TempDir};
     use crate::ledger::{Key, Record};
     use crate::plan::{Report, execute};
-    use crate::runner::{DryLaunch, Launched, Typed};
+    use crate::runner::{Launched, Recorder, RunnerKind, Runners, Tabs, Typed, Untouched};
 
     const ID: &str = "abcdef12-0000-4000-8000-000000000000";
 
@@ -514,11 +519,109 @@ mod tests {
             tab: Some("pty-A/1".into()),
             ..entry(&t).record
         };
-        let shown = Tabs::default();
+        let shown = Shown::iterm(Tabs::default());
         // In a TUI of its own, that's a session whose tab is gone.
-        assert_eq!(tabless(&c, &rec, &c.live(), Some(&shown)), Some(40));
+        assert_eq!(tabless(&c, &rec, &c.live(), &shown), Some(40));
         fake.daemon(40);
-        assert_eq!(tabless(&c, &rec, &c.live(), Some(&shown)), None);
+        assert_eq!(tabless(&c, &rec, &c.live(), &shown), None);
+    }
+
+    /// `entry`, on the second runner, in its tab `@3`.
+    fn on_second(t: &TempDir) -> Entry {
+        let mut e = entry(t);
+        e.record.runner = Some(RunnerKind::Second);
+        e.record.tab = Some("@3".into());
+        e
+    }
+
+    #[test]
+    fn a_recorded_tab_is_checked_by_its_records_runner() {
+        let t = TempDir::new().unwrap();
+        let mut e = on_second(&t);
+        assert_eq!(e.record.tab(), Some("@3"));
+        e.record.tab = Some("pty-W/40".into());
+        assert_eq!(e.record.tab(), None);
+        e.record.runner = None;
+        assert_eq!(e.record.tab(), Some("pty-W/40"));
+    }
+
+    #[test]
+    fn a_running_session_is_reached_through_its_records_runner() {
+        let t = TempDir::new().unwrap();
+        let (c, _) = ctx(&t);
+        let e = on_second(&t);
+        let o = ResumeOpts {
+            message: Some("hi".into()),
+            ..ResumeOpts::default()
+        };
+        let p = plan_reach(&c, &e, State::Running { pid: 43 }, "feat", &o).unwrap();
+        assert!(matches!(
+            &p.actions[..],
+            [Action::Focus { runner: RunnerKind::Second, tab: Some(t), .. }] if t == "@3"
+        ));
+        let second = Recorder::default();
+        execute(
+            &c,
+            &p,
+            &Runners::pair(Untouched, &second),
+            &mut Said::default(),
+        )
+        .unwrap();
+        assert_eq!(second.calls(), [r#"focus Some("@3") Some("hi")"#]);
+    }
+
+    #[test]
+    fn a_session_resumes_on_the_runner_it_ran_on() {
+        let t = TempDir::new().unwrap();
+        let (c, _) = ctx(&t);
+        let mut e = on_second(&t);
+        c.ledger().write(&mut e).unwrap();
+        let p = plan_reach(&c, &e, State::Ready, "feat", &ResumeOpts::default()).unwrap();
+        assert_eq!(launch(&p).runner, RunnerKind::Second);
+        let second = Recorder::default();
+        execute(
+            &c,
+            &p,
+            &Runners::pair(Untouched, &second),
+            &mut Said::default(),
+        )
+        .unwrap();
+        assert_eq!(second.calls(), ["launch [api] feat"]);
+        // The tab it opened, as that runner gives tabs.
+        let got = c.ledger().get("feat").unwrap().unwrap();
+        assert_eq!(got.record.runner, Some(RunnerKind::Second));
+        assert_eq!(got.record.tab(), Some("@7"));
+    }
+
+    #[test]
+    fn a_tab_is_looked_for_in_what_its_records_runner_shows() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        fake.running(&[("c1", 40, t.path())]);
+        let rec = Record {
+            session_id: Some("c1".into()),
+            harness: Some("codex".into()),
+            ..on_second(&t).record
+        };
+        let with = |tabs: &[&str]| Tabs {
+            tabs: tabs.iter().map(|t| t.to_string()).collect(),
+            ..Tabs::default()
+        };
+        // iTerm shows a tab of the same name: not this session's.
+        let elsewhere = Shown(vec![
+            (RunnerKind::Iterm, Some(with(&["@3"]))),
+            (RunnerKind::Second, Some(with(&[]))),
+        ]);
+        assert_eq!(tabless(&c, &rec, &c.live(), &elsewhere), Some(40));
+        let held = Shown(vec![
+            (RunnerKind::Iterm, Some(with(&[]))),
+            (RunnerKind::Second, Some(with(&["@3"]))),
+        ]);
+        assert_eq!(tabless(&c, &rec, &c.live(), &held), None);
+        // Its runner can't say: neither can yo.
+        let unknown = Shown(vec![(RunnerKind::Iterm, Some(with(&[])))]);
+        assert_eq!(tabless(&c, &rec, &c.live(), &unknown), None);
     }
 
     #[test]
@@ -680,7 +783,7 @@ mod tests {
             if t == "/dev/ttys003" && m == "hi")
         );
         let mut said = Said::default();
-        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
         assert_eq!(said.0, ["dry focus: /dev/ttys003, then type: hi"]);
 
         // No terminal: says how else to reach it, and that the message didn't go.
@@ -698,7 +801,7 @@ mod tests {
         )
         .unwrap();
         let mut said = Said::default();
-        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
         assert_eq!(
             said.0,
             [
@@ -723,7 +826,7 @@ mod tests {
         )
         .unwrap();
         let mut said = Said::default();
-        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
         assert_eq!(
             said.0,
             [
@@ -756,7 +859,7 @@ mod tests {
             [Action::Focus { background: true, message: Some(m), .. }] if m == "hi"
         ));
         let mut said = Said::default();
-        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
         assert_eq!(
             said.0,
             ["dry type: /dev/ttys003, without bringing it forward: hi"]
@@ -764,7 +867,7 @@ mod tests {
 
         // Typed by the runner, its tab not brought forward.
         let mut said = Said::default();
-        execute(&c, &p, &Typer, &mut said).unwrap();
+        execute(&c, &p, &Runners::only(&Typer), &mut said).unwrap();
         assert_eq!(
             said.0,
             [
@@ -812,7 +915,7 @@ mod tests {
         )
         .unwrap();
         let mut said = Said::default();
-        execute(&c, &p, &Tabbed, &mut said).unwrap();
+        execute(&c, &p, &Runners::only(&Tabbed), &mut said).unwrap();
         assert_eq!(
             said.0[0],
             "feat is running (pid 43), but not in an iTerm tab yo can find;"
@@ -907,7 +1010,7 @@ mod tests {
         let p = bg(&c, &entry(&t), 42).unwrap();
         assert!(!typed_in_background(&p));
         let mut said = Said::default();
-        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
         assert_eq!(
             said.0[0],
             "yo can't tell whether feat is waiting on a prompt, so it types your message with its tab brought forward"
@@ -1015,7 +1118,8 @@ mod tests {
         let now = c.harness("codex").unwrap().global_hook(&*c.sys).unwrap();
         assert!(now.installed.is_some() && !now.current);
         refused();
-        let all = crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), None);
+        let all =
+            crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), &Shown::default());
         assert_eq!(all[0].state, crate::status::Status::NeedsYou);
 
         // Another day of the log yo can't read hides only what was logged
@@ -1023,7 +1127,8 @@ mod tests {
         // counts.
         fs::create_dir_all(c.paths.events().join("2026-11-25.jsonl")).unwrap();
         refused();
-        let all = crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), None);
+        let all =
+            crate::status::statuses(&c, std::slice::from_ref(&e), &c.live(), &Shown::default());
         assert_eq!(all[0].state, crate::status::Status::NeedsYou);
     }
 
@@ -1044,7 +1149,7 @@ mod tests {
             r#""waiting", "waitingFor": "permission prompt""#,
         );
         let mut said = Said::default();
-        match execute(&c, &p, &Typer, &mut said) {
+        match execute(&c, &p, &Runners::only(&Typer), &mut said) {
             Err(Error::Refused(m)) => assert!(m.starts_with("feat is waiting on you"), "{m}"),
             other => panic!("{other:?} {:?}", said.0),
         }
@@ -1053,7 +1158,7 @@ mod tests {
         // yo can't tell by then: its tab is brought forward.
         claude(&t, &sys, 42, Some("ttys003"), r#""thinking-hard""#);
         let mut said = Said::default();
-        execute(&c, &p, &DryLaunch, &mut said).unwrap();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
         assert_eq!(
             said.0,
             [
@@ -1137,7 +1242,7 @@ mod tests {
         let mut e = entry(&t);
         c.ledger().write(&mut e).unwrap();
         let p = plan_reach(&c, &e, State::Ready, "feat", &ResumeOpts::default()).unwrap();
-        execute(&c, &p, &Tabbed, &mut Said::default()).unwrap();
+        execute(&c, &p, &Runners::only(&Tabbed), &mut Said::default()).unwrap();
         let got = c.ledger().get("feat").unwrap().unwrap();
         assert_eq!(got.record.tab(), Some("pty-W/40"));
     }
@@ -1168,7 +1273,7 @@ mod tests {
             )
             .unwrap();
             let mut said = Said::default();
-            execute(&c, &p, &Tabbed, &mut said).unwrap();
+            execute(&c, &p, &Runners::only(&Tabbed), &mut said).unwrap();
             assert_eq!(
                 said.0,
                 [

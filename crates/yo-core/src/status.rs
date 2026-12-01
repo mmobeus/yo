@@ -14,7 +14,7 @@ use crate::ledger::{Adopted, Entry, State, state_of, waiting};
 use crate::machine::MachineId;
 use crate::reach::tabless;
 use crate::registry::Mode;
-use crate::runner::{Runner, RunnerKind, Tabs};
+use crate::runner::{RunnerKind, Runners, Shown};
 use crate::session::started_from;
 
 /// A session's state, as `yo sessions` lists it.
@@ -182,7 +182,7 @@ pub const PRS_EVERY: i64 = 60;
 #[derive(Debug, Default)]
 pub struct Lister {
     looks: u32,
-    tabs: Option<Tabs>,
+    tabs: Shown,
     pids: Vec<u32>,
     /// Each GitHub repo's PRs by branch (`None`: gh couldn't list them),
     /// and when they were asked for.
@@ -195,7 +195,7 @@ impl Lister {
     }
 
     /// Looks again. A ledger that can't be written doesn't stop it.
-    pub fn look(&mut self, ctx: &Ctx, runner: &dyn Runner, want: &Want) -> Listing {
+    pub fn look(&mut self, ctx: &Ctx, runners: &Runners<'_>, want: &Want) -> Listing {
         ctx.learn_ids();
         let live = ctx.live();
         let adopted = ctx
@@ -210,9 +210,9 @@ impl Lister {
         if self.looks.is_multiple_of(TABS_EVERY) || pids != self.pids {
             // Not asked when nothing runs.
             self.tabs = if live.is_empty() {
-                None
+                Shown::default()
             } else {
-                runner.tabs(&*ctx.sys)
+                runners.shown(&*ctx.sys)
             };
             self.pids = pids;
         }
@@ -221,7 +221,7 @@ impl Lister {
             Some(f) => started_from(ctx, f),
             None => ctx.ledger().all(),
         };
-        let mut rows = statuses(ctx, &entries, &live, self.tabs.as_ref());
+        let mut rows = statuses(ctx, &entries, &live, &self.tabs);
         rows.retain(|s| want.filter.keeps(s));
         if want.branches || want.prs {
             add_branches(ctx, &mut rows);
@@ -312,7 +312,7 @@ pub fn statuses(
     ctx: &Ctx,
     entries: &[Entry],
     live: &[LiveSession],
-    shown: Option<&Tabs>,
+    shown: &Shown,
 ) -> Vec<SessionStatus> {
     let now = ctx.sys.unix_now();
     let mut all: Vec<SessionStatus> = entries
@@ -419,13 +419,7 @@ pub fn add_focus(ctx: &Ctx, all: &mut [SessionStatus]) {
     }
 }
 
-fn status(
-    ctx: &Ctx,
-    e: &Entry,
-    live: &[LiveSession],
-    shown: Option<&Tabs>,
-    now: i64,
-) -> SessionStatus {
+fn status(ctx: &Ctx, e: &Entry, live: &[LiveSession], shown: &Shown, now: i64) -> SessionStatus {
     let r = &e.record;
     let ledger = state_of(r, live);
     let running = match ledger {
@@ -520,6 +514,7 @@ mod tests {
     use super::*;
     use crate::fake::{FakeSys, TempDir};
     use crate::ledger::{Key, Record};
+    use crate::runner::{Runner, Tabs};
 
     fn entry(name: &str, dir: &Path) -> Entry {
         Entry {
@@ -581,7 +576,7 @@ mod tests {
             live("odd", Some(LiveStatus::Other), Some(1)),
             live("old", Some(LiveStatus::Waiting(None)), Some(20)),
         ];
-        let got = statuses(&ctx, &entries, &live, None);
+        let got = statuses(&ctx, &entries, &live, &Shown::default());
         let rows: Vec<(&str, Status, Option<i64>)> = got
             .iter()
             .map(|s| (s.name.as_deref().unwrap(), s.state, s.since))
@@ -646,7 +641,7 @@ mod tests {
             // Claude says for itself.
             working("claude", "claude", 4000),
         ];
-        let got = statuses(&ctx, &entries, &live, None);
+        let got = statuses(&ctx, &entries, &live, &Shown::default());
         let rows: Vec<(&str, Status, Option<i64>, Option<&str>)> = got
             .iter()
             .map(|s| {
@@ -726,7 +721,7 @@ mod tests {
             .unwrap();
         }
         let focus = |ctx: &Ctx| {
-            let mut got = statuses(ctx, &entries, &live, None);
+            let mut got = statuses(ctx, &entries, &live, &Shown::default());
             add_focus(ctx, &mut got);
             got.iter()
                 .map(|s| {
@@ -775,7 +770,7 @@ mod tests {
         stuck.record.created_at = Some(5);
         let entries = [entry("a", t.path()), other, stuck];
         let live = [live("a", Some(LiveStatus::Waiting(None)), None)];
-        let all = statuses(&ctx, &entries, &live, None);
+        let all = statuses(&ctx, &entries, &live, &Shown::default());
         let names = |f: Filter| -> Vec<String> {
             all.iter()
                 .filter(|s| f.keeps(s))
@@ -808,7 +803,13 @@ mod tests {
 
     /// Counts how often it's asked for its tabs.
     #[derive(Default)]
-    struct Counting(std::cell::Cell<u32>);
+    struct Counting(std::sync::atomic::AtomicU32);
+
+    impl Counting {
+        fn get(&self) -> u32 {
+            self.0.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
 
     impl Runner for Counting {
         fn kind(&self) -> RunnerKind {
@@ -837,7 +838,7 @@ mod tests {
             unreachable!()
         }
         fn tabs(&self, _: &dyn crate::sys::Sys) -> Option<Tabs> {
-            self.0.set(self.0.get() + 1);
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Some(Tabs::default())
         }
     }
@@ -862,27 +863,28 @@ mod tests {
         let sys = Arc::new(FakeSys::new(t.path()));
         let ctx = Ctx::load(sys.clone(), t.path()).unwrap();
         let runner = Counting::default();
+        let runners = Runners::only(&runner);
         let mut lister = Lister::new();
         let want = Want::default();
         // Nothing runs: not asked, and nothing to list.
-        let got = lister.look(&ctx, &runner, &want);
-        assert_eq!((runner.0.get(), got.records, got.rows.len()), (0, 0, 0));
+        let got = lister.look(&ctx, &runners, &want);
+        assert_eq!((runner.get(), got.records, got.rows.len()), (0, 0, 0));
         run_claude(&t, &sys, 41, "a");
         // What runs changed.
-        lister.look(&ctx, &runner, &want);
-        assert_eq!(runner.0.get(), 1);
+        lister.look(&ctx, &runners, &want);
+        assert_eq!(runner.get(), 1);
         for _ in 2..5 {
-            lister.look(&ctx, &runner, &want);
+            lister.look(&ctx, &runners, &want);
         }
-        assert_eq!(runner.0.get(), 1);
+        assert_eq!(runner.get(), 1);
         // The fifth look after the first.
-        lister.look(&ctx, &runner, &want);
-        assert_eq!(runner.0.get(), 2);
-        lister.look(&ctx, &runner, &want);
-        assert_eq!(runner.0.get(), 2);
+        lister.look(&ctx, &runners, &want);
+        assert_eq!(runner.get(), 2);
+        lister.look(&ctx, &runners, &want);
+        assert_eq!(runner.get(), 2);
         run_claude(&t, &sys, 42, "b");
-        lister.look(&ctx, &runner, &want);
-        assert_eq!(runner.0.get(), 3);
+        lister.look(&ctx, &runners, &want);
+        assert_eq!(runner.get(), 3);
     }
 
     #[test]
@@ -941,7 +943,7 @@ mod tests {
                 .collect()
         };
         let asked = || sys.calls().iter().filter(|c| c.program == "gh").count();
-        let got = lister.look(&ctx, &Counting::default(), &want);
+        let got = lister.look(&ctx, &Runners::only(Counting::default()), &want);
         // web has no GitHub name to ask by.
         assert_eq!(
             prs(&got),
@@ -953,10 +955,10 @@ mod tests {
         );
         assert_eq!(asked(), 1);
         sys.set_now(1000 + PRS_EVERY as u64 - 1);
-        lister.look(&ctx, &Counting::default(), &want);
+        lister.look(&ctx, &Runners::only(Counting::default()), &want);
         assert_eq!(asked(), 1);
         sys.set_now(1000 + PRS_EVERY as u64);
-        lister.look(&ctx, &Counting::default(), &want);
+        lister.look(&ctx, &Runners::only(Counting::default()), &want);
         assert_eq!(asked(), 2);
     }
 
@@ -979,7 +981,7 @@ mod tests {
             },
             ..Want::default()
         };
-        let got = Lister::new().look(&ctx, &Counting::default(), &want);
+        let got = Lister::new().look(&ctx, &Runners::only(Counting::default()), &want);
         let names: Vec<_> = got.rows.iter().filter_map(|s| s.name.as_deref()).collect();
         assert_eq!((names, got.records), (vec!["b"], 2));
     }

@@ -160,9 +160,26 @@ impl Ctx {
         self.sys.env_nonempty(var).filter(|_| !self.inside_shared())
     }
 
-    /// iTerm's id for the session yo runs in (`ITERM_SESSION_ID`).
-    pub fn own_tab_env(&self) -> Option<String> {
-        self.own_env("ITERM_SESSION_ID")
+    /// The pane yo runs in, as the runner showing it names it (iTerm:
+    /// `ITERM_SESSION_ID`). `None` outside any, or inside a shared server,
+    /// whose environment is another session's. Runners can nest (tmux in
+    /// iTerm sets both variables), so the first kind in
+    /// [`runner::RunnerKind::ALL`] that finds one wins: an inner runner is
+    /// listed before an outer one.
+    pub fn own_pane(&self) -> Option<runner::OwnPane> {
+        runner::RunnerKind::ALL
+            .iter()
+            .find_map(|&k| {
+                k.own_pane(&*self.sys)
+                    .map(|id| runner::OwnPane { runner: k, id })
+            })
+            .filter(|_| !self.inside_shared())
+    }
+
+    /// The runner new sessions launch on. Only iTerm so far; a `runner`
+    /// setting (#150) chooses it.
+    pub fn launch_runner(&self) -> runner::RunnerKind {
+        runner::RunnerKind::Iterm
     }
 
     /// The ledger record yo launched this session for (`YO_SESSION_KEY`).

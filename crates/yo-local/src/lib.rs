@@ -13,7 +13,7 @@ use yo_core::plan::{Action, Note, Plan, Report, execute};
 use yo_core::reach::{
     ResumeOpts, check_resume, ensure_guest, entry, plan_focus_key, plan_reach, plan_resume,
 };
-use yo_core::runner::{LaunchSpec, Launched, Runner};
+use yo_core::runner::{LaunchSpec, Launched, Runners, Shown};
 use yo_core::status::{self, Lister, SessionStatus, Status, Want};
 use yo_core::sweep::{self, SweepOpts, plan_sweep};
 use yo_proto::{
@@ -24,17 +24,17 @@ use yo_proto::{
 /// The yo API over this machine's ledger, harnesses and runner.
 pub struct Local {
     ctx: Ctx,
-    runner: Box<dyn Runner + Send>,
+    runners: Runners<'static>,
     lister: Lister,
     /// Where it was started: sweep never removes the worktree it's in.
     cwd: PathBuf,
 }
 
 impl Local {
-    pub fn new(ctx: Ctx, runner: Box<dyn Runner + Send>, cwd: PathBuf) -> Local {
+    pub fn new(ctx: Ctx, runners: Runners<'static>, cwd: PathBuf) -> Local {
         Local {
             ctx,
-            runner,
+            runners,
             lister: Lister::new(),
             cwd,
         }
@@ -43,7 +43,7 @@ impl Local {
     /// `plan`, run, and what it said.
     fn run(&self, plan: &Plan) -> Result<Vec<String>, Error> {
         let mut notes = Notes::default();
-        execute(&self.ctx, plan, &*self.runner, &mut notes).map_err(err)?;
+        execute(&self.ctx, plan, &self.runners, &mut notes).map_err(err)?;
         Ok(notes.0)
     }
 
@@ -69,10 +69,10 @@ impl Local {
                 .unwrap_or_else(|| e.key.0.clone());
             let only = d.only.as_deref();
             let c =
-                plan_down_children_of(&self.ctx, &*self.runner, &who, YES, only).map_err(err)?;
+                plan_down_children_of(&self.ctx, &self.runners, &who, YES, only).map_err(err)?;
             Ok(Planned::Children(name, c))
         } else {
-            let (other, plan) = plan_down_named(&self.ctx, &*self.runner, &e, YES).map_err(err)?;
+            let (other, plan) = plan_down_named(&self.ctx, &self.runners, &e, YES).map_err(err)?;
             Ok(Planned::One(Box::new(other), plan))
         }
     }
@@ -123,7 +123,7 @@ impl Api for Local {
             prs: true,
             ..Want::default()
         };
-        let listing = self.lister.look(&self.ctx, &*self.runner, &want);
+        let listing = self.lister.look(&self.ctx, &self.runners, &want);
         let repos: BTreeSet<String> = listing.rows.iter().filter_map(|s| s.repo.clone()).collect();
         let harnesses: BTreeSet<String> = listing.rows.iter().map(|s| s.harness.clone()).collect();
         let keep = status::Filter {
@@ -171,7 +171,13 @@ impl Api for Local {
     fn resume(&mut self, key: &str) -> Result<Done, Error> {
         let e = entry(&self.ctx, key).map_err(err)?;
         let live = self.ctx.live();
-        let shown = || (!live.is_empty()).then(|| self.runner.tabs(&*self.ctx.sys))?;
+        let shown = || {
+            if live.is_empty() {
+                Shown::default()
+            } else {
+                self.runners.shown(&*self.ctx.sys)
+            }
+        };
         check_resume(&self.ctx, &e, &live, shown).map_err(err)?;
         let (e, mut notes) = self.reachable(key)?;
         let plan = plan_resume(&self.ctx, &e, &ResumeOpts::default()).map_err(err)?;

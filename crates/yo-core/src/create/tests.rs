@@ -8,7 +8,7 @@ use super::*;
 use crate::fake::{FakeSys, TempDir, ok};
 use crate::harness::{Argv, Capabilities, LiveSession};
 use crate::plan::{Report, execute};
-use crate::runner::{DryLaunch, Launched};
+use crate::runner::{Launched, RunnerKind, Runners};
 use crate::sys::Sys;
 
 const ID: &str = "11111111-2222-4333-8444-555555555555";
@@ -182,8 +182,11 @@ fn a_new_branch_from_the_base() {
         l.argv.env,
         [("YO_SESSION_KEY".into(), "src__api-worktrees__feat".into())]
     );
-    // The record that gets the tab it opens in.
+    // The record that gets the tab it opens in, naming the runner that
+    // opens it.
     assert_eq!(l.record, Some(record(&p).key.clone()));
+    assert_eq!(l.runner, RunnerKind::Iterm);
+    assert_eq!(r.runner, Some(l.runner));
     assert_eq!(l.argv.command, "claude --permission-mode auto");
     // After the settings layer (`--settings FILE`).
     assert_eq!(l.argv.args[2..6], ["--name", "feat", "--session-id", ID]);
@@ -544,7 +547,7 @@ fn executing_runs_git_records_and_launches() {
         t.git("api", &a, "");
     }
     let mut rep = Rec::default();
-    execute(&ctx, &p, &DryLaunch, &mut rep).unwrap();
+    execute(&ctx, &p, &Runners::dry(), &mut rep).unwrap();
     let git: Vec<String> = t
         .sys
         .calls()
@@ -564,7 +567,7 @@ fn executing_runs_git_records_and_launches() {
     let p = t.plan(|r| r.args = args(&["feat"])).unwrap();
     let mut rep = Rec::default();
     assert!(matches!(
-        execute(&ctx, &p, &DryLaunch, &mut rep),
+        execute(&ctx, &p, &Runners::dry(), &mut rep),
         Err(Error::Failed(_))
     ));
     assert!(ctx.ledger().all().is_empty());
@@ -843,7 +846,7 @@ fn mirroring_copies_only_ignored_files() {
         }],
     };
     let mut rep = Notes::default();
-    execute(&t.ctx(), &plan, &DryLaunch, &mut rep).unwrap();
+    execute(&t.ctx(), &plan, &Runners::dry(), &mut rep).unwrap();
     assert_eq!(fs::read_to_string(w.join(".env")).unwrap(), ".env");
     assert!(!w.join(".tracked").exists());
     assert_eq!(fs::read_to_string(w.join(".there")).unwrap(), "mine");
@@ -966,13 +969,13 @@ fn a_codex_worktree_of_a_repo_codex_hasnt_trusted_asks_first() {
         notes: Vec::new(),
         actions: asks(&p).into_iter().cloned().collect(),
     };
-    execute(&t.ctx(), &only, &DryLaunch, &mut no).unwrap();
+    execute(&t.ctx(), &only, &Runners::dry(), &mut no).unwrap();
     assert!(no.1[1].starts_with("Codex will ask to trust"), "{:?}", no.1);
     let cfg = t.home.join(".codex/config.toml");
     assert!(!cfg.exists());
     // Said yes: the clone's entry, and no question next time.
     let mut yes = Answers(true, Vec::new());
-    execute(&t.ctx(), &only, &DryLaunch, &mut yes).unwrap();
+    execute(&t.ctx(), &only, &Runners::dry(), &mut yes).unwrap();
     assert!(
         fs::read_to_string(&cfg)
             .unwrap()

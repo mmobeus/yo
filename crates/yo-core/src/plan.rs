@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::end::{Ended, QUIT_WAIT, end_session, exits_within};
 use crate::harness::{Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
-use crate::runner::{Focused, LaunchSpec, Launched, Runner, Typed, tty_of};
+use crate::runner::{Focused, LaunchSpec, Launched, OwnPane, RunnerKind, Runners, Typed, tty_of};
 use crate::sys::CommandSpec;
 use crate::{Ctx, Error, Result, git};
 
@@ -106,15 +106,17 @@ pub enum Action {
         remote: String,
         base: String,
     },
-    /// Closes the tab yo runs in (iTerm's `session` id), or else the tab
-    /// `tab` its session was recorded in. `session` `None`: not in one.
+    /// Closes the tab holding `pane`, the one yo runs in, through the
+    /// runner that shows it, or else the tab `tab` its session was
+    /// recorded in. `pane` `None`: not in one.
     CloseOwnTab {
-        session: Option<String>,
+        pane: Option<OwnPane>,
         tab: Option<String>,
     },
-    /// Closes another session's tab (as the runner gave it), every member
+    /// Closes another session's tab (as its `runner` gave it), every member
     /// of it: only one yo confirmed is that session's while planning.
     CloseTab {
+        runner: RunnerKind,
         tab: String,
     },
     /// Ends a running session (`harness`'s session `id`, process `pid`) the
@@ -136,6 +138,8 @@ pub enum Action {
     /// said to tear it down anyway), when it says so and goes on, and
     /// `EndSession` ends it.
     QuitSession {
+        /// The runner its record names, which types into it.
+        runner: RunnerKind,
         harness: String,
         id: String,
         pid: u32,
@@ -148,6 +152,8 @@ pub enum Action {
     /// its tab brought forward, and `message` typed in. With `background`,
     /// `message` is typed into its terminal and its tab left where it is.
     Focus {
+        /// The runner its record names, which reaches it.
+        runner: RunnerKind,
         /// The harness it runs on, by name.
         harness: String,
         pid: u32,
@@ -202,10 +208,10 @@ pub trait Report {
     }
 }
 
-/// Runs `plan`'s actions in order, stopping at the first that fails. A
-/// ledger record that can't be written is only a warning: the session still
-/// runs, and only `resume-all` loses it.
-pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report) -> Result<()> {
+/// Runs `plan`'s actions in order, stopping at the first that fails, each
+/// through the runner it names. A ledger record that can't be written is
+/// only a warning: the session still runs, and only `resume-all` loses it.
+pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Report) -> Result<()> {
     let sys = &*ctx.sys;
     for n in &plan.notes {
         out.note(n);
@@ -362,18 +368,19 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                     }
                 }
             }
-            Action::CloseOwnTab { session, tab } => match session {
+            Action::CloseOwnTab { pane, tab } => match pane {
                 None => out.note(&Note::Warn(
                     "not running inside an iTerm2 session; no tab to close".into(),
                 )),
-                Some(s) => {
-                    if !runner.close_own_tab(sys, s, tab.as_deref()) {
+                Some(p) => {
+                    let s = &p.id;
+                    if !runners.get(p.runner).close_own_tab(sys, s, tab.as_deref()) {
                         out.note(&Note::Info(format!("dry close: the tab of {s}")));
                     }
                 }
             },
-            Action::CloseTab { tab } => {
-                if !runner.close_tab(sys, tab) {
+            Action::CloseTab { runner, tab } => {
+                if !runners.get(*runner).close_tab(sys, tab) {
                     out.note(&Note::Info(format!("dry close: tab {tab}")));
                 }
             }
@@ -383,7 +390,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 pid,
                 after_close,
             } => {
-                if !runner.ends_sessions() {
+                if !runners.ends_sessions() {
                     out.note(&Note::Info(format!(
                         "dry end: the {harness} session {id} (pid {pid})"
                     )));
@@ -411,6 +418,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 }
             }
             Action::QuitSession {
+                runner,
                 harness,
                 id,
                 pid,
@@ -426,7 +434,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 let alive = ctx.live().iter().any(|l| l.id == *id && l.pid == *pid);
                 let on_it = alive && tty_of(sys, *pid).as_deref() == Some(tty.as_str());
                 let typed = if on_it {
-                    runner.type_line(sys, tty, &keys.clear, line)
+                    runners.get(*runner).type_line(sys, tty, &keys.clear, line)
                 } else {
                     Typed::NotFound
                 };
@@ -471,7 +479,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 }
             }
             Action::Launch(spec) => {
-                let l = runner.launch(sys, spec)?;
+                let l = runners.get(spec.runner).launch(sys, spec)?;
                 if let (
                     Launched::Opened { tab: Some(t), .. } | Launched::Reused { tab: Some(t), .. },
                     Some(k),
@@ -484,6 +492,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 out.launched(spec, &l);
             }
             Action::Focus {
+                runner,
                 harness,
                 pid,
                 tty,
@@ -507,6 +516,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                     out.note(&n);
                     quiet = None;
                 }
+                let runner = runners.get(*runner);
                 let got = match (tty, tab, quiet) {
                     // Only its terminal will do: a tab showing iTerm's CLI
                     // view would type into the shell.

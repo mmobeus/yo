@@ -8,7 +8,7 @@ use yo_core::harness::LiveSession;
 use yo_core::ledger::Entry;
 use yo_core::plan::{Action, BranchSpec, Note, Plan, Report};
 use yo_core::registry::Mode;
-use yo_core::runner::Tabs;
+use yo_core::runner::Shown;
 use yo_core::runner::{LaunchSpec, Launched};
 use yo_core::status::{Filter, Listing, SessionStatus, Status, Want, statuses};
 
@@ -186,7 +186,7 @@ pub fn frame(text: &str, rows: Option<usize>) -> String {
 }
 
 /// The rows of an ambiguous name, with the session ids that tell them apart.
-pub fn matches(ctx: &Ctx, entries: &[Entry], live: &[LiveSession], shown: Option<&Tabs>) -> String {
+pub fn matches(ctx: &Ctx, entries: &[Entry], live: &[LiveSession], shown: &Shown) -> String {
     let rows = statuses(ctx, entries, live, shown);
     let columns = [
         Column::State,
@@ -463,7 +463,7 @@ fn action(a: &Action) -> String {
                 .unwrap_or_default()
         ),
         Action::CloseOwnTab { .. } => "close this tab".to_string(),
-        Action::CloseTab { tab } => format!("close its tab {tab}"),
+        Action::CloseTab { tab, .. } => format!("close its tab {tab}"),
         Action::EndSession {
             harness,
             pid,

@@ -9,7 +9,7 @@ use crate::fake::{FakeSys, TempDir, ok};
 use crate::ledger::Record;
 use crate::plan::execute;
 use crate::realgit::{GitSys, Said, run};
-use crate::runner::DryLaunch;
+use crate::runner::{OwnPane, RunnerKind, Runners};
 
 struct T {
     _dir: TempDir,
@@ -96,7 +96,7 @@ fn a_worktree_is_removed_its_branch_kept() {
     let t = T::new();
     t.in_worktree("");
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:UUID");
-    let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &t.wt(), DownOpts::default()).unwrap();
+    let (found, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
     assert_eq!(
         found,
         Found::Worktree {
@@ -121,7 +121,10 @@ fn a_worktree_is_removed_its_branch_kept() {
             },
             Action::DropRecord(Key("src__api-worktrees__feat".into())),
             Action::CloseOwnTab {
-                session: Some("w0t1p0:UUID".into()),
+                pane: Some(OwnPane {
+                    runner: RunnerKind::Iterm,
+                    id: "w0t1p0:UUID".into(),
+                }),
                 tab: None,
             },
         ]
@@ -134,7 +137,7 @@ fn uncommitted_work_needs_discard_with_yes() {
     t.in_worktree(" M f\n?? new\n");
     let m = refused(plan_down(
         &t.ctx(),
-        &DryLaunch,
+        &Runners::dry(),
         &t.wt(),
         DownOpts {
             yes: true,
@@ -155,7 +158,7 @@ fn uncommitted_work_needs_discard_with_yes() {
             discard: true,
         },
     ] {
-        let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &t.wt(), o).unwrap();
+        let (found, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), o).unwrap();
         assert!(matches!(found, Found::Worktree { dirty, .. } if dirty.len() == 2));
         assert!(matches!(
             plan.actions[0],
@@ -179,7 +182,7 @@ fn an_agents_home_is_refused() {
     );
     let m = refused(plan_down(
         &t.ctx(),
-        &DryLaunch,
+        &Runners::dry(),
         &t.wt(),
         DownOpts {
             yes: true,
@@ -199,7 +202,12 @@ fn an_unknown_repo_is_refused() {
         &["rev-parse", "--show-toplevel"],
         &other.display().to_string(),
     );
-    let m = refused(plan_down(&t.ctx(), &DryLaunch, &other, DownOpts::default()));
+    let m = refused(plan_down(
+        &t.ctx(),
+        &Runners::dry(),
+        &other,
+        DownOpts::default(),
+    ));
     assert_eq!(m, "couldn't identify the repo from its remotes");
 }
 
@@ -208,7 +216,7 @@ fn in_place_touches_nothing_on_disk() {
     let t = T::new();
     let dir = t.home.join("src/api");
     // Not a yo worktree: only its record and the tab.
-    let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()).unwrap();
+    let (found, plan) = plan_down(&t.ctx(), &Runners::dry(), &dir, DownOpts::default()).unwrap();
     assert_eq!(
         found,
         Found::InPlace {
@@ -219,7 +227,7 @@ fn in_place_touches_nothing_on_disk() {
     assert_eq!(
         plan.actions,
         [Action::CloseOwnTab {
-            session: None,
+            pane: None,
             tab: None
         }]
     );
@@ -234,8 +242,13 @@ fn in_place_touches_nothing_on_disk() {
             ..Record::default()
         },
     );
-    let (found, _) =
-        plan_down(&t.ctx(), &DryLaunch, &dir.join("sub"), DownOpts::default()).unwrap();
+    let (found, _) = plan_down(
+        &t.ctx(),
+        &Runners::dry(),
+        &dir.join("sub"),
+        DownOpts::default(),
+    )
+    .unwrap();
     assert!(matches!(found, Found::InPlace { key: Some(Key(k)), .. } if k == "id-a"));
     // Two there: neither, unless something picks one.
     t.record(
@@ -248,18 +261,23 @@ fn in_place_touches_nothing_on_disk() {
         },
     );
     // Two there, and nothing to pick one: refused, tab left open (#52).
-    let m = refused(plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()));
+    let m = refused(plan_down(
+        &t.ctx(),
+        &Runners::dry(),
+        &dir,
+        DownOpts::default(),
+    ));
     assert_eq!(
         m,
         "refusing: yo can't tell which of the sessions in place here is this one:\n        id-a\n        id-b\n    Run yo down from the session's own tab, or yo forget the one to drop."
     );
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "b");
-    let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()).unwrap();
+    let (found, plan) = plan_down(&t.ctx(), &Runners::dry(), &dir, DownOpts::default()).unwrap();
     assert!(matches!(found, Found::InPlace { key: Some(Key(k)), .. } if k == "id-b"));
     assert_eq!(plan.actions[0], Action::DropRecord(Key("id-b".into())));
     // YO_SESSION_KEY names it outright.
     t.sys.set_env("YO_SESSION_KEY", "id-a");
-    let (found, _) = plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()).unwrap();
+    let (found, _) = plan_down(&t.ctx(), &Runners::dry(), &dir, DownOpts::default()).unwrap();
     assert!(matches!(found, Found::InPlace { key: Some(Key(k)), .. } if k == "id-a"));
 }
 
@@ -267,7 +285,7 @@ fn in_place_touches_nothing_on_disk() {
 fn planning_runs_nothing_that_changes() {
     let t = T::new();
     t.in_worktree(" M f\n");
-    let _ = plan_down(&t.ctx(), &DryLaunch, &t.wt(), DownOpts::default());
+    let _ = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default());
     for c in t.sys.calls() {
         let sub = c.args.get(2).map(String::as_str);
         assert!(
@@ -355,12 +373,12 @@ fn a_teardown_against_real_git() {
 
     // Clean, with a commit not pushed: the worktree goes, its branch (and
     // the commit) stays, and only its own record is dropped.
-    let (found, plan) = plan_down(&ctx, &DryLaunch, &wt("feat"), yes).unwrap();
+    let (found, plan) = plan_down(&ctx, &Runners::dry(), &wt("feat"), yes).unwrap();
     assert!(
         matches!(&found, Found::Worktree { dirty, unpushed, .. } if dirty.is_empty() && unpushed.len() == 1),
         "{found:?}"
     );
-    execute(&ctx, &plan, &DryLaunch, &mut Said(Vec::new())).unwrap();
+    execute(&ctx, &plan, &Runners::dry(), &mut Said(Vec::new())).unwrap();
     assert!(!wt("feat").exists());
     assert!(run(&clone, &["branch", "--list", "feat"]).contains("feat"));
     assert!(!run(&clone, &["worktree", "list"]).contains("api-worktrees/feat"));
@@ -369,14 +387,14 @@ fn a_teardown_against_real_git() {
 
     // Clean when planned, dirty by the time it runs: the plan didn't ask
     // for --force, so git refuses and everything stays, the record too.
-    let (_, plan) = plan_down(&ctx, &DryLaunch, &wt("late"), yes).unwrap();
+    let (_, plan) = plan_down(&ctx, &Runners::dry(), &wt("late"), yes).unwrap();
     assert!(plan.actions.contains(&Action::RemoveWorktree {
         repo: clone.clone(),
         path: wt("late"),
         force: false,
     }));
     fs::write(wt("late").join("new"), "x").unwrap();
-    assert!(execute(&ctx, &plan, &DryLaunch, &mut Said(Vec::new())).is_err());
+    assert!(execute(&ctx, &plan, &Runners::dry(), &mut Said(Vec::new())).is_err());
     assert!(wt("late").join("new").is_file());
     assert!(recorded("late"));
 }
@@ -459,7 +477,13 @@ fn from_a_shell_its_session_is_ended_before_the_tab_closes() {
     let t = T::new();
     running(&t);
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CLI");
-    let (_, plan) = plan_down(&t.ctx(), &Closer::default(), &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(
+        &t.ctx(),
+        &Runners::only(Closer::default()),
+        &t.wt(),
+        DownOpts::default(),
+    )
+    .unwrap();
     assert_eq!(
         plan.actions[3..],
         [
@@ -470,7 +494,10 @@ fn from_a_shell_its_session_is_ended_before_the_tab_closes() {
                 after_close: false,
             },
             Action::CloseOwnTab {
-                session: Some("w0t1p0:CLI".into()),
+                pane: Some(OwnPane {
+                    runner: RunnerKind::Iterm,
+                    id: "w0t1p0:CLI".into(),
+                }),
                 tab: None,
             },
         ]
@@ -481,7 +508,7 @@ fn from_a_shell_its_session_is_ended_before_the_tab_closes() {
     };
     let closer = Closer::default();
     let mut said = Said(Vec::new());
-    execute(&t.ctx(), &run, &closer, &mut said).unwrap();
+    execute(&t.ctx(), &run, &Runners::only(&closer), &mut said).unwrap();
     // Its shell hung up, which takes claude with it; then the tab.
     assert_eq!(t.sys.signals(), [(20, crate::sys::Signal::Hup)]);
     assert_eq!(said.0, ["ended the claude session (pid 30)"]);
@@ -491,13 +518,97 @@ fn from_a_shell_its_session_is_ended_before_the_tab_closes() {
     );
 }
 
+/// `running`, on the second runner, in its tab `@3`.
+fn running_on_second(t: &T) {
+    running(t);
+    t.record(
+        "src__api-worktrees__feat",
+        Record {
+            worktree: t.wt(),
+            session_id: Some("s1".into()),
+            runner: Some(RunnerKind::Second),
+            tab: Some("@3".into()),
+            ..Record::default()
+        },
+    );
+}
+
+#[test]
+fn from_inside_it_its_tab_is_closed_through_its_own_runner() {
+    let t = T::new();
+    running_on_second(&t);
+    t.sys.set_env("YO_TEST_SECOND_PANE", "%5");
+    t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s1");
+    let second = crate::runner::Recorder::default();
+    let runners = Runners::pair(crate::runner::Untouched, &second);
+    let (_, plan) = plan_down(&t.ctx(), &runners, &t.wt(), DownOpts::default()).unwrap();
+    let close = plan.actions.last().unwrap().clone();
+    assert_eq!(
+        close,
+        Action::CloseOwnTab {
+            pane: Some(OwnPane {
+                runner: RunnerKind::Second,
+                id: "%5".into(),
+            }),
+            tab: Some("@3".into()),
+        }
+    );
+    let run = Plan {
+        notes: vec![],
+        actions: vec![close],
+    };
+    execute(&t.ctx(), &run, &runners, &mut Said(Vec::new())).unwrap();
+    assert_eq!(second.calls(), [r#"close own %5 Some("@3")"#]);
+    // In another runner's pane (it wins, listed first), the recorded tab
+    // isn't one that runner gave: only its own pane is closed.
+    t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CHAT");
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
+    assert_eq!(
+        plan.actions.last(),
+        Some(&Action::CloseOwnTab {
+            pane: Some(OwnPane {
+                runner: RunnerKind::Iterm,
+                id: "w0t1p0:CHAT".into(),
+            }),
+            tab: None,
+        })
+    );
+}
+
+#[test]
+fn from_a_shell_its_tab_is_matched_through_its_own_runner() {
+    // Its recorded tab is the one the pane's runner says yo runs in: ended.
+    let t = T::new();
+    running_on_second(&t);
+    t.sys.set_env("YO_TEST_SECOND_PANE", "%5");
+    let second = crate::runner::Recorder::default();
+    let runners = Runners::pair(crate::runner::Untouched, &second);
+    let (_, plan) = plan_down(&t.ctx(), &runners, &t.wt(), DownOpts::default()).unwrap();
+    assert!(
+        plan.actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { pid: 30, .. }))
+    );
+    // From an iTerm pane, its tab can't be told to be this one: left running.
+    let t = T::new();
+    running_on_second(&t);
+    t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CLI");
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
+    assert!(
+        !plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::EndSession { .. }))
+    );
+}
+
 #[test]
 fn from_inside_it_a_detached_helper_ends_it_after_the_close() {
     let t = T::new();
     running(&t);
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CHAT");
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s1");
-    let (_, plan) = plan_down(&t.ctx(), &DryLaunch, &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
     assert_eq!(
         plan.actions[3..],
         [
@@ -509,7 +620,10 @@ fn from_inside_it_a_detached_helper_ends_it_after_the_close() {
             },
             // By its recorded tab too: shown CLI, iTerm doesn't list the chat.
             Action::CloseOwnTab {
-                session: Some("w0t1p0:CHAT".into()),
+                pane: Some(OwnPane {
+                    runner: RunnerKind::Iterm,
+                    id: "w0t1p0:CHAT".into(),
+                }),
                 tab: Some("pty-W/40".into()),
             },
         ]
@@ -518,7 +632,13 @@ fn from_inside_it_a_detached_helper_ends_it_after_the_close() {
         notes: vec![],
         actions: plan.actions[3..].to_vec(),
     };
-    execute(&t.ctx(), &run, &Closer::default(), &mut Said(Vec::new())).unwrap();
+    execute(
+        &t.ctx(),
+        &run,
+        &Runners::only(Closer::default()),
+        &mut Said(Vec::new()),
+    )
+    .unwrap();
     assert!(t.sys.signals().is_empty());
     let sp = t.sys.spawned();
     assert_eq!(sp.len(), 1);
@@ -532,7 +652,7 @@ fn a_session_not_running_is_left_alone_and_a_dry_run_ends_nothing() {
     running(&t);
     // Not running: nothing to end.
     fs::remove_file(t.home.join(".claude/sessions/30.json")).unwrap();
-    let (_, plan) = plan_down(&t.ctx(), &DryLaunch, &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
     assert!(
         !plan
             .actions
@@ -542,7 +662,13 @@ fn a_session_not_running_is_left_alone_and_a_dry_run_ends_nothing() {
     // Running, under a dry runner: said, not done.
     running(&t);
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CLI");
-    let (_, plan) = plan_down(&t.ctx(), &Closer::default(), &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(
+        &t.ctx(),
+        &Runners::only(Closer::default()),
+        &t.wt(),
+        DownOpts::default(),
+    )
+    .unwrap();
     let end: Vec<Action> = plan
         .actions
         .into_iter()
@@ -555,7 +681,7 @@ fn a_session_not_running_is_left_alone_and_a_dry_run_ends_nothing() {
             notes: vec![],
             actions: end,
         },
-        &DryLaunch,
+        &Runners::dry(),
         &mut said,
     )
     .unwrap();
@@ -570,11 +696,11 @@ fn from_inside_it_with_no_tab_to_close_it_is_left_running() {
     let t = T::new();
     running(&t);
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "s1");
-    let (_, plan) = plan_down(&t.ctx(), &DryLaunch, &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
     assert_eq!(
         plan.actions[3..],
         [Action::CloseOwnTab {
-            session: None,
+            pane: None,
             tab: Some("pty-W/40".into()),
         }]
     );
@@ -587,7 +713,13 @@ fn from_a_shell_in_another_tab_it_is_left_running() {
     let t = T::new();
     running(&t);
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:OTHER");
-    let (_, plan) = plan_down(&t.ctx(), &Elsewhere, &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(
+        &t.ctx(),
+        &Runners::only(&Elsewhere),
+        &t.wt(),
+        DownOpts::default(),
+    )
+    .unwrap();
     assert!(
         !plan
             .actions
@@ -601,7 +733,7 @@ fn from_a_shell_in_another_tab_it_is_left_running() {
         )]
     );
     // A runner that can't say which tab it's in ends nothing either.
-    let (_, plan) = plan_down(&t.ctx(), &DryLaunch, &t.wt(), DownOpts::default()).unwrap();
+    let (_, plan) = plan_down(&t.ctx(), &Runners::dry(), &t.wt(), DownOpts::default()).unwrap();
     assert!(
         !plan
             .actions
@@ -654,7 +786,13 @@ fn from_the_cli_its_in_place_session_is_found_by_its_tab() {
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:CLI");
 
     // In tab pty-W/40: b's.
-    let (found, plan) = plan_down(&t.ctx(), &Closer::default(), &dir, DownOpts::default()).unwrap();
+    let (found, plan) = plan_down(
+        &t.ctx(),
+        &Runners::only(Closer::default()),
+        &dir,
+        DownOpts::default(),
+    )
+    .unwrap();
     assert!(matches!(found, Found::InPlace { key: Some(Key(k)), .. } if k == "id-b"));
     assert_eq!(
         plan.actions,
@@ -667,13 +805,22 @@ fn from_the_cli_its_in_place_session_is_found_by_its_tab() {
                 after_close: false,
             },
             Action::CloseOwnTab {
-                session: Some("w0t1p0:CLI".into()),
+                pane: Some(OwnPane {
+                    runner: RunnerKind::Iterm,
+                    id: "w0t1p0:CLI".into(),
+                }),
                 tab: None,
             },
         ]
     );
     // In tab pty-W/9: a's.
-    let (found, plan) = plan_down(&t.ctx(), &Elsewhere, &dir, DownOpts::default()).unwrap();
+    let (found, plan) = plan_down(
+        &t.ctx(),
+        &Runners::only(&Elsewhere),
+        &dir,
+        DownOpts::default(),
+    )
+    .unwrap();
     assert!(matches!(found, Found::InPlace { key: Some(Key(k)), .. } if k == "id-a"));
     assert!(plan.actions.contains(&Action::EndSession {
         harness: "claude".into(),
@@ -685,7 +832,7 @@ fn from_the_cli_its_in_place_session_is_found_by_its_tab() {
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:OTHER");
     let m = refused(plan_down(
         &t.ctx(),
-        &Closer::default(),
+        &Runners::only(Closer::default()),
         &dir,
         DownOpts::default(),
     ));
@@ -757,9 +904,9 @@ fn from_inside_a_shared_daemon_nothing_of_the_environments_is_touched() {
     );
     t.sys.set_env("CLAUDE_CODE_SESSION_ID", "starter");
     assert_eq!(t.ctx().own_session().as_deref(), Some("c1"));
-    assert_eq!(t.ctx().own_tab_env(), None);
+    assert_eq!(t.ctx().own_pane(), None);
 
-    let (found, plan) = plan_down(&t.ctx(), &DryLaunch, &dir, DownOpts::default()).unwrap();
+    let (found, plan) = plan_down(&t.ctx(), &Runners::dry(), &dir, DownOpts::default()).unwrap();
     assert!(
         matches!(&found, Found::InPlace { key: Some(k), .. } if k.0 == "id-c1"),
         "{found:?}"

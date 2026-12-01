@@ -248,7 +248,7 @@ TUI calls, and grows with it:
   `Listing` carries the repos and harnesses among all the records, for
   choosing a filter, and when it was looked at. It depends on nothing of
   yo's.
-- **`yo-local`** holds one `status::Lister`, the context and the runner
+- **`yo-local`** holds one `status::Lister`, the context and the runners
   `yo-cli` chose (so `YO_DRY_LAUNCH` holds), and maps the core's rows to the
   API's. `focus` goes through `reach::plan_focus_key`, the same plan
   `yo NAME` runs for a running session, and returns its notes. Each
@@ -878,7 +878,11 @@ As built in phase 1, the trait has `kind`, for ledger records; `launch`,
 which also returns the tab it opened, for the record; `focus` (by terminal,
 else by recorded tab); `close_own_tab`; `tabs`, what the runner shows, for
 `tab_of`; and `ends_sessions`, false for the dry runner (`YO_DRY_LAUNCH`), which
-says what it would do and does none of it. `locate`, `deliver` and `retitle`
+says what it would do and does none of it. Since #148 there's one runner per
+`RunnerKind` (`Runners`), and a session is reached through the one its
+record names (see [Runners: beyond iTerm](#runners-beyond-iterm)); what they
+show is kept per kind (`Shown`), so a recorded tab is looked for only in its
+own runner's. `locate`, `deliver` and `retitle`
 below are the shape for later. A launch carries the harness's command already
 built (`Argv`), so a plan shows the exact command line.
 
@@ -1018,9 +1022,9 @@ pub struct LaunchSpec {
 ## Runners: beyond iTerm
 
 Research for #145 (2026-11-30): what it takes to run sessions somewhere
-other than iTerm2, tmux first, and to run yo on Linux. None of it is built;
-the build issues proposed on #145 are where it would be, and
-[ordering](#ordering) says in what order.
+other than iTerm2, tmux first, and to run yo on Linux. Only part 1 of the
+runner seam is built (#148); the build issues proposed on #145 are where the
+rest would be, and [ordering](#ordering) says in what order.
 
 ### Where iTerm and macOS show today
 
@@ -1031,16 +1035,19 @@ dependency is macOS-only. What's left is behaviour, in three kinds.
 **Runner-specific, but outside the runner.** A second runner needs these
 behind the trait first:
 
-- **One runner acts on everything.** `yo-cli` builds `Iterm` (or
-  `DryLaunch`) in two places in `run.rs`, and records are written with
-  `RunnerKind::Iterm` hard-coded (`create.rs`, `agent.rs`, and
-  `DryLaunch::kind`). `Record.runner` is shown (`yo sessions -o json`
-  has it, through `SessionStatus.runner`) but never used to choose a
-  runner, so a record's runner doesn't decide what reaches it.
-- **Tab ids:** `valid_tab` accepts only iTerm's `<window id>/<tab id>`, and
-  the ledger drops any other `tab` as no tab.
-- **"Which pane am I in":** `Ctx::own_tab_env` reads `ITERM_SESSION_ID`, and
-  `yo title` reads it itself.
+- **One runner acts on everything.** Done in #148: `Runners` holds one
+  runner per kind, and each plan action names the one it goes through: a
+  record's own (`Record::runner`, absent meaning iTerm) to reach, resume,
+  quit or close it, and `Ctx::launch_runner` (iTerm until #150's setting)
+  for a new session, whose record is written with that same kind.
+  `YO_DRY_LAUNCH` gives a `DryLaunch` for each kind.
+- **Tab ids:** done in #148: `RunnerKind::valid_tab` hands the check to
+  each kind (iTerm's `<window id>/<tab id>` is in `iterm.rs`), and
+  `Record::tab` checks a tab against its own record's runner.
+- **"Which pane am I in":** done in #148: `RunnerKind::own_pane` reads each
+  runner's own variable (iTerm's `ITERM_SESSION_ID`), and `Ctx::own_pane`
+  says which runner's pane yo is in and its id, for `down`, `teardown`,
+  `title` and `adopt`.
 - **Commands calling iTerm directly:** `yo adopt`, `yo title` and the hidden
   `_type-in-pane` call `Iterm::own_title`, `own_tab`, `mark_own`,
   `resync_titles`, `retitle_own`, `hold_title` and `type_when_free`.
@@ -1233,8 +1240,9 @@ someone uses it without tmux, so none is proposed yet.
 
 ### Ordering
 
-1. **The runner seam**, with no change in behaviour: the runner chosen per
-   record, ids checked by their runner, the own-pane variable, title and
+1. **The runner seam**, with no change in behaviour. Part 1 done (#148):
+   the runner chosen per record, ids checked by their runner, the own-pane
+   variable. Part 2 (#149): title and
    adopt behind the trait, pane visibility answered by the runner, setup
    steps and settings per runner. It comes before both tmux and phase 5:
    the ACP runner needs the same seam (records with different runners, a

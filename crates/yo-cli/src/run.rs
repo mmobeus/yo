@@ -16,7 +16,7 @@ use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
 use yo_core::runner::iterm::{Iterm, Retype};
 use yo_core::runner::terminal_rows;
-use yo_core::runner::{DryLaunch, Runner, Tabs, WindowChoice};
+use yo_core::runner::{Runners, Shown, Where, WindowChoice};
 use yo_core::status::Lister;
 use yo_core::sys::Sys;
 
@@ -118,10 +118,10 @@ fn go(
             if !ctx.sys.interactive() {
                 return Err("yo tui needs a terminal".into());
             }
-            let runner = runner(&ctx);
+            let runners = runners(&ctx);
             yo_tui::run(Box::new(yo_local::Local::new(
                 ctx,
-                runner,
+                runners,
                 cwd.to_path_buf(),
             )))?;
             return Ok(0);
@@ -154,7 +154,7 @@ fn go(
                 ctx.harness(h)?;
             }
             // Adopts live sessions first, as bash does.
-            let listing = Lister::new().look(&ctx, &*runner(&ctx), &render::want(args));
+            let listing = Lister::new().look(&ctx, &runners(&ctx), &render::want(args));
             for a in &listing.adopted {
                 writeln!(err, "adopted {} ({}) from a live session", a.name, a.id)?;
             }
@@ -185,12 +185,12 @@ fn watch(
         ctx.harness(h)?;
     }
     out.write_all(render::CLEAR.as_bytes())?;
-    let runner = runner(ctx);
+    let runners = runners(ctx);
     let want = render::want(args);
     let mut lister = Lister::new();
     loop {
         // Adopted without saying so: a note would be drawn over.
-        let listing = lister.look(ctx, &*runner, &want);
+        let listing = lister.look(ctx, &runners, &want);
         let text = render::sessions(ctx, &listing, args)?;
         let frame = render::frame(&text, terminal_rows(&*ctx.sys));
         if out
@@ -217,23 +217,24 @@ fn loaded(sys: Arc<dyn Sys>, cwd: &Path, dry: bool) -> yo_core::Result<Ctx> {
     Ok(ctx)
 }
 
-/// The runner commands use: iTerm, or with `YO_DRY_LAUNCH` one that only
-/// says what it would do.
-pub fn runner(ctx: &Ctx) -> Box<dyn Runner + Send> {
+/// The runners commands use, each session reached through the one its
+/// record names: the real ones, or with `YO_DRY_LAUNCH` ones that only say
+/// what they would do.
+pub fn runners(ctx: &Ctx) -> Runners<'static> {
     if ctx.sys.env_nonempty("YO_DRY_LAUNCH").is_some() {
-        Box::new(DryLaunch)
+        Runners::dry()
     } else {
-        Box::new(Iterm::new(&ctx.registry.defaults))
+        Runners::real(&ctx.registry.defaults)
     }
 }
 
-/// What the runner shows, to tell running sessions with a tab from those
+/// What the runners show, to tell running sessions with a tab from those
 /// without; not asked when nothing runs.
-pub fn shown(ctx: &Ctx, live: &[yo_core::harness::LiveSession]) -> Option<Tabs> {
+pub fn shown(ctx: &Ctx, live: &[yo_core::harness::LiveSession]) -> Shown {
     if live.is_empty() {
-        return None;
+        return Shown::default();
     }
-    runner(ctx).tabs(&*ctx.sys)
+    runners(ctx).shown(&*ctx.sys)
 }
 
 /// Whether any flag (or `--`) was given: `yo NAME --flag` always creates.
@@ -311,7 +312,17 @@ fn up(
         Resolved::Live(l) => {
             let name = &up.args[0];
             (
-                plan_focus(&ctx, &l.harness, l.pid, None, name, None, typing)?,
+                // No record names its runner: iTerm's, as for a record
+                // naming none.
+                plan_focus(
+                    &ctx,
+                    &l.harness,
+                    l.pid,
+                    Where::default(),
+                    name,
+                    None,
+                    typing,
+                )?,
                 false,
             )
         }
@@ -344,7 +355,7 @@ fn up(
                         &ctx,
                         &l.harness,
                         l.pid,
-                        None,
+                        Where::default(),
                         &format!("{name}'s home"),
                         None,
                         typing,
@@ -524,12 +535,7 @@ fn ambiguous(ctx: &Ctx, a: &Ambiguous) -> Box<dyn std::error::Error> {
     };
     if !a.entries.is_empty() {
         let live = ctx.live();
-        s.push_str(&render::matches(
-            ctx,
-            &a.entries,
-            &live,
-            shown(ctx, &live).as_ref(),
-        ));
+        s.push_str(&render::matches(ctx, &a.entries, &live, &shown(ctx, &live)));
     }
     s.push_str("yo: be more specific (use the session id)");
     s.into()
@@ -547,11 +553,8 @@ fn run_plan(
         out.write_all(render::dry_run(plan).as_bytes())?;
         return Ok(0);
     }
-    let dry_launch = ctx.sys.env_nonempty("YO_DRY_LAUNCH").is_some();
     let mut report = render::Progress::new(out).asking(at_terminal(ctx));
-    let iterm = Iterm::new(&ctx.registry.defaults);
-    let runner: &dyn Runner = if dry_launch { &DryLaunch } else { &iterm };
-    execute(ctx, plan, runner, &mut report)?;
+    execute(ctx, plan, &runners(ctx), &mut report)?;
     if ready {
         report.finish()?;
     }

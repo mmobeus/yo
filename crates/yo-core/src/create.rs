@@ -10,7 +10,7 @@ use crate::harness::{Harness, IdPolicy, PrepareAsk, SessionSpec};
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, BranchSpec, Note, Plan};
 use crate::registry::{Mode, Repo};
-use crate::runner::{LaunchSpec, RunnerKind, WindowChoice};
+use crate::runner::{LaunchSpec, WindowChoice};
 use crate::{Ctx, Error, Result, git, naming};
 
 /// `yo [flags] [REPO|PROFILE] [INPUT] [EXTRA]`, as parsed.
@@ -392,6 +392,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         Mode::Worktree => Key::for_worktree(&sys.home(), &wt),
     };
     let brief = (!brief.is_empty()).then_some(brief);
+    let runner = ctx.launch_runner();
     let record = Record {
         worktree: wt.clone(),
         session_id: id.clone(),
@@ -409,7 +410,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         from: req.from.clone(),
         by_id: mode == Mode::Here,
         harness: Some(harness.name().to_string()),
-        runner: Some(RunnerKind::Iterm),
+        runner: Some(runner),
         created_at: Some(sys.unix_now()),
         ..Record::default()
     };
@@ -442,6 +443,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         title,
         argv,
         window: req.window,
+        runner,
         group,
         record: Some(key),
         reuse: false,
