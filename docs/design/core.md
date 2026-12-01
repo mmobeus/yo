@@ -1580,23 +1580,25 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   there's a message and `--via` isn't `tab`, and only if no other running
   session of the harness has that name (the relay addresses by name, so it
   could reach the other). The yo API's `send` (`yo tui`'s `m`) plans with
-  the default, so it relays too when it can't find the tab.
+  the default, so it relays too when it can't find the tab. When the
+  runner can't find the tab (`Focused::NotFound`), the message goes
+  through the relay instead, and yo says so. A session that needs you
+  isn't refused for the relay, as it is for an unseen typed Enter: a
+  peer's message waits in its inbox, and never answers a prompt.
 - **The relay's prompt can't be steered by what it carries,** as far as
-  yo can make it: the recipient is refused if it has a control character
-  (a newline), and the text sits between markers made from a fresh v4 UUID
-  per run, which the text can't fake. The check after the run is still
-  what decides: whatever the model did, only one exact call counts. When the runner can't find the tab
-  (`Focused::NotFound`), the message goes through the relay instead, and
-  yo says so. A session that needs you isn't refused for the relay, as it
-  is for an unseen typed Enter: a peer's message waits in its inbox, and
-  never answers a prompt.
+  yo can make it: the recipient is refused if it's empty, over 200
+  characters or has a control character (a newline), and the text sits
+  between markers made from a fresh v4 UUID per run, which the text can't
+  fake. The check after the run is still what decides: whatever the model
+  did, only one exact call counts.
 - **`--via=tab|relay`** is built. `bg` comes with background sessions,
   and the `messages` setting isn't built yet. `--via=relay` takes a NAME
   yo has no session for as a session's name, for the first harness with a
   relay (Claude), and the relay looks it up: a
   `claude --bg` session is reached this way, since yo's live sessions
-  leave background ones out until step 2. It never starts or resumes a
-  session.
+  leave background ones out until step 2. Neither `--via` ever starts or
+  resumes a session: a stopped one, an agent whose home isn't running and
+  a NAME naming nothing (for `tab`) are refused.
 - **Dry runners (`YO_DRY_LAUNCH`) dry the relay too**: it says what it
   would send, so a sandbox can't message a real session. A sandbox with
   its own `HOME` can't run the relay anyway: `claude -p` isn't logged in

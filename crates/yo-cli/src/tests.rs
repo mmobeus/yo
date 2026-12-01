@@ -2159,6 +2159,15 @@ fn via_never_starts_or_resumes_a_session() {
             &["--via=tab", "nosuch", "hi"],
             "yo: --via is for messaging a running session; no session is named 'nosuch'\n",
         ),
+        (
+            // An agent whose home is stopped: resumed without --via.
+            &["--via=tab", "cindy", "hi"],
+            "yo: Cindy's home isn't running, and --via=tab types into a running session's tab only; without --via, yo NAME 'text' resumes it with your message\n",
+        ),
+        (
+            &["--via=tab", "cindy-home", "hi"],
+            "yo: cindy-home isn't running, and --via=tab types into a running session's tab only; without --via, yo NAME 'text' resumes it with your message\n",
+        ),
     ] {
         let out = yo(&sys, t.path(), args);
         assert_eq!(
@@ -2175,6 +2184,51 @@ fn via_never_starts_or_resumes_a_session() {
             .any(|c| c.program == "osascript" || c.program == "env"),
         "{:?}",
         sys.calls()
+    );
+}
+
+#[test]
+fn via_reaches_a_running_agents_home_and_a_live_home() {
+    let (t, sys) = homes();
+    // Named as Claude names them, so the relay could address them; ops's
+    // session isn't in the ledger, only live.
+    let sessions = t.path().join(".claude/sessions");
+    for (pid, id, dir, name) in [
+        (41, "s-c", "src/api-worktrees/agent-cindy", "cindy-home"),
+        (42, "s-o", "src/ops", "ops-1"),
+    ] {
+        fs::write(
+            sessions.join(format!("{pid}.json")),
+            format!(
+                r#"{{"pid": {pid}, "sessionId": "{id}", "cwd": "{}", "name": "{name}", "status": "idle"}}"#,
+                t.path().join(dir).display()
+            ),
+        )
+        .unwrap();
+    }
+    fs::remove_file(t.path().join(".local/state/yo/sessions/ops.json")).unwrap();
+
+    // By default, relayed if its tab can't be found; --via=tab never.
+    let out = yo(&sys, t.path(), &["--dry-run", "cindy", "hi"]);
+    assert!(
+        out.out
+            .contains("(if yo can't find its tab: relay it to cindy-home)"),
+        "{}",
+        out.out
+    );
+    let out = yo(&sys, t.path(), &["--via=tab", "--dry-run", "cindy", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        out.out,
+        "dry run: would\n  - bring forward the tab of pid 41 (/dev/ttys009), then type: hi\ndry run: nothing changed.\n"
+    );
+
+    // A live session in a home, by the home's NAME.
+    let out = yo(&sys, t.path(), &["--via=relay", "--dry-run", "ops", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        out.out,
+        "dry run: would\n  - relay to ops-1, as another session's message: hi\ndry run: nothing changed.\n"
     );
 }
 

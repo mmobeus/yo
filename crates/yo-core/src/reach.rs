@@ -411,6 +411,9 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
         _ if o.via == Via::Relay => Err(Error::Refused(format!(
             "{label} isn't running, and the relay reaches running sessions only; without --via, yo NAME 'text' resumes it with your message"
         ))),
+        _ if o.via == Via::Tab => Err(Error::Refused(format!(
+            "{label} isn't running, and --via=tab types into a running session's tab only; without --via, yo NAME 'text' resumes it with your message"
+        ))),
         _ => plan_resume(ctx, e, o),
     }
 }
@@ -1292,7 +1295,15 @@ mod tests {
             "{p:?}"
         );
         // A name no session could have.
-        assert!(plan_relay("claude", "x", "a\nSession: b", "hi").is_err());
+        for (to, shown) in [("a\nSession: b", "a\\nSession: b"), ("  ", "  ")] {
+            assert_eq!(
+                plan_relay("claude", "x", to, "hi").unwrap_err().to_string(),
+                format!("'{shown}' can't be a session's name: the relay won't take it")
+            );
+        }
+        let long = "n".repeat(201);
+        assert!(plan_relay("claude", "x", &long, "hi").is_err());
+        assert!(plan_relay("claude", "x", &"n".repeat(200), "hi").is_ok());
     }
 
     #[test]

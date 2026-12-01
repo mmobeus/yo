@@ -393,8 +393,9 @@ would relay.
 stopped one is refused, and so is a session whose Claude name another
 running Claude session has too (the relay addresses by name, so it could
 reach the other; without `--via`, such a session isn't relayed to either).
-`--via=tab` never starts a session either: a NAME that names none, or a
-home with none, is refused. A NAME yo has no session for is taken as a Claude
+`--via=tab` never starts or resumes a session either: a NAME that names
+none, a home or agent's home with none running, and a stopped session are
+refused. A NAME yo has no session for is taken as a Claude
 session's name, which the relay looks up: one started outside yo, such as a
 `claude --bg` one. An agent's NAME is refused (use its home session's
 name). `--via` with a flag that starts a session is refused.
