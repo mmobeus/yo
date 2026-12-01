@@ -335,7 +335,8 @@ pub fn statuses(
 /// person (Codex): needs you, when its hook logged that it asked for one
 /// after the session last wrote anything. An answer either way has the
 /// harness write again, which clears it. The log is read only when there's
-/// such a session; one yo can't read leaves them working.
+/// such a session. A day file yo can't read hides only what was logged
+/// there: a prompt logged on any other day still counts.
 fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
     let harnesses = harness::all();
     let says = |name: &str| {
@@ -352,9 +353,7 @@ fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
     if ask.is_empty() {
         return;
     }
-    let needs = EventLog::new(&*ctx.sys, &ctx.paths)
-        .needs_input(&ask)
-        .unwrap_or_default();
+    let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&ask);
     for s in all {
         if s.state != Status::Working {
             continue;
@@ -382,7 +381,7 @@ fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
 /// logged means none was asked, which needs yo's hooks current and
 /// approved.
 pub(crate) fn asked(needs: &NeedsInput, l: &LiveSession) -> Option<(i64, Option<String>)> {
-    let (ts, why) = needs.get(&(l.harness.clone(), l.id.clone()))?;
+    let (ts, why) = needs.asked.get(&(l.harness.clone(), l.id.clone()))?;
     (*ts > l.updated_at).then(|| (*ts, Some(why.replace('_', " ")).filter(|w| !w.is_empty())))
 }
 
