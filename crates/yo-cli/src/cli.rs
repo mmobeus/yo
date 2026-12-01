@@ -236,6 +236,11 @@ pub struct Up {
     /// bringing the tab forward.
     #[arg(long)]
     pub no_focus: bool,
+    /// How a message reaches a running session: tab (typed in) or relay
+    /// (a Claude session's SendMessage, as another session's message).
+    /// Default: typed, else relayed when yo can't find its tab.
+    #[arg(long, value_name = "tab|relay", value_parser = via)]
+    pub via: Option<yo_core::reach::Via>,
     /// Say what would happen, and change nothing.
     #[arg(long, short = 'n')]
     pub dry_run: bool,
@@ -376,6 +381,9 @@ pub struct Agent {
     pub model: Option<String>,
     #[command(flatten)]
     pub window: Window,
+    /// `yo NAME --via=tab`'s, for NAME an agent (`--via=relay` refuses one).
+    #[arg(skip)]
+    pub via: Option<yo_core::reach::Via>,
 }
 
 #[derive(Debug, Args)]
@@ -436,6 +444,14 @@ fn runner_kind(v: &str) -> Result<yo_core::runner::RunnerKind, String> {
             .collect();
         format!("one of {}", all.join(", "))
     })
+}
+
+fn via(v: &str) -> Result<yo_core::reach::Via, String> {
+    match v {
+        "tab" => Ok(yo_core::reach::Via::Tab),
+        "relay" => Ok(yo_core::reach::Via::Relay),
+        _ => Err("one of tab, relay".to_string()),
+    }
 }
 
 fn agent_name(v: &str) -> Result<String, String> {

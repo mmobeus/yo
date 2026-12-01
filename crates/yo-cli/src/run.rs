@@ -11,7 +11,9 @@ use yo_core::ledger::State;
 use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
 use yo_core::plan::{Note, Plan, Report, execute};
-use yo_core::reach::{ResumeOpts, Typing, ensure_guest, plan_focus, plan_reach, where_live};
+use yo_core::reach::{
+    ResumeOpts, Typing, Via, ensure_guest, plan_focus, plan_reach, plan_relay_to, where_live,
+};
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
 use yo_core::runner::terminal_rows;
@@ -280,14 +282,24 @@ fn up(
     let entries = ctx.ledger().all();
     let message = up.args.get(1).cloned();
     no_focus_needs_message(up.no_focus, message.as_deref())?;
+    let via = up.via.unwrap_or_default();
+    if up.via.is_some() && has_flags(up) {
+        return Err("--via is for messaging a running session, not for starting one".into());
+    }
+    let relay_text = message.as_deref().filter(|m| !m.is_empty());
+    if via == Via::Relay && relay_text.is_none() {
+        return Err("--via=relay needs a message: the relay only carries one".into());
+    }
     let opts = ResumeOpts {
         message: message.clone(),
         background: up.no_focus,
+        via,
         ..ResumeOpts::default()
     };
     let typing = Typing {
         message: message.as_deref(),
         background: up.no_focus,
+        via,
     };
     let commands = crate::cli::command_names();
     let found = resolve(
@@ -299,8 +311,16 @@ fn up(
         &commands.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(|a| ambiguous(&ctx, &a))?;
+    let name = up.args.first().map_or("", String::as_str);
+    if via == Via::Relay {
+        let plan = plan_relay_to(&ctx, &found, name, relay_text.unwrap_or_default())?;
+        return run_plan(&ctx, &plan, up.dry_run, false, out);
+    }
+    if up.via.is_some() {
+        found.check_via(name)?;
+    }
     if up.no_focus {
-        found.check_background(up.args.first().map_or("", String::as_str))?;
+        found.check_background(name)?;
     }
     let (plan, ready) = match found {
         Resolved::New => return create(up, &mut ctx, cwd, out),
@@ -318,6 +338,7 @@ fn up(
                 dry_run: up.dry_run,
                 model: None,
                 window: Window::default(),
+                via: up.via,
             };
             return agent(&ctx, &a, out);
         }
@@ -439,6 +460,7 @@ fn agent(
             model: a.model.clone(),
             window: window(&a.window),
             background: a.no_focus,
+            via: a.via.unwrap_or_default(),
         },
     )?;
     let launches = plan

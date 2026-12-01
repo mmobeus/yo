@@ -105,6 +105,12 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
             "{label} has no session to message without bringing its tab forward; start it with `yo agent {name}`"
         )));
     }
+    // So is one sent `--via` a way: it reaches a running session only.
+    if o.via != crate::reach::Via::Auto {
+        return Err(Error::Refused(format!(
+            "{label} has no running session for --via to reach; start it with `yo agent {name}`"
+        )));
+    }
 
     // An agent's home runs on its repo's harness: the persona needs one
     // that has agents.

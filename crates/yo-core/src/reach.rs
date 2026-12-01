@@ -27,6 +27,22 @@ pub struct ResumeOpts {
     /// For a running session: type the message without bringing its tab
     /// forward. A stopped one opens in a tab as ever.
     pub background: bool,
+    /// How a message reaches a running session.
+    pub via: Via,
+}
+
+/// How a message reaches a running session (`--via`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Via {
+    /// Typed into its tab; through the relay when yo can't find its tab
+    /// and the relay can reach it (a Claude session).
+    #[default]
+    Auto,
+    /// Typed into its tab, and only that.
+    Tab,
+    /// Through the relay, and only that: the session gets it as another
+    /// session's message ([`crate::harness::Harness::relay`]).
+    Relay,
 }
 
 /// What reaching a running session types into it.
@@ -37,6 +53,7 @@ pub struct Typing<'a> {
     /// every harness (`Runner::type_line`, as `yo down` types Codex's
     /// `/quit`). Only with a message.
     pub background: bool,
+    pub via: Via,
 }
 
 /// A running session's tab: brought forward, with the message typed in,
@@ -58,6 +75,46 @@ pub fn plan_focus(
 ) -> Result<Plan> {
     let message = typing.message.filter(|m| !m.is_empty());
     let live = ctx.live();
+    let takes_relay = ctx.harness(harness).is_ok_and(|h| h.relay().is_some());
+    // Its name to the relay: what its harness calls it, which for a session
+    // yo started is the name yo gave it.
+    let own_name = live
+        .iter()
+        .find(|l| l.pid == pid)
+        .and_then(|l| l.name.clone())
+        .filter(|n| !n.is_empty() && takes_relay);
+    // A name another live session of its harness has too could reach
+    // either: the relay addresses by name only.
+    let shared_name = own_name.as_ref().is_some_and(|n| {
+        live.iter()
+            .filter(|l| l.harness == harness && l.name.as_ref() == Some(n))
+            .count()
+            > 1
+    });
+    let relay_name = own_name.clone().filter(|_| !shared_name);
+    if typing.via == Via::Relay {
+        let Some(m) = message else {
+            return Err(Error::Refused(
+                "--via=relay needs a message: the relay only carries one".to_string(),
+            ));
+        };
+        if !takes_relay {
+            return Err(Error::Refused(format!(
+                "{label} runs on {harness}, which has no relay: only typing into its tab reaches it"
+            )));
+        }
+        if let (true, Some(n)) = (shared_name, &own_name) {
+            return Err(Error::Refused(format!(
+                "more than one running {harness} session is named {n}, and the relay addresses sessions by name: it couldn't tell {label} from the other"
+            )));
+        }
+        let Some(to) = relay_name else {
+            return Err(Error::Refused(format!(
+                "yo can't tell {label}'s name, which the relay addresses it by"
+            )));
+        };
+        return plan_relay(harness, label, &to, m);
+    }
     // A session in a shared server has no tab of its own to find.
     if let Some(how) = live
         .iter()
@@ -109,8 +166,111 @@ pub fn plan_focus(
             reach,
             message: message.map(str::to_string),
             background,
+            relay: relay_name.filter(|_| typing.via == Via::Auto && message.is_some()),
         }],
     })
+}
+
+/// `message` sent through `harness`'s relay to its session named `to`
+/// (what `label` names, for the progress). A name with a control
+/// character (a newline, say) is refused: no session has one, and it
+/// could steer the relay.
+pub fn plan_relay(harness: &str, label: &str, to: &str, message: &str) -> Result<Plan> {
+    if to.trim().is_empty() || to.len() > 200 || to.chars().any(char::is_control) {
+        return Err(Error::Refused(format!(
+            "'{}' can't be a session's name: the relay won't take it",
+            to.escape_default()
+        )));
+    }
+    Ok(Plan {
+        notes: Vec::new(),
+        actions: vec![Action::Relay {
+            harness: harness.to_string(),
+            label: label.to_string(),
+            to: to.to_string(),
+            message: message.to_string(),
+        }],
+    })
+}
+
+/// `yo NAME --via=relay 'message'`: what NAME resolved to (`found`),
+/// reached through the relay only, never started or resumed. A running
+/// session is relayed to by its name; a NAME yo has no session for is
+/// taken as one ([`plan_relay_named`]). An agent, a home with no session,
+/// and a stopped session are refused.
+pub fn plan_relay_to(
+    ctx: &Ctx,
+    found: &crate::resolve::Resolved,
+    name: &str,
+    message: &str,
+) -> Result<Plan> {
+    use crate::resolve::{HomeTarget, Resolved};
+    let typing = Typing {
+        message: Some(message),
+        background: false,
+        via: Via::Relay,
+    };
+    let opts = ResumeOpts {
+        message: Some(message.to_string()),
+        via: Via::Relay,
+        ..ResumeOpts::default()
+    };
+    match found {
+        Resolved::New | Resolved::NearCommand { .. } => plan_relay_named(ctx, name, message),
+        Resolved::Agent(n) => Err(Error::Refused(format!(
+            "{n} is an agent; --via=relay takes a running session's name (yo sessions lists them)"
+        ))),
+        Resolved::Home {
+            target: HomeTarget::New,
+            ..
+        } => Err(Error::Refused(format!(
+            "no session is running in {name}'s home for the relay to reach"
+        ))),
+        Resolved::Live(l) => {
+            plan_focus(ctx, &l.harness, l.pid, Where::default(), name, None, typing)
+        }
+        Resolved::Home {
+            target: HomeTarget::Live(l),
+            ..
+        } => plan_focus(
+            ctx,
+            &l.harness,
+            l.pid,
+            Where::default(),
+            &format!("{name}'s home"),
+            None,
+            typing,
+        ),
+        Resolved::Ledger(e, st) => {
+            let label = e.record.name.clone().unwrap_or_else(|| name.to_string());
+            plan_reach(ctx, e, *st, &label, &opts)
+        }
+        Resolved::Home {
+            target: HomeTarget::Ledger(e, st),
+            ..
+        } => {
+            let label = format!("{name}'s home ({})", e.record.name.as_deref().unwrap_or(""));
+            plan_reach(ctx, e, *st, &label, &opts)
+        }
+    }
+}
+
+/// `message` sent through the relay to a session yo has none named `name`
+/// for: one started outside yo (Claude's `claude --bg`, say), which only
+/// the relay can look up by its name. The first harness with a relay
+/// carries it.
+pub fn plan_relay_named(ctx: &Ctx, name: &str, message: &str) -> Result<Plan> {
+    let Some(h) = ctx.harnesses.iter().find(|h| h.relay().is_some()) else {
+        return Err(Error::Refused(
+            "no harness yo has can relay a message".to_string(),
+        ));
+    };
+    let mut plan = plan_relay(h.name(), name, name, message)?;
+    plan.notes.push(Note::Info(format!(
+        "yo has no session named {name}: the relay looks for a {} session of that name",
+        h.name()
+    )));
+    Ok(plan)
 }
 
 /// Whether a message can be typed unseen into `l`, a running session of
@@ -245,8 +405,15 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
             Typing {
                 message: o.message.as_deref(),
                 background: o.background,
+                via: o.via,
             },
         ),
+        _ if o.via == Via::Relay => Err(Error::Refused(format!(
+            "{label} isn't running, and the relay reaches running sessions only; without --via, yo NAME 'text' resumes it with your message"
+        ))),
+        _ if o.via == Via::Tab => Err(Error::Refused(format!(
+            "{label} isn't running, and --via=tab types into a running session's tab only; without --via, yo NAME 'text' resumes it with your message"
+        ))),
         _ => plan_resume(ctx, e, o),
     }
 }
@@ -711,6 +878,7 @@ mod tests {
             window: WindowChoice::Window,
             // A stopped session opens in a tab all the same.
             background: true,
+            via: Via::Auto,
         };
         let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
         let l = launch(&p);
@@ -965,6 +1133,203 @@ mod tests {
             said.0[1].ends_with("(your message was not delivered);"),
             "{:?}",
             said.0
+        );
+    }
+
+    /// A relay's stream-json: one `SendMessage` to `to` with `message`, and
+    /// its result.
+    fn relayed(to: &str, message: &str, success: bool) -> crate::sys::Output {
+        let call = serde_json::json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t1", "name": "SendMessage",
+             "input": {"to": to, "message": message}}]}});
+        let inner = serde_json::json!({"success": success, "message": "not reachable"}).to_string();
+        let result = serde_json::json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": inner}]}]}});
+        crate::fake::ok(&format!("{call}\n{result}\n"))
+    }
+
+    #[test]
+    fn a_claude_session_yo_cant_type_into_gets_the_relay() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        // Running, named, and on no terminal yo can type into.
+        let dir = t.path().join(".claude/sessions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("43.json"),
+            format!(
+                r#"{{"pid": 43, "sessionId": "{ID}", "cwd": "{}", "name": "feat-cl", "status": "idle"}}"#,
+                t.path().join("src/api-worktrees/feat").display()
+            ),
+        )
+        .unwrap();
+        sys.add_process(43, "claude", None);
+        let e = entry(&t);
+        let reach = |st: State, via: Via| {
+            plan_reach(
+                &c,
+                &e,
+                st,
+                "feat",
+                &ResumeOpts {
+                    message: Some("hi".into()),
+                    via,
+                    ..ResumeOpts::default()
+                },
+            )
+        };
+
+        // By default it's typed, and relayed (by its Claude name) only when
+        // yo can't find its tab.
+        let p = reach(State::Running { pid: 43 }, Via::Auto).unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Focus { relay: Some(r), .. }] if r == "feat-cl"),
+            "{p:?}"
+        );
+        // Dry runners touch no session: the relay only says what it would.
+        let mut said = Said::default();
+        execute(&c, &p, &Runners::dry(), &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            [
+                "feat is running (pid 43), but not in any iTerm2 tab yo can find, so yo relays your message;",
+                "dry relay to feat-cl: hi",
+            ]
+        );
+        let cmd = crate::harness::claude::relay::command(&c, "feat-cl", "hi");
+        let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
+        sys.answer("env", &args, relayed("feat-cl", "hi", true));
+        let mut said = Said::default();
+        execute(&c, &p, &Runners::only(&Tabbed), &mut said).unwrap();
+        assert_eq!(
+            said.0[1],
+            "delivered to feat-cl with SendMessage, from yo-relay: it reads as another session's message, not yours"
+        );
+        assert_eq!(sys.calls().last().unwrap().stdin, cmd.stdin);
+        // A failed delivery is an error, and says so.
+        sys.answer("env", &args, relayed("feat-cl", "hi", false));
+        let err = execute(&c, &p, &Runners::only(&Tabbed), &mut Said::default()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "your message was not delivered to feat-cl: SendMessage failed: not reachable"
+        );
+
+        // --via=tab: typed or nothing.
+        let p = reach(State::Running { pid: 43 }, Via::Tab).unwrap();
+        assert!(matches!(
+            &p.actions[..],
+            [Action::Focus { relay: None, .. }]
+        ));
+        // --via=relay: only the relay, whatever its tab.
+        let p = reach(State::Running { pid: 43 }, Via::Relay).unwrap();
+        assert_eq!(
+            p.actions,
+            [Action::Relay {
+                harness: "claude".into(),
+                label: "feat".into(),
+                to: "feat-cl".into(),
+                message: "hi".into()
+            }]
+        );
+        // The relay reaches running sessions only.
+        let err = reach(State::Ready, Via::Relay).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("feat isn't running, and the relay reaches running sessions only"),
+            "{err}"
+        );
+
+        // No message, nothing to relay.
+        let p = plan_reach(
+            &c,
+            &e,
+            State::Running { pid: 43 },
+            "feat",
+            &ResumeOpts::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            &p.actions[..],
+            [Action::Focus { relay: None, .. }]
+        ));
+        let session = |pid: u32, name: Option<&str>, status: &str| {
+            let name = name.map_or_else(String::new, |n| format!(r#""name": "{n}", "#));
+            fs::write(
+                dir.join(format!("{pid}.json")),
+                format!(
+                    r#"{{"pid": {pid}, "sessionId": "{ID}", "cwd": "{}", {name}"status": {status}}}"#,
+                    t.path().join("src/api-worktrees/feat").display()
+                ),
+            )
+            .unwrap();
+        };
+        // Waiting on a prompt: a peer's message waits in its inbox, and
+        // can't answer the prompt as a typed Enter could.
+        session(
+            43,
+            Some("feat-cl"),
+            r#""waiting", "waitingFor": "permission prompt""#,
+        );
+        let p = reach(State::Running { pid: 43 }, Via::Relay).unwrap();
+        assert!(matches!(&p.actions[..], [Action::Relay { to, .. }] if to == "feat-cl"));
+        // No name to address it by.
+        session(43, None, r#""idle""#);
+        let err = reach(State::Running { pid: 43 }, Via::Relay).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "yo can't tell feat's name, which the relay addresses it by"
+        );
+        // A name another running session has too could reach either.
+        session(43, Some("feat-cl"), r#""idle""#);
+        session(44, Some("feat-cl"), r#""idle""#);
+        sys.add_process(44, "claude", None);
+        let err = reach(State::Running { pid: 43 }, Via::Relay).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("more than one running claude session is named feat-cl"),
+            "{err}"
+        );
+        let p = reach(State::Running { pid: 43 }, Via::Auto).unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Focus { relay: None, .. }]),
+            "{p:?}"
+        );
+        // A name no session could have.
+        for (to, shown) in [("a\nSession: b", "a\\nSession: b"), ("  ", "  ")] {
+            assert_eq!(
+                plan_relay("claude", "x", to, "hi").unwrap_err().to_string(),
+                format!("'{shown}' can't be a session's name: the relay won't take it")
+            );
+        }
+        let long = "n".repeat(201);
+        assert!(plan_relay("claude", "x", &long, "hi").is_err());
+        assert!(plan_relay("claude", "x", &"n".repeat(200), "hi").is_ok());
+    }
+
+    #[test]
+    fn the_relay_reaches_claude_sessions_only() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        fake.running(&[("c1", 40, t.path())]);
+        sys.add_process(40, "codex", None);
+        let mut e = entry(&t);
+        e.record.harness = Some("codex".into());
+        let o = |via| ResumeOpts {
+            message: Some("hi".into()),
+            via,
+            ..ResumeOpts::default()
+        };
+        let err =
+            plan_reach(&c, &e, State::Running { pid: 40 }, "feat", &o(Via::Relay)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "feat runs on codex, which has no relay: only typing into its tab reaches it"
+        );
+        let p = plan_reach(&c, &e, State::Running { pid: 40 }, "feat", &o(Via::Auto)).unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Focus { relay: None, .. }]),
+            "{p:?}"
         );
     }
 

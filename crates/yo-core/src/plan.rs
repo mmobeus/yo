@@ -169,6 +169,20 @@ pub enum Action {
         message: Option<String>,
         /// Typed without bringing its tab forward (only with a message).
         background: bool,
+        /// Its name to its harness's relay, if it has one
+        /// ([`crate::harness::Harness::relay`]): where `message` goes when
+        /// yo can't find its tab.
+        relay: Option<String>,
+    },
+    /// `message` sent through `harness`'s relay
+    /// ([`crate::harness::Harness::relay`]) to its session named `to`,
+    /// which gets it as another session's, not its person's.
+    Relay {
+        harness: String,
+        /// What the progress calls it.
+        label: String,
+        to: String,
+        message: String,
     },
 }
 
@@ -505,6 +519,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 reach,
                 message,
                 background,
+                relay,
             } => {
                 let mut quiet = message.as_deref().filter(|_| *background);
                 // Checked again just before it's typed: it may have reached
@@ -580,6 +595,14 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                             .unwrap_or_default()
                     ))),
                     Focused::NotFound => {
+                        if let (Some(to), Some(m)) = (relay, message.as_deref()) {
+                            out.note(&Note::Info(format!(
+                                "{label} is running (pid {pid}), but not in any {} tab yo can find, so yo relays your message;",
+                                kind.name()
+                            )));
+                            relay_one(ctx, runners, harness, to, m, out)?;
+                            continue;
+                        }
                         let lost = if message.is_some() {
                             " (your message was not delivered)"
                         } else {
@@ -609,8 +632,49 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     }
                 }
             }
+            Action::Relay {
+                harness,
+                label,
+                to,
+                message,
+            } => {
+                out.note(&Note::Info(format!(
+                    "{label}: sending your message through the relay;"
+                )));
+                relay_one(ctx, runners, harness, to, message, out)?;
+            }
         }
     }
+    Ok(())
+}
+
+/// Sends `message` to `harness`'s session named `to` through its relay,
+/// saying it arrives as another session's message; only says it would
+/// with dry runners (`YO_DRY_LAUNCH`), which touch no session. A failed
+/// delivery is an error.
+fn relay_one(
+    ctx: &Ctx,
+    runners: &Runners<'_>,
+    harness: &str,
+    to: &str,
+    message: &str,
+    out: &mut dyn Report,
+) -> Result<()> {
+    let Some(relay) = ctx.harness(harness)?.relay() else {
+        return Err(Error::Refused(format!(
+            "{harness} has no relay; your message was not delivered to {to}"
+        )));
+    };
+    if !runners.ends_sessions() {
+        out.note(&Note::Detail(format!("dry relay to {to}: {message}")));
+        return Ok(());
+    }
+    let how = relay
+        .send(ctx, to, message)
+        .map_err(|e| Error::Failed(format!("your message was not delivered to {to}: {e}")))?;
+    out.note(&Note::Detail(format!(
+        "delivered to {to} {how}: it reads as another session's message, not yours"
+    )));
     Ok(())
 }
 

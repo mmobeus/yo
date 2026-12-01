@@ -51,6 +51,24 @@ impl Resolved {
             _ => Ok(()),
         }
     }
+
+    /// `yo NAME --via=tab`: a message for a session that's there, as for
+    /// `--no-focus`, never one started. (`--via=relay` is
+    /// [`crate::reach::plan_relay_to`]'s.)
+    pub fn check_via(&self, name: &str) -> Result<()> {
+        match self {
+            Resolved::New | Resolved::NearCommand { .. } => Err(Error::Refused(format!(
+                "--via is for messaging a running session; no session is named '{name}'"
+            ))),
+            Resolved::Home {
+                target: HomeTarget::New,
+                ..
+            } => Err(Error::Refused(format!(
+                "--via is for messaging a running session; {name}'s home has none. Start one with `yo {name} 'message'`"
+            ))),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The session `yo NAME` reaches in a home repo's clone.

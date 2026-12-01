@@ -396,6 +396,20 @@ yo's session name, a session id, or the session's Claude name, which its
 statusline shows after 📡. Names that match nothing start a new session, as
 always. The exact lookup order is in the [reference](reference.md#yo-name).
 
+A running Claude session whose tab yo can't find gets your message through
+the relay instead: a one-off `claude -p` on Haiku that sends it with Claude's
+`SendMessage`. yo says when it does. The session reads it as a message from
+another session (`yo-relay`), not as you, so "go ahead and push" sent this
+way is a request, not your go-ahead. yo checks that the relay sent exactly
+your text to exactly that session, and if not, says the message wasn't
+delivered. To pick the way yourself, use `--via=relay` (only the relay) or
+`--via=tab` (only typing). `--via=relay` also reaches a Claude session yo
+doesn't know, by its Claude name: one started with `claude --bg`, say.
+
+```sh
+yo build-bot --via=relay 'the release branch is cut'
+```
+
 ### A home session
 
 A home is a standing session for the work that isn't any one repo: notes,
@@ -592,9 +606,12 @@ profile has `"trust": false`, or it's an in-place session in a directory yo
 didn't create. That's deliberate; answer it once.
 
 **A message didn't reach a running session.** yo finds a session's tab by its
-terminal; a session running only through Remote Control has none. yo says so
-and suggests another way to reach it (Remote Control or `SendMessage` for a
-Claude session; for a Codex one, only ending it and resuming it). If the tab is showing CLI, yo brings it
+terminal; a session running only through Remote Control has none. For a
+Claude session, yo sends the message through the relay instead, and says
+whether it was delivered. With `--via=tab`, or for a Codex session, yo says
+it wasn't delivered and suggests another way to reach it (Remote Control or
+`SendMessage` for a Claude session; for a Codex one, only ending it and
+resuming it). If the tab is showing CLI, yo brings it
 forward but doesn't type into the shell: switch it to the chat.
 
 **`yo sessions` says `(no tab)`**, as in `idle (no tab)`. The session's claude is still
