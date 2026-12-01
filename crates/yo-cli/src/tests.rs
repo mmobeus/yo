@@ -1681,7 +1681,32 @@ fn a_running_session_in_a_tab_showing_another_member() {
 
 #[test]
 fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
-    let (t, sys, _wt) = tabless("/dev/ttys009\tpty-W/27\n");
+    let (t, sys, wt) = tabless("/dev/ttys009\tpty-W/27\n");
+    let status = |s: &str| {
+        fs::write(
+            t.path().join(".claude/sessions/41.json"),
+            format!(
+                r#"{{"pid": 41, "sessionId": "s-f", "cwd": "{}", "status": {s}}}"#,
+                wt.display()
+            ),
+        )
+        .unwrap();
+    };
+    // At a permission prompt: refused, nothing typed.
+    status(r#""waiting", "waitingFor": "permission prompt""#);
+    let out = yo(&sys, t.path(), &["--no-focus", "--dry-run", "feat", "hi"]);
+    assert_eq!(
+        (out.code, out.err.as_str()),
+        (
+            1,
+            "yo: feat is waiting on you (permission prompt), so yo didn't type your message: \
+             unseen, its Enter could answer that. Bring its tab forward (yo tui's Enter) and answer it first\n"
+        ),
+        "{}",
+        out.out
+    );
+
+    status(r#""idle""#);
     let out = yo(&sys, t.path(), &["--no-focus", "--dry-run", "feat", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
@@ -1725,7 +1750,7 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
 
 /// Agent cindy (repo api) and repo ops-home, each with its home session
 /// recorded: cindy's running as pid 41 on ttys009, ops's as pid 42 on
-/// ttys010, iTerm listing both tabs.
+/// ttys010, both idle, iTerm listing both tabs.
 fn homes() -> (TempDir, Arc<FakeSys>) {
     let (t, sys) = sandbox(Some(
         r#"{"repos": {"api": {"path": "~/src/api"}, "ops-home": {"path": "~/src/ops", "mode": "here"}},
@@ -1760,7 +1785,7 @@ fn homes() -> (TempDir, Arc<FakeSys>) {
         fs::write(
             sessions.join(format!("{pid}.json")),
             format!(
-                r#"{{"pid": {pid}, "sessionId": "{id}", "cwd": "{}"}}"#,
+                r#"{{"pid": {pid}, "sessionId": "{id}", "cwd": "{}", "status": "idle"}}"#,
                 d.display()
             ),
         )

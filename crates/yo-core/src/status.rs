@@ -354,20 +354,31 @@ fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
     }
     let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&ask);
     for s in all {
+        if s.state != Status::Working {
+            continue;
+        }
         let Some(id) = &s.session_id else { continue };
-        let Some((ts, why)) = needs.get(&(s.harness.clone(), id.clone())) else {
+        let Some(l) = live.iter().find(|l| l.harness == s.harness && &l.id == id) else {
             continue;
         };
-        let wrote = live
-            .iter()
-            .find(|l| l.harness == s.harness && &l.id == id)
-            .map_or(i64::MAX, |l| l.updated_at);
-        if s.state == Status::Working && *ts > wrote {
+        if let Some((ts, why)) = asked(&needs, l) {
             s.state = Status::NeedsYou;
-            s.waiting_for = Some(why.replace('_', " ")).filter(|w| !w.is_empty());
+            s.waiting_for = why;
             s.since = Some(ts.div_euclid(1000));
         }
     }
+}
+
+/// For a running session `l` whose harness doesn't say when it waits on a
+/// person: when (unix ms) its hook logged that it asked for one, and why,
+/// if it did after `l` last wrote anything (an answer has it write again).
+/// `needs` is [`EventLog::needs_input`]'s.
+pub(crate) fn asked(
+    needs: &std::collections::HashMap<(String, String), (i64, String)>,
+    l: &LiveSession,
+) -> Option<(i64, Option<String>)> {
+    let (ts, why) = needs.get(&(l.harness.clone(), l.id.clone()))?;
+    (*ts > l.updated_at).then(|| (*ts, Some(why.replace('_', " ")).filter(|w| !w.is_empty())))
 }
 
 /// Asks git for each session's branch.
