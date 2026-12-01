@@ -98,6 +98,14 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
         }
     }
 
+    // A background message is for a session there already: starting a
+    // home opens its tab in front.
+    if o.background {
+        return Err(Error::Refused(format!(
+            "{label} has no session to message without bringing its tab forward; start it with `yo agent {name}`"
+        )));
+    }
+
     // An agent's home runs on its repo's harness: the persona needs one
     // that has agents.
     let harness = ctx.harness(&reg.harness(None, Some(repo), None))?;

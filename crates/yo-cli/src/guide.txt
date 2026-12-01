@@ -213,7 +213,8 @@ Usage:
                        reached: seeded into a new or resumed home, or, when
                        it's already running, typed into its prompt after its
                        iTerm tab is brought forward (with --no-focus, its tab
-                       is left where it is).
+                       is left where it is; --no-focus refuses to start a
+                       home that has no session).
   yo NAME ['message'] [--no-focus]
                        With no flags, reaches what NAME names, in order:
                          1. an agent registered in the config: its home, as
@@ -237,7 +238,9 @@ Usage:
                        --no-focus types the message into a running session
                        without bringing its tab forward, the same for Claude
                        and Codex; it needs a message, and never starts a
-                       session. A stopped one is still resumed in a tab.
+                       session, an agent's or NAME-home's included (it says
+                       how to start one instead). A stopped one is still
+                       resumed in a tab.
                        A repo or profile NAME keeps its own meaning (`yo
                        <repo>`), any flag but --dry-run and --no-focus skips
                        1-4 (`yo --repo=R NAME`), and

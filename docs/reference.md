@@ -339,8 +339,9 @@ command check, except `--dry-run` and `--no-focus`.
 bringing the tab forward, and says so: for scripts, or a session messaging
 another, that shouldn't take your focus. Claude and Codex are reached the
 same way, typed into their terminal (Codex's `codex queue` isn't used). It
-needs a message, and refuses a NAME that names no session rather than start
-one. Only the session's own terminal will do: if its tab is showing the
+needs a message, and refuses rather than start a session: a NAME that names
+no session, an agent whose home has none, or a `NAME-home` repo with none.
+It says how to start one instead. Only the session's own terminal will do: if its tab is showing the
 workgroup's CLI, or it has no tab, the message isn't delivered, and yo says
 so. A stopped session is resumed in a tab, as without it.
 
