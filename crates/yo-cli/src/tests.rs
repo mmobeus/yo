@@ -996,7 +996,7 @@ fn adopt_forget_and_title() {
     let out = yo(&sys, &api, &["title", "x"]);
     assert_eq!(
         out.err,
-        "yo: not inside an iTerm2 session — no tab to retitle\n"
+        "yo: not inside a tmux or iTerm2 session — no tab to retitle\n"
     );
     sys.set_env("ITERM_SESSION_ID", "w0t1p0:UUID");
     let out = yo(&sys, &api, &["title", "x"]);

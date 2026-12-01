@@ -275,7 +275,7 @@ pub fn title(ctx: &Ctx, title: Option<&str>, cwd: &Path, out: &mut dyn Write) ->
     }
     let pane = ctx.own_pane().ok_or_else(|| {
         format!(
-            "not inside an {} session — no tab to retitle",
+            "not inside a {} session — no tab to retitle",
             yo_core::runner::names()
         )
     })?;

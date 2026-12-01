@@ -294,7 +294,7 @@ A Cargo workspace:
 
 | crate | kind | what it holds |
 | --- | --- | --- |
-| `yo-core` | lib, sync | everything that's site logic today, plus harnesses and the iTerm runner; see [the core's API](#the-cores-api) |
+| `yo-core` | lib, sync | everything that's site logic today, plus harnesses and the iTerm and tmux runners; see [the core's API](#the-cores-api) |
 | `yo-cli` | bin `yo` | clap commands, flags, output rendering, prompts. Thin over `yo-core` |
 | `yo-proto` | lib | the yo API: its trait and types (requests, responses, the event stream), shared by daemon and clients; an OpenAPI spec is generated from them. Types only |
 | `yo-local` | lib | the yo API in process, over `yo-core` and the event log files: what the TUI uses with no daemon |
@@ -1026,14 +1026,17 @@ pub struct LaunchSpec {
 - **Remote workers** (phase 7) are another machine's daemon, reached through a
   hub. The trait makes no assumption of a tab, a tty or a local process.
 - **Other terminals** (tmux first) and yo on Linux: researched in #145, in
-  [runners: beyond iTerm](#runners-beyond-iterm). Not built.
+  [runners: beyond iTerm](#runners-beyond-iterm). The runner seam (#148,
+  #149) and the tmux runner (#150) are built; Linux (#151, #152) isn't.
 
 ## Runners: beyond iTerm
 
 Research for #145 (2026-11-30): what it takes to run sessions somewhere
 other than iTerm2, tmux first, and to run yo on Linux. The runner seam is
-built (#148, #149); the build issues proposed on #145 are where the rest
-would be, and [ordering](#ordering) says in what order.
+built (#148, #149), and the tmux runner on macOS (#150, `runner/tmux.rs`);
+the build issues proposed on #145 are where the rest would be, and
+[ordering](#ordering) says in what order. Where tmux was built differently
+from the research below, the research says so.
 
 ### Where iTerm and macOS show today
 
@@ -1047,8 +1050,9 @@ behind the trait first:
 - **One runner acts on everything.** Done in #148: `Runners` holds one
   runner per kind, and each plan action names the one it goes through: a
   record's own (`Record::runner`, absent meaning iTerm) to reach, resume,
-  quit or close it, and `Ctx::launch_runner` (iTerm until #150's setting)
-  for a new session, whose record is written with that same kind.
+  quit or close it, and `Ctx::launch_runner` (the `runner` setting, else
+  as [choosing a runner](#choosing-a-runner) says; #150) for a new
+  session, whose record is written with that same kind.
   `YO_DRY_LAUNCH` gives a `DryLaunch` for each kind.
 - **Tab ids:** done in #148: `RunnerKind::valid_tab` hands the check to
   each kind (iTerm's `<window id>/<tab id>` is in `iterm.rs`), and
@@ -1145,7 +1149,17 @@ attached and then with one.
 
 - **`launch`:** `new-window -d -t yo: -n TITLE -c DIR -P -F '#{window_id}
   #{pane_id} #{pane_tty}' COMMAND` (or `new-session -d -s yo` when there's
-  no `yo` session yet). It prints the window, pane and terminal at once, so
+  no `yo` session yet). *As built (#150):* without `-d`, and the caller's
+  client (or the one used last) switched to it, as an iTerm tab comes
+  forward when it opens; `-t =yo:`, an exact match, not a prefix; the title
+  as a window option, `@yo-title`, rather than a pane's, so both panes
+  carry it. `new-session` runs under `env -i` with only a login's variables
+  (`HOME`, `PATH`, `SSH_AUTH_SOCK`, `LANG`, `LC_*`, `XDG_*`, yo's `YO_*`,
+  ...): every window inherits the server's environment, and a server
+  started from inside a Claude session would hand its `CLAUDE_CODE_*`
+  variables (its messaging socket and token, `CLAUDE_CODE_CHILD_SESSION`)
+  to every session after it. Seen in the hand check: a server started from
+  a sandbox kept its `HOME` for every later window. It prints the window, pane and terminal at once, so
   nothing is looked up afterwards. A command given this way runs with no
   shell (the pane's pid is the harness's) and its pane closes when it
   exits. For a shell left behind, and for reuse, start the default shell
@@ -1190,13 +1204,19 @@ attached and then with one.
   no title-locking profile. `yo title` is `rename-window` and `@yo-title`.
 - **Detached sessions** work fully, except focus, as above.
 - **A yo started outside tmux** talks to a server by its socket: the
-  default one unless a `tmux.socket` setting names another. With no server
+  default one unless a `tmux.socket` setting names another. *As built:*
+  `tmuxSocket` in `defaults` (`YO_TMUX_SOCKET`), a name for `-L` or a path
+  for `-S`, beside `itermProfile`; inside tmux, `$TMUX`'s server wins, so
+  yo's own pane is on the server it talks to. With no server
   running, `launch` starts one (`new-session -d`), and its sessions run
   detached until someone attaches.
 
 Seen once and not again: a Codex window closed when the throwaway client
 attached and resized it. Resizing again (to 200x50 and 60x20) and another
-turn didn't repeat it. Worth watching for when tmux is built.
+turn didn't repeat it. Worth watching for when tmux is built. *In #150's
+hand check* (tmux 3.8, Claude Code 2.1.333, Codex 0.172.0): a client
+attaching and resizing the Codex window to 200x50 and 60x20 didn't close it
+either.
 
 **What the trait needs for tmux** is small, and ACP needs the same:
 
@@ -1209,7 +1229,11 @@ turn didn't repeat it. Worth watching for when tmux is built.
 - `yo title`, `yo adopt` and the reuse typing as trait methods, and
   `yo setup`'s steps per runner (tmux has none).
 - Each runner's settings in a section of their own (`iterm.layout`,
-  `tmux.socket`, ...), and `Launched` without iTerm's `split`.
+  `tmux.socket`, ...), and `Launched` without iTerm's `split`. *As built:*
+  the keys stayed flat in `defaults` (`itermProfile`, `tmuxSocket`), read
+  into each runner's `Settings`.
+- *As built:* `Focused::NoClient`, for a session brought forward where
+  nothing shows it, with the `tmux attach` that would.
 
 ### Other terminals
 
@@ -1242,7 +1266,11 @@ someone uses it without tmux, so none is proposed yet.
   `runner` (absent means iTerm); a launch writes the runner that made it,
   and resume, focus, send and down go through that one, not the default.
   A tmux session is reached through tmux from an iTerm tab, and the other
-  way round.
+  way round. *As built:* a live session `yo NAME` finds by its own name
+  (step 3, before the ledger) goes through the record holding its id, else
+  the runner that lists its terminal (`reach::where_live`), else iTerm.
+  `--runner` is for new sessions only: a resume reopens a session where it
+  ran.
 - **`yo sessions`:** a `RUNNER` column in `-o wide`, beside `HARNESS`,
   and in the TUI's detail pane (`-o json` has the field already). The
   default view doesn't change.
@@ -1277,6 +1305,9 @@ someone uses it without tmux, so none is proposed yet.
    without building any of ACP.
 2. **The tmux runner**, on macOS first, where it can be tried beside iTerm,
    with the `runner` setting, the `$TMUX` default and the `RUNNER` column.
+   In progress (#150): the runner, the `runner` and `tmuxSocket` settings,
+   `--runner` and the `$TMUX` default (PR #<tbd>); the `RUNNER` column and
+   runner-neutral words in the skills next.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux.
 4. **Linux releases** and Homebrew on Linux.

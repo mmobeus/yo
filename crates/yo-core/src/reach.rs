@@ -196,6 +196,38 @@ fn waits(ctx: &Ctx, harness: &str, l: Option<&LiveSession>) -> Waits {
     }
 }
 
+/// Where `l`, a running session `yo NAME` found by its own name, is: as
+/// the ledger record holding its id says, if there's one; else in the
+/// runner that shows its terminal (what `shown` gives, asked only then);
+/// else iTerm's, as for a record naming none.
+pub fn where_live<'a>(
+    ctx: &Ctx,
+    entries: &'a [Entry],
+    l: &LiveSession,
+    shown: impl FnOnce() -> Shown,
+) -> Where<'a> {
+    if let Some(e) = entries.iter().find(|e| {
+        e.record.session_id.as_deref() == Some(l.id.as_str())
+            && e.record
+                .harness
+                .as_deref()
+                .unwrap_or(crate::harness::DEFAULT)
+                == l.harness
+    }) {
+        return Where::of(&e.record);
+    }
+    let Some(tty) = tty_of(&*ctx.sys, l.pid) else {
+        return Where::default();
+    };
+    let shown = shown();
+    let runner = crate::runner::RunnerKind::ALL
+        .iter()
+        .copied()
+        .find(|&k| shown.of(k).is_some_and(|t| t.ttys.contains(&tty)))
+        .unwrap_or_default();
+    Where { runner, tab: None }
+}
+
 /// A ledger session, as `yo NAME` reaches it: focused if it's running,
 /// else resumed. `label` is what the progress calls it.
 pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) -> Result<Plan> {
@@ -814,7 +846,7 @@ mod tests {
         assert_eq!(
             said.0,
             [
-                "feat is running (pid 43), but not in an iTerm2 tab yo can find;",
+                "feat is running (pid 43), but not in any iTerm2 tab yo can find;",
                 "reach it by Remote Control as feat-rc, or with SendMessage from another session (your message was not delivered);",
                 "or end it (kill -HUP 43) and yo resume it",
             ]
@@ -839,7 +871,7 @@ mod tests {
         assert_eq!(
             said.0,
             [
-                "feat is running (pid 43), but not in an iTerm2 tab yo can find (your message was not delivered);",
+                "feat is running (pid 43), but not in any iTerm2 tab yo can find (your message was not delivered);",
                 "end it (kill -HUP 43) and yo resume it",
             ]
         );
@@ -927,7 +959,7 @@ mod tests {
         execute(&c, &p, &Runners::only(&Tabbed), &mut said).unwrap();
         assert_eq!(
             said.0[0],
-            "feat is running (pid 43), but not in an iTerm2 tab yo can find;"
+            "feat is running (pid 43), but not in any iTerm2 tab yo can find;"
         );
         assert!(
             said.0[1].ends_with("(your message was not delivered);"),
@@ -1241,6 +1273,108 @@ mod tests {
         fn close_tab(&self, _: &dyn crate::sys::Sys, _: &str) -> bool {
             true
         }
+    }
+
+    #[test]
+    fn a_live_session_is_reached_through_its_record_or_the_runner_showing_it() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        sys.add_process(42, "claude", Some("ttys003"));
+        let l = LiveSession {
+            harness: "claude".into(),
+            id: ID.into(),
+            pid: 42,
+            cwd: t.path().into(),
+            name: Some("feat".into()),
+            updated_at: 0,
+            status: None,
+            status_since: None,
+            shared: None,
+            context_pct: None,
+            focus: Default::default(),
+        };
+        let mut e = entry(&t);
+        e.record.runner = Some(RunnerKind::Second);
+        e.record.tab = Some("@3".into());
+        let entries = vec![e];
+        let w = where_live(&c, &entries, &l, || panic!("asked the runners"));
+        assert_eq!((w.runner, w.tab), (RunnerKind::Second, Some("@3")));
+        // No record has its id: the runner listing its terminal.
+        let shown = || {
+            Shown(vec![
+                (RunnerKind::Iterm, Some(Tabs::default())),
+                (
+                    RunnerKind::Second,
+                    Some(Tabs {
+                        ttys: vec!["/dev/ttys003".into()],
+                        ..Tabs::default()
+                    }),
+                ),
+            ])
+        };
+        let w = where_live(&c, &[], &l, shown);
+        assert_eq!((w.runner, w.tab), (RunnerKind::Second, None));
+        // Shown nowhere: iTerm's, as for a record naming none.
+        let w = where_live(&c, &[], &l, Shown::default);
+        assert_eq!(w.runner, RunnerKind::Iterm);
+    }
+
+    /// A tmux-like runner with no client attached.
+    struct Unshown;
+
+    impl crate::runner::Runner for Unshown {
+        fn kind(&self) -> crate::runner::RunnerKind {
+            crate::runner::RunnerKind::Second
+        }
+        fn launch(&self, _: &dyn crate::sys::Sys, _: &LaunchSpec) -> Result<Launched> {
+            unreachable!("nothing to launch")
+        }
+        fn focus(
+            &self,
+            _: &dyn crate::sys::Sys,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<crate::runner::Focused> {
+            Ok(crate::runner::Focused::NoClient {
+                attach: "tmux attach -t yo".into(),
+            })
+        }
+        fn close_own_tab(&self, _: &dyn crate::sys::Sys, _: &str, _: Option<&str>) -> bool {
+            true
+        }
+        fn close_tab(&self, _: &dyn crate::sys::Sys, _: &str) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn with_nothing_to_show_it_says_how_to_see_it() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        sys.add_process(42, "claude", Some("ttys003"));
+        let mut e = entry(&t);
+        e.record.runner = Some(crate::runner::RunnerKind::Second);
+        let p = plan_reach(
+            &c,
+            &e,
+            State::Running { pid: 42 },
+            "feat",
+            &ResumeOpts {
+                message: Some("hi".into()),
+                ..ResumeOpts::default()
+            },
+        )
+        .unwrap();
+        let mut said = Said::default();
+        execute(&c, &p, &Runners::only(Unshown), &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            [
+                "feat is running (pid 42): selected its second window and typed your message, but no client is attached to show it",
+                "see it with: tmux attach -t yo",
+            ]
+        );
     }
 
     #[test]

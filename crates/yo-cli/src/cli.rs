@@ -227,6 +227,9 @@ pub struct Up {
     /// The coding agent to run it on: claude, codex.
     #[arg(long, value_name = "H", value_parser = agent_name)]
     pub harness: Option<String>,
+    /// Where it runs: iterm, tmux.
+    #[arg(long, value_name = "R", value_parser = runner_kind)]
+    pub runner: Option<yo_core::runner::RunnerKind>,
     /// With a message for a running session: type it into its tab without
     /// bringing the tab forward.
     #[arg(long)]
@@ -421,6 +424,16 @@ fn model(v: &str) -> Result<String, String> {
     } else {
         Err("expected an alias like opus, sonnet[1m] or haiku, or a full model id".to_string())
     }
+}
+
+fn runner_kind(v: &str) -> Result<yo_core::runner::RunnerKind, String> {
+    yo_core::runner::RunnerKind::parse(v).ok_or_else(|| {
+        let all: Vec<&str> = yo_core::runner::RunnerKind::ALL
+            .iter()
+            .map(|k| k.as_str())
+            .collect();
+        format!("one of {}", all.join(", "))
+    })
 }
 
 fn agent_name(v: &str) -> Result<String, String> {

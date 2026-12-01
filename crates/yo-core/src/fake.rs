@@ -191,6 +191,10 @@ impl Sys for FakeSys {
         lock(&self.env).get(key).cloned()
     }
 
+    fn env_names(&self) -> Vec<String> {
+        lock(&self.env).keys().cloned().collect()
+    }
+
     fn home(&self) -> PathBuf {
         self.home.clone()
     }

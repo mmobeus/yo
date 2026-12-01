@@ -54,6 +54,6 @@ before the command, not after it.
 
 ## When the tab doesn't close
 
-If `yo down` prints `not running inside an iTerm2 session`, it did the rest but
+If `yo down` prints `not running inside a tmux or iTerm2 session`, it did the rest but
 there was no tab to close. Tell the user the session is still open and they can
 end it with `/quit`.

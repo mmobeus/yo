@@ -176,10 +176,22 @@ impl Ctx {
             .filter(|_| !self.inside_shared())
     }
 
-    /// The runner new sessions launch on. Only iTerm so far; a `runner`
-    /// setting (#150) chooses it.
-    pub fn launch_runner(&self) -> runner::RunnerKind {
-        runner::RunnerKind::default()
+    /// The runner a new session launches on: `set`, as the `runner`
+    /// setting or `--runner` gives it ([`registry::Registry::runner`]);
+    /// else tmux when yo runs inside tmux, iTerm on macOS, tmux elsewhere.
+    pub fn launch_runner(&self, set: Option<runner::RunnerKind>) -> runner::RunnerKind {
+        set.unwrap_or_else(|| {
+            if self
+                .own_pane()
+                .is_some_and(|p| p.runner == runner::RunnerKind::Tmux)
+            {
+                runner::RunnerKind::Tmux
+            } else if cfg!(target_os = "macos") {
+                runner::RunnerKind::Iterm
+            } else {
+                runner::RunnerKind::Tmux
+            }
+        })
     }
 
     /// The ledger record yo launched this session for (`YO_SESSION_KEY`).

@@ -22,7 +22,8 @@ Configuration:
 
 Usage:
   yo [--repo=R] [--profile=P] [--here|--worktree] [--title=T] [--from=S]
-     [--model=M] [--agent=NAME] [--add-to=PROFILE|guest] [INPUT] [extra]
+     [--model=M] [--agent=NAME] [--harness=H] [--runner=R]
+     [--add-to=PROFILE|guest] [INPUT] [extra]
 
   INPUT is resolved in order:
     PR / issue URL     github.com/.../pull/N or /issues/N (see below)
@@ -119,6 +120,14 @@ Usage:
   session quit with /quit is seen as ended only with yo's hook, which yo setup
   adds when asked.
   The config's "harnesses" sets each one's command and extra args.
+
+  --runner=R  where it runs: iterm (an iTerm2 tab) or tmux (a window in the
+  tmux session named after the shared window, "yo", made if it isn't there,
+  with a shell split beside it); or the repo's, profile's or defaults'
+  "runner". With none, tmux inside tmux, else iTerm2. The ledger records it,
+  so resume, `yo NAME` and down reach it there from anywhere. Outside tmux,
+  yo uses the default server or "tmuxSocket", and says when no client is
+  attached to show a session (tmux attach -t yo).
 
   --new-window (--window) put this session in a NEW iTerm window instead of a
   tab in the shared one; --tab forces the opposite. The default is a tab, so

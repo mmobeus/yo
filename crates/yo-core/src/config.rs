@@ -51,6 +51,7 @@ pub struct DefaultsCfg {
     pub branch_prefix: Option<Text>,
     pub mode: Option<Text>,
     pub harness: Option<Text>,
+    pub runner: Option<Text>,
     pub claude: Option<Text>,
     pub memories: Option<Text>,
     pub memory: Option<Text>,
@@ -61,6 +62,7 @@ pub struct DefaultsCfg {
     pub win_width: Option<Text>,
     pub win_height: Option<Text>,
     pub iterm_profile: Option<Text>,
+    pub tmux_socket: Option<Text>,
     pub review_cmd: Option<Text>,
     pub default_repo: Option<Text>,
     pub clone_root: Option<Text>,
@@ -75,6 +77,7 @@ pub struct DefaultsCfg {
 pub struct ProfileCfg {
     pub mode: Option<Text>,
     pub harness: Option<Text>,
+    pub runner: Option<Text>,
     pub memory: Option<Text>,
     pub branch_prefix: Option<Text>,
     pub claude: Option<Text>,
@@ -106,6 +109,7 @@ pub struct RepoCfg {
     pub branch_prefix: Option<Text>,
     pub mode: Option<Text>,
     pub harness: Option<Text>,
+    pub runner: Option<Text>,
 }
 
 #[derive(Debug, Deserialize)]

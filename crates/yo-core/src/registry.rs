@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, RepoCfg, Text};
 use crate::error::{Error, Result};
 use crate::paths::{expand_home, strip_trailing_slash};
+use crate::runner::RunnerKind;
 use crate::sys::Sys;
 use crate::{git, github};
 
@@ -59,6 +60,8 @@ pub struct Repo {
     pub mode: Option<Mode>,
     /// The harness its sessions run on.
     pub harness: Option<String>,
+    /// The runner its new sessions launch on.
+    pub runner: Option<RunnerKind>,
     pub profile: Option<String>,
 }
 
@@ -67,6 +70,7 @@ pub struct Profile {
     pub name: String,
     pub mode: Option<Mode>,
     pub harness: Option<String>,
+    pub runner: Option<RunnerKind>,
     pub memory: Option<String>,
     pub branch_prefix: Option<String>,
     pub claude: Option<String>,
@@ -107,6 +111,9 @@ pub struct Defaults {
     pub mode: Mode,
     /// `YO_HARNESS`: the harness sessions run on (`claude`, `codex`).
     pub harness: String,
+    /// `YO_RUNNER`: the runner new sessions launch on (`iterm`, `tmux`).
+    /// `None`: as [`crate::Ctx::launch_runner`] picks.
+    pub runner: Option<RunnerKind>,
     /// `YO_CLAUDE_CMD`: the claude harness's command, by its older name.
     /// `None`: `harnesses.claude.command`, else the harness's own default.
     pub claude: Option<String>,
@@ -217,6 +224,7 @@ impl Registry {
                 name: name.to_string(),
                 mode,
                 harness: harness_name(&format!("yo_profile {name}"), &p.harness)?,
+                runner: runner_kind(&format!("yo_profile {name}: runner"), &p.runner)?,
                 memory: nonempty(&p.memory),
                 branch_prefix: nonempty(&p.branch_prefix),
                 claude: nonempty(&p.claude),
@@ -302,6 +310,7 @@ impl Registry {
             name: name.to_string(),
             mode: None,
             harness: None,
+            runner: None,
             memory: None,
             branch_prefix: None,
             claude: None,
@@ -431,6 +440,25 @@ impl Registry {
             |r| r.harness.clone(),
             |p| p.harness.clone(),
             self.defaults.harness.clone(),
+        )
+    }
+
+    /// The runner a new session launches on, if one's set: `flag`
+    /// (`--runner`), then the repo's, the profile's, then `YO_RUNNER` or
+    /// `defaults.runner`.
+    pub fn runner(
+        &self,
+        flag: Option<RunnerKind>,
+        repo: Option<&Repo>,
+        picked: Option<&str>,
+    ) -> Option<RunnerKind> {
+        self.layered(
+            flag.map(Some),
+            repo,
+            picked,
+            |r| r.runner.map(Some),
+            |p| p.runner.map(Some),
+            self.defaults.runner,
         )
     }
 
@@ -572,6 +600,7 @@ impl Repo {
             branch_prefix: None,
             mode: None,
             harness: None,
+            runner: None,
             profile: None,
         }
     }
@@ -620,6 +649,7 @@ impl Builder<'_> {
             branch_prefix: nonempty(&r.branch_prefix),
             mode,
             harness: harness_name(&format!("yo_repo {key}"), &r.harness)?,
+            runner: runner_kind(&format!("yo_repo {key}: runner"), &r.runner)?,
             profile: profile.map(str::to_string),
         });
         Ok(())
@@ -740,6 +770,7 @@ impl Defaults {
                 &harness,
             ));
         }
+        let runner = runner_kind("YO_RUNNER", &get("YO_RUNNER", &d.runner).map(Text))?;
         let mut harnesses = Vec::new();
         for (name, h) in cfg.harnesses.iter() {
             check_key("harnesses: name", name)?;
@@ -756,6 +787,7 @@ impl Defaults {
             branch_prefix: get("YO_BRANCH_PREFIX", &d.branch_prefix).unwrap_or_default(),
             mode,
             harness,
+            runner,
             claude: get("YO_CLAUDE_CMD", &d.claude).filter(|s| !s.is_empty()),
             harnesses,
             memories,
@@ -798,6 +830,17 @@ fn check_key(what: &str, k: &str) -> Result<()> {
             "{what} may only contain letters, digits, . _ - (got: '{k}')"
         )))
     }
+}
+
+/// A `runner` setting: a kind's name, if set.
+fn runner_kind(at: &str, t: &Option<Text>) -> Result<Option<RunnerKind>> {
+    let Some(n) = nonempty(t) else {
+        return Ok(None);
+    };
+    RunnerKind::parse(&n).map(Some).ok_or_else(|| {
+        let all: Vec<&str> = RunnerKind::ALL.iter().map(|k| k.as_str()).collect();
+        bad(at, &format!("one of {}", all.join(", ")), &n)
+    })
 }
 
 /// A repo's or profile's `harness`: a name, if set.
@@ -1113,6 +1156,39 @@ mod tests {
             reg(&FakeSys::new("/h"), "{}").harness(None, None, None),
             "claude"
         );
+    }
+
+    #[test]
+    fn runner_flag_repo_profile_defaults() {
+        use crate::runner::RunnerKind::{Iterm, Tmux};
+        let sys = FakeSys::new("/h");
+        let json = r#"{"defaults": {"runner": "iterm"},
+                "profiles": {"p": {"runner": "tmux",
+                                   "repos": {"a": {"path": "/a", "runner": "iterm"},
+                                             "b": {"path": "/b"}}}},
+                "repos": {"c": {"path": "/c"}}}"#;
+        let r = reg(&sys, json);
+        let (a, b, c) = (r.repo("a"), r.repo("b"), r.repo("c"));
+        assert_eq!(r.runner(Some(Tmux), a, None), Some(Tmux));
+        assert_eq!(r.runner(None, a, None), Some(Iterm));
+        assert_eq!(r.runner(None, b, None), Some(Tmux));
+        assert_eq!(r.runner(None, c, None), Some(Iterm));
+        sys.set_env("YO_RUNNER", "tmux");
+        assert_eq!(reg(&sys, json).runner(None, None, None), Some(Tmux));
+        // Nothing set: none, for the caller to pick.
+        assert_eq!(
+            reg(&FakeSys::new("/h"), "{}").runner(None, None, None),
+            None
+        );
+        for json in [
+            r#"{"defaults": {"runner": "kitty"}}"#,
+            r#"{"repos": {"a": {"path": "/a", "runner": "iTerm"}}}"#,
+            r#"{"profiles": {"p": {"runner": "x"}}}"#,
+        ] {
+            let cfg: Config = serde_json::from_str(json).unwrap();
+            let err = Registry::build(&FakeSys::new("/h"), &cfg).unwrap_err();
+            assert!(err.to_string().contains("tmux, iterm"), "{err}");
+        }
     }
 
     #[test]

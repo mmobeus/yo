@@ -11,11 +11,11 @@ use yo_core::ledger::State;
 use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
 use yo_core::plan::{Note, Plan, Report, execute};
-use yo_core::reach::{ResumeOpts, Typing, ensure_guest, plan_focus, plan_reach};
+use yo_core::reach::{ResumeOpts, Typing, ensure_guest, plan_focus, plan_reach, where_live};
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
 use yo_core::runner::terminal_rows;
-use yo_core::runner::{Retype, RunnerKind, Runners, Shown, Where, WindowChoice};
+use yo_core::runner::{Retype, RunnerKind, Runners, Shown, WindowChoice};
 use yo_core::status::Lister;
 use yo_core::sys::Sys;
 
@@ -264,6 +264,7 @@ fn has_flags(up: &Up) -> bool {
         || up.model.is_some()
         || up.agent.is_some()
         || up.harness.is_some()
+        || up.runner.is_some()
 }
 
 /// `yo [flags] [REPO|PROFILE] [INPUT] [EXTRA]`: reach what NAME names, or
@@ -323,13 +324,11 @@ fn up(
         Resolved::Live(l) => {
             let name = &up.args[0];
             (
-                // No record names its runner: iTerm's, as for a record
-                // naming none.
                 plan_focus(
                     &ctx,
                     &l.harness,
                     l.pid,
-                    Where::default(),
+                    where_live(&ctx, &entries, &l, || shown(&ctx, &live)),
                     name,
                     None,
                     typing,
@@ -366,7 +365,7 @@ fn up(
                         &ctx,
                         &l.harness,
                         l.pid,
-                        Where::default(),
+                        where_live(&ctx, &entries, &l, || shown(&ctx, &live)),
                         &format!("{name}'s home"),
                         None,
                         typing,
@@ -597,6 +596,7 @@ fn create(
         model: up.model.clone(),
         agent: up.agent.clone(),
         harness: up.harness.clone(),
+        runner: up.runner,
         args: up.args.clone(),
     };
     // A URL's repo nobody registered goes somewhere first: planning the

@@ -185,12 +185,55 @@ fn a_new_branch_from_the_base() {
     // The record that gets the tab it opens in, naming the runner that
     // opens it.
     assert_eq!(l.record, Some(record(&p).key.clone()));
-    assert_eq!(l.runner, RunnerKind::Iterm);
+    assert_eq!(l.runner, outside_tmux());
     assert_eq!(r.runner, Some(l.runner));
     assert_eq!(l.argv.command, "claude --permission-mode auto");
     // After the settings layer (`--settings FILE`).
     assert_eq!(l.argv.args[2..6], ["--name", "feat", "--session-id", ID]);
     assert!(l.argv.args[6].starts_with("do it (FYI, your codename"));
+}
+
+/// The runner a session launches on with nothing set, outside tmux.
+fn outside_tmux() -> RunnerKind {
+    if cfg!(target_os = "macos") {
+        RunnerKind::Iterm
+    } else {
+        RunnerKind::Tmux
+    }
+}
+
+#[test]
+fn the_runner_is_the_flag_the_setting_or_tmux_around_yo() {
+    let runner = |extra: &str, inside: bool, flag: Option<RunnerKind>| {
+        let t = T::new(extra);
+        if inside {
+            t.sys.set_env("TMUX", "/tmp/tmux-501/default,1,0");
+            t.sys.set_env("TMUX_PANE", "%1");
+        }
+        let p = t
+            .plan(|r| {
+                r.args = args(&["feat"]);
+                r.runner = flag;
+            })
+            .unwrap();
+        // The record names the runner that opens it.
+        assert_eq!(record(&p).record.runner, Some(launch(&p).runner));
+        launch(&p).runner
+    };
+    assert_eq!(runner("", false, None), outside_tmux());
+    assert_eq!(runner("", true, None), RunnerKind::Tmux);
+    let iterm = r#", "defaults": {"runner": "iterm"}"#;
+    assert_eq!(runner(iterm, true, None), RunnerKind::Iterm);
+    assert_eq!(
+        runner(iterm, false, Some(RunnerKind::Tmux)),
+        RunnerKind::Tmux
+    );
+    let t = T::new(r#", "defaults": {"runner": "kitty"}"#);
+    let err = Ctx::load(t.sys.clone(), &t.home).err().unwrap();
+    assert!(
+        err.to_string().contains("YO_RUNNER must be one of"),
+        "{err}"
+    );
 }
 
 #[test]
