@@ -1034,8 +1034,9 @@ behind the trait first:
 - **One runner acts on everything.** `yo-cli` builds `Iterm` (or
   `DryLaunch`) in two places in `run.rs`, and records are written with
   `RunnerKind::Iterm` hard-coded (`create.rs`, `agent.rs`, and
-  `DryLaunch::kind`). `Record.runner` is written but never read, so a
-  record's runner doesn't decide what reaches it.
+  `DryLaunch::kind`). `Record.runner` is shown (`yo sessions -o json`
+  has it, through `SessionStatus.runner`) but never used to choose a
+  runner, so a record's runner doesn't decide what reaches it.
 - **Tab ids:** `valid_tab` accepts only iTerm's `<window id>/<tab id>`, and
   the ledger drops any other `tab` as no tab.
 - **"Which pane am I in":** `Ctx::own_tab_env` reads `ITERM_SESSION_ID`, and
@@ -1209,8 +1210,8 @@ someone uses it without tmux, so none is proposed yet.
   and resume, focus, send and down go through that one, not the default.
   A tmux session is reached through tmux from an iTerm tab, and the other
   way round.
-- **`yo sessions`:** a `RUNNER` column in `-o wide` and the field in
-  `-o json`, beside `HARNESS`; the TUI's detail pane shows it too. The
+- **`yo sessions`:** a `RUNNER` column in `-o wide`, beside `HARNESS`,
+  and in the TUI's detail pane (`-o json` has the field already). The
   default view doesn't change.
 
 ### Linux beyond the runner
