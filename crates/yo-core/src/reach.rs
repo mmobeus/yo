@@ -13,7 +13,7 @@ use crate::ledger::{Entry, Record, State, state_of};
 use crate::place::{self, PlaceTo};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Repo;
-use crate::runner::{LaunchSpec, Shown, Tab, Where, WindowChoice, tab_of};
+use crate::runner::{LaunchSpec, Shown, Tab, Where, WindowChoice, tty_of};
 use crate::{Ctx, Error, Result};
 
 /// How to reopen a session.
@@ -280,24 +280,26 @@ pub fn tabless(ctx: &Ctx, rec: &Record, live: &[LiveSession], shown: &Shown) -> 
     match state_of(rec, live) {
         // A shared server never had a tab, and isn't one to end.
         State::Running { pid } if live.iter().any(|l| l.pid == pid && l.shared.is_some()) => None,
-        State::Running { pid }
-            if tab_of(&*ctx.sys, rec.tab(), pid, shown.of(rec.runner())) == Tab::Gone =>
-        {
-            Some(pid)
+        State::Running { pid } => {
+            let kind = rec.runner();
+            let tty = tty_of(&*ctx.sys, pid);
+            (kind.tab_of(shown.of(kind), rec.tab(), tty.as_deref()) == Tab::Gone).then_some(pid)
         }
         _ => None,
     }
 }
 
-/// How long [`await_tabless`] waits.
-pub const EXIT_WAIT: Duration = Duration::from_secs(6);
+/// How much longer than its runner's undo window [`await_tabless`] waits
+/// for a session.
+pub const EXIT_SPARE: Duration = Duration::from_secs(1);
 const EXIT_POLL: Duration = Duration::from_millis(500);
 
 /// A session whose tab was just closed (iTerm quit, its windows closed) may
-/// still be on its way out: iTerm ends it after its undo window. Waits up to
-/// [`EXIT_WAIT`] for those among `entries` to exit, so `resume-all` resumes
-/// them rather than skipping them, and returns the live sessions then.
-/// `None`: there were none to wait for.
+/// still be on its way out: its runner ends it after its undo window
+/// ([`crate::runner::RunnerKind::undo_window`]). Waits up to that and
+/// [`EXIT_SPARE`] for those among `entries` to exit, so `resume-all`
+/// resumes them rather than skipping them, and returns the live sessions
+/// then. `None`: there were none to wait for.
 pub fn await_tabless(
     ctx: &Ctx,
     entries: &[Entry],
@@ -312,9 +314,16 @@ pub fn await_tabless(
     if !any(live) {
         return None;
     }
+    let wait = entries
+        .iter()
+        .filter(|e| tabless(ctx, &e.record, live, shown).is_some())
+        .map(|e| e.record.runner().undo_window())
+        .max()
+        .unwrap_or_default()
+        + EXIT_SPARE;
     let mut now = live.to_vec();
     let mut waited = Duration::ZERO;
-    while waited < EXIT_WAIT && any(&now) {
+    while waited < wait && any(&now) {
         ctx.sys.sleep(EXIT_POLL);
         waited += EXIT_POLL;
         now = ctx.live();
@@ -805,7 +814,7 @@ mod tests {
         assert_eq!(
             said.0,
             [
-                "feat is running (pid 43), but not in an iTerm tab yo can find;",
+                "feat is running (pid 43), but not in an iTerm2 tab yo can find;",
                 "reach it by Remote Control as feat-rc, or with SendMessage from another session (your message was not delivered);",
                 "or end it (kill -HUP 43) and yo resume it",
             ]
@@ -830,7 +839,7 @@ mod tests {
         assert_eq!(
             said.0,
             [
-                "feat is running (pid 43), but not in an iTerm tab yo can find (your message was not delivered);",
+                "feat is running (pid 43), but not in an iTerm2 tab yo can find (your message was not delivered);",
                 "end it (kill -HUP 43) and yo resume it",
             ]
         );
@@ -918,7 +927,7 @@ mod tests {
         execute(&c, &p, &Runners::only(&Tabbed), &mut said).unwrap();
         assert_eq!(
             said.0[0],
-            "feat is running (pid 43), but not in an iTerm tab yo can find;"
+            "feat is running (pid 43), but not in an iTerm2 tab yo can find;"
         );
         assert!(
             said.0[1].ends_with("(your message was not delivered);"),
@@ -1208,8 +1217,7 @@ mod tests {
         }
         fn launch(&self, _: &dyn crate::sys::Sys, _: &LaunchSpec) -> Result<Launched> {
             Ok(Launched::Opened {
-                new_window: false,
-                split: false,
+                opened: "tab".into(),
                 warnings: vec![],
                 tab: Some("pty-W/40".into()),
             })

@@ -2,7 +2,8 @@
 //! harnesses' files (Claude's skills, settings layer and statusline), from
 //! copies built into yo, or linked into a checkout with `--link`; yo's
 //! starting config, made once; optionally the harness's settings merged
-//! into its own; and yo's workgroup in iTerm2. Safe to run again: what's in
+//! into its own; and each runner's part (yo's workgroup in iTerm2). Safe
+//! to run again: what's in
 //! place is left alone, anything else in the way is backed up first, and
 //! `--uninstall` takes out only what yo put there.
 //!
@@ -20,15 +21,12 @@ use crate::harness::{self, Bundle, Bundled, BundledKind, GlobalHook};
 use crate::ojson::OValue;
 use crate::paths::Paths;
 use crate::plan::Note;
-use crate::runner::iterm;
+use crate::runner::{self, SetupStep};
 use crate::sys::{CommandSpec, Sys};
 use crate::{Error, Result, naming};
 
 #[cfg(test)]
 mod tests;
-
-/// The name of the shell beside the session in yo's iTerm2 workgroup.
-const PEER_NAME: &str = "CLI";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SetupOpts {
@@ -37,8 +35,9 @@ pub struct SetupOpts {
     /// Merge a harness's settings into its own settings file (with
     /// `uninstall`: take the merged keys back out).
     pub merge_settings: bool,
-    /// Add yo's workgroup to iTerm2 (with `uninstall`: take it out).
-    pub iterm: bool,
+    /// Set up the runners, as each one needs (iTerm2: yo's workgroup);
+    /// with `uninstall`, take it out.
+    pub runners: bool,
     /// Replace links that point somewhere unexpected.
     pub force: bool,
     /// Link the files into this yo checkout instead of copying them.
@@ -106,33 +105,13 @@ pub enum Step {
         contents: String,
         what: Wrote,
     },
-    /// Changes yo's workgroup in iTerm2's (adding one has a terminal peer
-    /// named `peer`), saving the workgroups as they were to `backup`.
-    Workgroup {
-        change: GroupChange,
-        peer: String,
-        old: String,
-        new: String,
-        backup: PathBuf,
-        /// iTerm2 is running, so it sees the change after a restart.
-        running: bool,
-    },
-    /// yo's workgroup is in iTerm2 already.
-    WorkgroupPresent,
+    /// A runner's part.
+    Runner(SetupStep),
     /// Records what's installed (`None`: forgets it).
     Manifest {
         path: PathBuf,
         contents: Option<String>,
     },
-}
-
-/// What a [`Step::Workgroup`] does to yo's workgroup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GroupChange {
-    Add,
-    /// Gives its terminal peer yo's profile (#61).
-    Update,
-    Remove,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,40 +224,9 @@ pub fn plan(sys: &dyn Sys, paths: &Paths, opts: &SetupOpts) -> Result<SetupPlan>
             ctx.merge(&g.path, g.layer, &mut p.steps)?;
         }
     }
-    if opts.iterm {
-        let step = |change: GroupChange, old: String, new: String| Step::Workgroup {
-            change,
-            peer: PEER_NAME.into(),
-            old,
-            new,
-            backup: paths
-                .config_dir
-                .join(format!("iterm-workgroups.bak-{stamp}.json")),
-            running: iterm::running(sys),
-        };
-        match (iterm::group(sys, PEER_NAME), opts.uninstall) {
-            (iterm::Group::Present { old, without, .. }, true) => {
-                p.steps.push(step(GroupChange::Remove, old, without));
-            }
-            (
-                iterm::Group::Present {
-                    old,
-                    with: Some(with),
-                    ..
-                },
-                false,
-            ) => p.steps.push(step(GroupChange::Update, old, with)),
-            (iterm::Group::Present { .. }, false) => p.steps.push(Step::WorkgroupPresent),
-            (iterm::Group::Missing { old, with }, false) => {
-                p.steps.push(step(GroupChange::Add, old, with));
-            }
-            (iterm::Group::Unreadable, false) => p.notes.push(Note::Warn(
-                "couldn't read iTerm2's workgroups, so yo's wasn't added (yo splits a pane for \
-                 the shell instead); open iTerm2 once and run yo setup again"
-                    .into(),
-            )),
-            (_, true) => {}
-        }
+    if opts.runners {
+        let steps = runner::setup(sys, opts.uninstall, &paths.config_dir, &stamp, &mut p.notes);
+        p.steps.extend(steps.into_iter().map(Step::Runner));
     }
     for h in harness::all() {
         if let Some(g) = h.global_hook(sys) {
@@ -345,7 +293,7 @@ pub fn execute(sys: &dyn Sys, plan: &SetupPlan, each: &mut dyn FnMut(&Step)) -> 
     for step in &plan.steps {
         each(step);
         match step {
-            Step::Keep { .. } | Step::WorkgroupPresent => {}
+            Step::Keep { .. } => {}
             Step::Backup { path, to, copy } => {
                 let done = if *copy {
                     fs::copy(path, to).map(|_| ())
@@ -363,12 +311,7 @@ pub fn execute(sys: &dyn Sys, plan: &SetupPlan, each: &mut dyn FnMut(&Step)) -> 
                 std::os::unix::fs::symlink(to, path).map_err(|e| Error::io(path, e))?;
             }
             Step::Write { path, contents, .. } => crate::write_atomic(path, contents.as_bytes())?,
-            Step::Workgroup {
-                old, new, backup, ..
-            } => {
-                crate::write_atomic(backup, old.as_bytes())?;
-                iterm::write_workgroups(sys, new)?;
-            }
+            Step::Runner(r) => r.apply(sys)?,
             Step::Manifest { path, contents } => match contents {
                 Some(c) => crate::write_atomic(path, c.as_bytes())?,
                 None => match fs::remove_file(path) {

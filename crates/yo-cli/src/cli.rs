@@ -78,12 +78,21 @@ pub enum Command {
     /// Run by `down` from inside a session, detached: ends session ID
     /// (process PID) if it's still running once its tab has closed.
     #[command(name = "_end-session", hide = true)]
-    EndSession { id: String, pid: u32 },
+    EndSession {
+        /// The runner whose tab closed (the default one when not given).
+        #[arg(long)]
+        runner: Option<String>,
+        id: String,
+        pid: u32,
+    },
     /// Run by a resume from the pane it reuses, detached: types LINE into
-    /// iTerm session PANE once that yo (process PID) has exited and the
+    /// the runner's pane PANE once that yo (process PID) has exited and the
     /// shell on TTY is back.
     #[command(name = "_type-in-pane", hide = true)]
     TypeInPane {
+        /// The runner showing PANE (the default one when not given).
+        #[arg(long)]
+        runner: Option<String>,
         pid: u32,
         tty: String,
         pane: String,
@@ -381,8 +390,9 @@ pub struct Setup {
     #[arg(long)]
     pub merge_settings: bool,
     /// Leave iTerm2's Claude Code workgroup alone.
-    #[arg(long)]
-    pub no_iterm: bool,
+    // The runners' setup: today only iTerm's, so the flag keeps its name.
+    #[arg(long = "no-iterm")]
+    pub no_runners: bool,
     /// Replace links that point somewhere unexpected.
     #[arg(long)]
     pub force: bool,

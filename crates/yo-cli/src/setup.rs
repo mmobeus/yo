@@ -7,8 +7,7 @@ use std::sync::Arc;
 use yo_core::paths::Paths;
 use yo_core::plan::Note;
 use yo_core::setup::{
-    Approve, GroupChange, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved,
-    hook_offers, plan,
+    Approve, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved, hook_offers, plan,
 };
 use yo_core::sys::Sys;
 
@@ -27,7 +26,7 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
     let mut opts = SetupOpts {
         uninstall: s.uninstall,
         merge_settings: s.merge_settings,
-        iterm: !s.no_iterm,
+        runners: !s.no_runners,
         force: s.force,
         link: s.link.as_ref().map(|l| cwd.join(l)),
         hooks: s.hooks,
@@ -222,36 +221,17 @@ fn line(t: &Tilde<'_>, step: &Step) -> String {
                 }
             }
         }
-        Step::Workgroup {
-            change,
-            peer,
-            running,
-            backup,
-            ..
-        } => {
-            let mut s = match change {
-                GroupChange::Add => row(
-                    "add",
-                    format!("iTerm2 workgroup 'yo' (the session, and a shell as '{peer}')"),
-                ),
-                GroupChange::Update => row(
-                    "update",
-                    "iTerm2 workgroup 'yo' (the tab keeps its title on the shell)".into(),
-                ),
-                GroupChange::Remove => row("rm", "iTerm2 workgroup 'yo'".into()),
-            };
-            s.push_str(&format!(
-                "          (the workgroups as they were: {})\n",
-                t.p(backup)
-            ));
-            if *running {
-                s.push_str(
-                    "          iTerm2 is running: it sees this after its next restart. Don't\n          edit workgroups in iTerm2's settings until then, or it's overwritten.\n",
-                );
+        Step::Runner(r) => {
+            let said = r.said();
+            let mut s = row(said.verb, said.what);
+            if let Some((what, path)) = &said.saved {
+                s.push_str(&format!("          ({what}: {})\n", t.p(path)));
+            }
+            for l in said.after.iter().flat_map(|a| a.lines()) {
+                s.push_str(&format!("          {l}\n"));
             }
             s
         }
-        Step::WorkgroupPresent => row("ok", "iTerm2 workgroup 'yo'".into()),
         Step::Manifest { path, contents } => match contents {
             Some(_) => row("record", format!("{} (what setup installed)", t.p(path))),
             None => row("rm", format!("{} (what setup installed)", t.p(path))),

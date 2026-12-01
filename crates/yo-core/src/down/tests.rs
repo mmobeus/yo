@@ -491,7 +491,7 @@ fn from_a_shell_its_session_is_ended_before_the_tab_closes() {
                 harness: "claude".into(),
                 id: "s1".into(),
                 pid: 30,
-                after_close: false,
+                after_close: None,
             },
             Action::CloseOwnTab {
                 pane: Some(OwnPane {
@@ -616,7 +616,7 @@ fn from_inside_it_a_detached_helper_ends_it_after_the_close() {
                 harness: "claude".into(),
                 id: "s1".into(),
                 pid: 30,
-                after_close: true,
+                after_close: Some(RunnerKind::Iterm),
             },
             // By its recorded tab too: shown CLI, iTerm doesn't list the chat.
             Action::CloseOwnTab {
@@ -643,7 +643,7 @@ fn from_inside_it_a_detached_helper_ends_it_after_the_close() {
     let sp = t.sys.spawned();
     assert_eq!(sp.len(), 1);
     assert_eq!(sp[0].program, "/opt/yo/bin/yo");
-    assert_eq!(sp[0].args, ["_end-session", "s1", "30"]);
+    assert_eq!(sp[0].args, ["_end-session", "--runner=iterm", "s1", "30"]);
 }
 
 #[test]
@@ -802,7 +802,7 @@ fn from_the_cli_its_in_place_session_is_found_by_its_tab() {
                 harness: "claude".into(),
                 id: "b".into(),
                 pid: 32,
-                after_close: false,
+                after_close: None,
             },
             Action::CloseOwnTab {
                 pane: Some(OwnPane {
@@ -826,7 +826,7 @@ fn from_the_cli_its_in_place_session_is_found_by_its_tab() {
         harness: "claude".into(),
         id: "a".into(),
         pid: 31,
-        after_close: false,
+        after_close: None,
     }));
     // A tab that's neither's: refused, by name.
     t.sys.set_env("ITERM_SESSION_ID", "w0t1p0:OTHER");

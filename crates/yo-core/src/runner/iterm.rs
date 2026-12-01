@@ -68,12 +68,28 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Focused, LaunchSpec, Launched, Pane, Runner, RunnerKind, Tabs, Typed, WindowChoice};
+use super::{
+    Focused, LaunchSpec, Launched, Pane, Retype, Runner, RunnerKind, Seen, Sought, Tab, Tabs,
+    Typed, WindowChoice,
+};
+use crate::config::{DefaultsCfg, Text};
 use crate::harness::shell_word;
 use crate::ojson::OValue;
-use crate::registry::{Defaults, Layout, WindowMode};
+use crate::plan::Note;
+use crate::registry::{Defaults, WindowMode, bad};
 use crate::sys::{CommandSpec, Sys};
 use crate::{Error, Result};
+
+/// Its name, for messages.
+pub const NAME: &str = "iTerm2";
+/// What a hidden session's tab shows instead: its workgroup's CLI.
+pub const HIDDEN_VIEW: &str = "iTerm's CLI view";
+/// How a session runs on with no tab (see "Closing a tab" above).
+pub const TABLESS_WHY: &str = "iTerm can leave a chat running when\nits tab is closed showing CLI";
+/// iTerm's undo window: a closed tab's session still runs for 5 seconds by
+/// default, and may be brought back. With some to spare, since its end
+/// isn't seen from outside.
+pub const UNDO_WINDOW: Duration = Duration::from_secs(5);
 
 const PREFS: &str = include_str!("iterm/prefs.js");
 const OPEN: &str = include_str!("iterm/open.applescript");
@@ -90,7 +106,7 @@ const FIND_PANE: &str = include_str!("iterm/find_pane.applescript");
 const REUSE: &str = include_str!("iterm/reuse.applescript");
 const MARK: &str = include_str!("iterm/mark.applescript");
 
-/// How often, and how long, [`Iterm::type_when_free`] waits for the yo
+/// How often, and how long, [`type_when_free`] waits for the yo
 /// that asked for it to exit (`resume-all` may sit at a question).
 const OWN_POLL: Duration = Duration::from_millis(200);
 const OWN_WAIT: Duration = Duration::from_secs(600);
@@ -167,18 +183,6 @@ fn marked(sys: &dyn Sys, key: &str) -> Vec<Marked> {
         .collect()
 }
 
-/// A command for a pane that has run a session before.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Retype {
-    /// iTerm's unique id for the pane.
-    pub pane: String,
-    pub title: String,
-    /// The window group's marker (`user.yoWindow`).
-    pub marker: String,
-    /// The `cd` and the command, as one line.
-    pub line: String,
-}
-
 /// Types `r` into its pane, and keeps its title there.
 fn retype(sys: &dyn Sys, r: &Retype) -> bool {
     let typed = sys
@@ -186,9 +190,15 @@ fn retype(sys: &dyn Sys, r: &Retype) -> bool {
         .run(&script(REUSE, &[&r.pane, &r.title, &r.marker, &r.line]))
         .is_ok_and(|o| o.success() && o.text() == "ok");
     if typed {
-        Iterm::hold_title(sys, &r.title);
+        hold_title(sys, &r.title);
     }
     typed
+}
+
+/// Puts `title` back as the session's name when Claude Code's workgroup
+/// renames it, for a while, detached.
+fn hold_title(sys: &dyn Sys, title: &str) {
+    let _ = sys.cmd().spawn(&script(RETITLE, &[title]));
 }
 
 /// `osascript -` with `script` on stdin and `args` after it.
@@ -225,71 +235,65 @@ pub fn own_session(iterm_session_id: &str) -> &str {
         .map_or(iterm_session_id, |(_, id)| id)
 }
 
-/// Titles, for `yo title` and `yo adopt`: these work on the tab yo runs
-/// in, which iTerm names in `ITERM_SESSION_ID`.
+/// What iTerm shows of a session: as [`super::seen_plain`], and hidden
+/// where it could be, in a workgroup tab showing CLI. AppleScript lists
+/// only the showing member of a workgroup tab, so a session in one showing
+/// its CLI has its terminal shown nowhere; the CLI has no yo title (iTerm
+/// creates it with no user variables). After a restart, an old tab id may
+/// be another session's, showing another title.
+pub fn seen(tabs: &Tabs, s: &Sought<'_>) -> Seen {
+    match super::seen_plain(tabs, s) {
+        Seen::Unconfirmed => {
+            let peer = tabs.panes.iter().any(|p| {
+                p.tab == s.tab && (p.title.is_empty() || s.title == Some(p.title.as_str()))
+            });
+            let nowhere = s.tty.is_some_and(|t| !tabs.ttys.iter().any(|x| x == t));
+            if peer && nowhere {
+                Seen::Hidden
+            } else {
+                Seen::Unconfirmed
+            }
+        }
+        seen => seen,
+    }
+}
+
+/// Whether a session still has a tab: as any runner says, and else, with
+/// no tab recorded and its terminal not shown, yo can't say: it may be the
+/// hidden member of a workgroup tab.
+pub fn tab_of(tabs: Option<&Tabs>, tab: Option<&str>, tty: Option<&str>) -> Tab {
+    super::tab_of_plain(tabs, tab, tty).unwrap_or(Tab::Unknown)
+}
+
+/// For a resume run from the very pane it reuses (`yo _type-in-pane`,
+/// detached): waits for that yo (`pid`) to exit, then types `r` once the
+/// shell on `tty` is back. Typed while yo ran, the line would sit in the
+/// terminal's input, which cuts long lines off and which yo's own
+/// questions read. `false`: nothing was typed.
+fn type_when_free(sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
+    let mut waited = Duration::ZERO;
+    while sys.procs().comm(pid).is_some() {
+        if waited >= OWN_WAIT {
+            return false;
+        }
+        sys.sleep(OWN_POLL);
+        waited += OWN_POLL;
+    }
+    let mut waited = Duration::ZERO;
+    loop {
+        // The shell may still be running its prompt's hooks.
+        sys.sleep(OWN_POLL);
+        waited += OWN_POLL;
+        if pane_state(sys, tty) == PaneState::Idle {
+            return retype(sys, r);
+        }
+        if waited >= PROMPT_WAIT {
+            return false;
+        }
+    }
+}
+
 impl Iterm {
-    /// Retitles every pane of the tab holding session `id`. `Ok(false)`:
-    /// no such tab.
-    pub fn retitle_own(sys: &dyn Sys, id: &str, title: &str) -> Result<bool> {
-        let out = sys
-            .cmd()
-            .run(&script(TITLE, &[own_session(id), title]))
-            .map_err(|e| Error::Failed(format!("osascript: {e}")))?;
-        Ok(out.success() && out.text() == "ok")
-    }
-
-    /// Puts `title` back as the session's name when Claude Code's workgroup
-    /// renames it, for a while, detached.
-    pub fn hold_title(sys: &dyn Sys, title: &str) {
-        let _ = sys.cmd().spawn(&script(RETITLE, &[title]));
-    }
-
-    /// The title yo gave session `id`'s tab, if any.
-    pub fn own_title(sys: &dyn Sys, id: &str) -> Option<String> {
-        let out = sys.cmd().run(&script(OWN_TITLE, &[own_session(id)])).ok()?;
-        out.success().then(|| out.text()).filter(|t| !t.is_empty())
-    }
-
-    /// The tab of session `id` (`ITERM_SESSION_ID`), if iTerm shows it.
-    pub fn own_tab(sys: &dyn Sys, id: &str) -> Option<String> {
-        let out = sys.cmd().run(&script(OWN_TAB, &[own_session(id)])).ok()?;
-        out.success().then(|| out.text()).filter(|t| valid_tab(t))
-    }
-
-    /// Marks session `id` (`ITERM_SESSION_ID`) as running the session
-    /// with ledger key `key`, so a resume can reuse it.
-    pub fn mark_own(sys: &dyn Sys, id: &str, key: &str) {
-        let _ = sys.cmd().run(&script(MARK, &[own_session(id), key]));
-    }
-
-    /// For a resume run from the very pane it reuses (`yo _type-in-pane`,
-    /// detached): waits for that yo (`pid`) to exit, then types `r` once
-    /// the shell on `tty` is back. Typed while yo ran, the line would sit
-    /// in the terminal's input, which cuts long lines off and which yo's
-    /// own questions read. `false`: nothing was typed.
-    pub fn type_when_free(sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
-        let mut waited = Duration::ZERO;
-        while sys.procs().comm(pid).is_some() {
-            if waited >= OWN_WAIT {
-                return false;
-            }
-            sys.sleep(OWN_POLL);
-            waited += OWN_POLL;
-        }
-        let mut waited = Duration::ZERO;
-        loop {
-            // The shell may still be running its prompt's hooks.
-            sys.sleep(OWN_POLL);
-            waited += OWN_POLL;
-            if pane_state(sys, tty) == PaneState::Idle {
-                return retype(sys, r);
-            }
-            if waited >= PROMPT_WAIT {
-                return false;
-            }
-        }
-    }
-
     /// Reopens `spec`'s session in a pane it ran in before, if one is
     /// still open and free. `None`: there's none, so it gets a new tab.
     fn reuse(&self, sys: &dyn Sys, spec: &LaunchSpec, line: &str) -> Option<Launched> {
@@ -311,6 +315,7 @@ impl Iterm {
         if here {
             let cmd = CommandSpec::new(sys.exe().to_string_lossy()).args([
                 "_type-in-pane".to_string(),
+                "--runner=iterm".to_string(),
                 // A title may start with a dash.
                 "--".to_string(),
                 sys.pid().to_string(),
@@ -329,10 +334,53 @@ impl Iterm {
             tab: pane.tab,
         })
     }
+}
 
-    /// Every session yo titled gets its title back as its name.
-    pub fn resync_titles(sys: &dyn Sys) {
-        let _ = sys.cmd().run(&script(RESYNC, &[]));
+/// How its tabs are laid out: a shell beside the session, as yo's
+/// workgroup's peer or a split pane (`YO_LAYOUT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Auto,
+    Split,
+    Workgroup,
+}
+
+/// Its settings: `layout`, `winWidth`, `winHeight` and `itermProfile` in
+/// the config's `defaults`, each beaten by its environment variable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// `YO_LAYOUT`
+    pub layout: Layout,
+    /// `YO_WIN_WIDTH`, `YO_WIN_HEIGHT`: a new window's size, in pixels.
+    pub width: String,
+    pub height: String,
+    /// `YO_ITERM_PROFILE`: the title-locking profile yo keeps.
+    pub profile: String,
+}
+
+impl Settings {
+    /// From the config's `defaults`, `get` giving each one's environment
+    /// variable if set, else the file's value.
+    pub fn read(
+        d: &DefaultsCfg,
+        get: &dyn Fn(&str, &Option<Text>) -> Option<String>,
+    ) -> Result<Settings> {
+        let or = |v: Option<String>, dflt: &str| -> String {
+            v.filter(|s| !s.is_empty())
+                .unwrap_or_else(|| dflt.to_string())
+        };
+        let layout = match or(get("YO_LAYOUT", &d.layout), "auto").as_str() {
+            "auto" => Layout::Auto,
+            "split" => Layout::Split,
+            "workgroup" => Layout::Workgroup,
+            other => return Err(bad("YO_LAYOUT", "'auto', 'split' or 'workgroup'", other)),
+        };
+        Ok(Settings {
+            layout,
+            width: or(get("YO_WIN_WIDTH", &d.win_width), "1403"),
+            height: or(get("YO_WIN_HEIGHT", &d.win_height), "824"),
+            profile: or(get("YO_ITERM_PROFILE", &d.iterm_profile), "worksesh"),
+        })
     }
 }
 
@@ -351,12 +399,13 @@ pub struct Iterm {
 
 impl Iterm {
     pub fn new(d: &Defaults) -> Iterm {
+        let s = &d.runners.iterm;
         Iterm {
-            profile: d.iterm_profile.clone(),
-            layout: d.layout,
+            profile: s.profile.clone(),
+            layout: s.layout,
             window_mode: d.window_mode,
-            width: d.win_width.clone(),
-            height: d.win_height.clone(),
+            width: s.width.clone(),
+            height: s.height.clone(),
             jobs: crate::harness::programs(),
         }
     }
@@ -535,6 +584,128 @@ fn give_shells_the_profile(group: &mut OValue) -> bool {
         }
     }
     changed
+}
+
+/// The name of the shell beside the session in yo's workgroup.
+const PEER_NAME: &str = "CLI";
+
+/// What `yo setup` does to yo's workgroup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    /// Changes it (adding one has a terminal peer named `peer`), saving
+    /// the workgroups as they were to `backup`.
+    Workgroup {
+        change: GroupChange,
+        peer: String,
+        old: String,
+        new: String,
+        backup: PathBuf,
+        /// iTerm2 is running, so it sees the change after a restart.
+        running: bool,
+    },
+    /// It's there already.
+    Present,
+}
+
+/// What a [`SetupStep::Workgroup`] does to yo's workgroup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupChange {
+    Add,
+    /// Gives its terminal peer yo's profile (#61).
+    Update,
+    Remove,
+}
+
+/// yo's workgroup, added or (`uninstall`) taken out, the workgroups as
+/// they were saved in `backups` (named for `stamp`).
+pub fn setup(
+    sys: &dyn Sys,
+    uninstall: bool,
+    backups: &Path,
+    stamp: &str,
+    notes: &mut Vec<Note>,
+) -> Vec<SetupStep> {
+    let step = |change: GroupChange, old: String, new: String| SetupStep::Workgroup {
+        change,
+        peer: PEER_NAME.into(),
+        old,
+        new,
+        backup: backups.join(format!("iterm-workgroups.bak-{stamp}.json")),
+        running: running(sys),
+    };
+    match (group(sys, PEER_NAME), uninstall) {
+        (Group::Present { old, without, .. }, true) => {
+            vec![step(GroupChange::Remove, old, without)]
+        }
+        (
+            Group::Present {
+                old,
+                with: Some(with),
+                ..
+            },
+            false,
+        ) => vec![step(GroupChange::Update, old, with)],
+        (Group::Present { .. }, false) => vec![SetupStep::Present],
+        (Group::Missing { old, with }, false) => vec![step(GroupChange::Add, old, with)],
+        (Group::Unreadable, false) => {
+            notes.push(Note::Warn(
+                "couldn't read iTerm2's workgroups, so yo's wasn't added (yo splits a pane for \
+                 the shell instead); open iTerm2 once and run yo setup again"
+                    .into(),
+            ));
+            vec![]
+        }
+        (_, true) => vec![],
+    }
+}
+
+impl SetupStep {
+    /// The step as setup lists it.
+    pub fn said(&self) -> super::SetupSaid {
+        let what = format!("{NAME} workgroup '{GROUP}'");
+        match self {
+            SetupStep::Workgroup {
+                change,
+                peer,
+                backup,
+                running,
+                ..
+            } => super::SetupSaid {
+                verb: match change {
+                    GroupChange::Add => "add",
+                    GroupChange::Update => "update",
+                    GroupChange::Remove => "rm",
+                },
+                what: match change {
+                    GroupChange::Add => format!("{what} (the session, and a shell as '{peer}')"),
+                    GroupChange::Update => format!("{what} (the tab keeps its title on the shell)"),
+                    GroupChange::Remove => what,
+                },
+                saved: Some(("the workgroups as they were", backup.clone())),
+                after: running.then_some(
+                    "iTerm2 is running: it sees this after its next restart. Don't\nedit workgroups in iTerm2's settings until then, or it's overwritten.",
+                ),
+            },
+            SetupStep::Present => super::SetupSaid {
+                verb: "ok",
+                what,
+                saved: None,
+                after: None,
+            },
+        }
+    }
+
+    pub fn apply(&self, sys: &dyn Sys) -> Result<()> {
+        match self {
+            SetupStep::Workgroup {
+                old, new, backup, ..
+            } => {
+                crate::write_atomic(backup, old.as_bytes())?;
+                write_workgroups(sys, new)
+            }
+            SetupStep::Present => Ok(()),
+        }
+    }
 }
 
 /// Writes iTerm2's workgroups. iTerm reads them at launch, so a running
@@ -753,9 +924,21 @@ impl Runner for Iterm {
         // Best effort: without it, Session Status may read "Chat".
         let _ = sys.cmd().spawn(&retitle);
         let tab = Some(out.text()).filter(|t| valid_tab(t));
+        let panes = if split {
+            "the session in left pane, shell in right"
+        } else {
+            "the session alone; the shell is the workgroup's terminal peer"
+        };
+        let opened = if new_window {
+            format!("{NAME} window '{}' ({panes})", spec.title)
+        } else {
+            format!(
+                "{NAME} tab '{}' in the '{}' window ({panes})",
+                spec.title, spec.group
+            )
+        };
         Ok(Launched::Opened {
-            new_window,
-            split,
+            opened,
             warnings,
             tab,
         })
@@ -805,8 +988,41 @@ impl Runner for Iterm {
         true
     }
 
-    fn own_tab(&self, sys: &dyn Sys, session: &str) -> Option<String> {
-        Iterm::own_tab(sys, session)
+    /// The tab of session `id` (`ITERM_SESSION_ID`), if iTerm shows it.
+    fn own_tab(&self, sys: &dyn Sys, id: &str) -> Option<String> {
+        let out = sys.cmd().run(&script(OWN_TAB, &[own_session(id)])).ok()?;
+        out.success().then(|| out.text()).filter(|t| valid_tab(t))
+    }
+
+    fn retitle_own(&self, sys: &dyn Sys, id: &str, title: &str) -> Result<bool> {
+        let out = sys
+            .cmd()
+            .run(&script(TITLE, &[own_session(id), title]))
+            .map_err(|e| Error::Failed(format!("osascript: {e}")))?;
+        Ok(out.success() && out.text() == "ok")
+    }
+
+    /// Puts `title` back as the session's name when Claude Code's workgroup
+    /// renames it.
+    fn hold_title(&self, sys: &dyn Sys, title: &str) {
+        hold_title(sys, title);
+    }
+
+    fn own_title(&self, sys: &dyn Sys, id: &str) -> Option<String> {
+        let out = sys.cmd().run(&script(OWN_TITLE, &[own_session(id)])).ok()?;
+        out.success().then(|| out.text()).filter(|t| !t.is_empty())
+    }
+
+    fn mark_own(&self, sys: &dyn Sys, id: &str, key: &str) {
+        let _ = sys.cmd().run(&script(MARK, &[own_session(id), key]));
+    }
+
+    fn resync_titles(&self, sys: &dyn Sys) {
+        let _ = sys.cmd().run(&script(RESYNC, &[]));
+    }
+
+    fn type_when_free(&self, sys: &dyn Sys, pid: u32, tty: &str, r: &Retype) -> bool {
+        type_when_free(sys, pid, tty, r)
     }
 
     fn type_line(&self, sys: &dyn Sys, tty: &str, clear: &str, line: &str) -> Typed {
@@ -941,8 +1157,10 @@ mod tests {
         assert_eq!(
             l,
             Launched::Opened {
-                new_window: false,
-                split: true,
+                opened: format!(
+                    "iTerm2 tab '{}' in the 'yo' window (the session in left pane, shell in right)",
+                    s.title
+                ),
                 warnings: vec![],
                 tab: Some("pty-W1/40".into()),
             }
@@ -1050,6 +1268,61 @@ mod tests {
         assert_eq!(c[1].args, ["-", "UUID", ""]);
         assert_eq!(c[2].args, ["-", "", "pty-W/41"]);
         assert_eq!(c[0].stdin.as_deref(), Some(CLOSE.as_bytes()));
+    }
+
+    /// A workgroup tab showing CLI lists only the CLI, untitled: the
+    /// session's terminal is shown nowhere, so it's hidden there, and with
+    /// no tab recorded yo can't say where it is.
+    #[test]
+    fn a_session_may_be_hidden_in_a_workgroup_tab() {
+        let pane = |tty: &str, tab: &str, title: &str| Pane {
+            tty: tty.into(),
+            tab: tab.into(),
+            title: title.into(),
+        };
+        let shown = Tabs {
+            ttys: vec!["/dev/ttys009".into(), "/dev/ttys011".into()],
+            tabs: vec!["pty-W/40".into(), "pty-W/41".into()],
+            panes: vec![
+                pane("/dev/ttys009", "pty-W/40", "feat"),
+                pane("/dev/ttys011", "pty-W/41", ""),
+            ],
+        };
+        let at = |tab, tty| Sought {
+            tab,
+            tty,
+            title: Some("feat"),
+        };
+        let k = RunnerKind::Iterm;
+        assert_eq!(
+            k.seen(&shown, &at("pty-W/40", Some("/dev/ttys009"))),
+            Seen::InView
+        );
+        // Its terminal shown nowhere, an untitled peer in its tab.
+        assert_eq!(
+            k.seen(&shown, &at("pty-W/41", Some("/dev/ttys010"))),
+            Seen::Hidden
+        );
+        // Its terminal shown in another tab: this one isn't its own.
+        assert_eq!(
+            k.seen(&shown, &at("pty-W/41", Some("/dev/ttys009"))),
+            Seen::Unconfirmed
+        );
+        assert_eq!(k.seen(&shown, &at("pty-W/7", None)), Seen::Closed);
+
+        let s = Some(&shown);
+        assert_eq!(k.tab_of(s, None, Some("/dev/ttys009")), Tab::Held);
+        assert_eq!(
+            k.tab_of(s, Some("pty-W/41"), Some("/dev/ttys010")),
+            Tab::Held
+        );
+        assert_eq!(
+            k.tab_of(s, Some("pty-W/7"), Some("/dev/ttys010")),
+            Tab::Gone
+        );
+        // No tab recorded: it may be hidden in one, so yo can't say.
+        assert_eq!(k.tab_of(s, None, Some("/dev/ttys010")), Tab::Unknown);
+        assert_eq!(k.tab_of(None, Some("pty-W/7"), None), Tab::Unknown);
     }
 
     #[test]
@@ -1196,12 +1469,12 @@ mod tests {
             }
             let case = format!("{layout:?}, peer {peer}");
             let Ok(Launched::Opened {
-                split: s, warnings, ..
+                opened, warnings, ..
             }) = iterm(layout).launch(&sys, &s)
             else {
                 panic!("{case}")
             };
-            assert_eq!(s, split, "{case}");
+            assert_eq!(opened.contains("shell in right"), split, "{case}: {opened}");
             assert_eq!(open_args(&sys)[11], u8::from(split).to_string(), "{case}");
             let about = warnings.iter().any(|w| w.contains("no yo workgroup"));
             assert_eq!(about, warned, "{case}: {warnings:?}");
@@ -1370,6 +1643,7 @@ mod tests {
             sp[0].args,
             [
                 "_type-in-pane",
+                "--runner=iterm",
                 "--",
                 &pid,
                 "/dev/ttys001",
@@ -1393,7 +1667,7 @@ mod tests {
         let sys = FakeSys::new("/h");
         sys.answer_ok("osascript", &args, "ok\n");
         login_shell_on(&sys, "ttys001", 11);
-        assert!(Iterm::type_when_free(&sys, 99, "/dev/ttys001", &r));
+        assert!(type_when_free(&sys, 99, "/dev/ttys001", &r));
         assert_eq!(ran(&sys, REUSE), [args]);
 
         // The yo that asked never exits, or something else took the pane.
@@ -1404,7 +1678,7 @@ mod tests {
             if busy {
                 running_from(&sys, "ttys001", 11, 13, "vim");
             }
-            assert!(!Iterm::type_when_free(&sys, pid, "/dev/ttys001", &r));
+            assert!(!type_when_free(&sys, pid, "/dev/ttys001", &r));
             assert!(ran(&sys, REUSE).is_empty(), "{pid} {busy}");
         }
     }

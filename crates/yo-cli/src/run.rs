@@ -14,9 +14,8 @@ use yo_core::plan::{Note, Plan, Report, execute};
 use yo_core::reach::{ResumeOpts, Typing, ensure_guest, plan_focus, plan_reach};
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
-use yo_core::runner::iterm::{Iterm, Retype};
 use yo_core::runner::terminal_rows;
-use yo_core::runner::{Runners, Shown, Where, WindowChoice};
+use yo_core::runner::{Retype, RunnerKind, Runners, Shown, Where, WindowChoice};
 use yo_core::status::Lister;
 use yo_core::sys::Sys;
 
@@ -91,12 +90,14 @@ fn go(
         Some(Command::Down(d)) => {
             return teardown::down(&loaded(sys, cwd, d.dry_run)?, d, cwd, out);
         }
-        Some(Command::EndSession { id, pid }) => {
+        Some(Command::EndSession { runner, id, pid }) => {
+            let kind = runner_kind(runner.as_deref())?;
             let ctx = Ctx::load(sys, cwd)?;
-            yo_core::end::end_session(&ctx, id, *pid, yo_core::end::AFTER_CLOSE);
+            yo_core::end::end_session(&ctx, id, *pid, yo_core::end::after_close(kind));
             return Ok(0);
         }
         Some(Command::TypeInPane {
+            runner,
             pid,
             tty,
             pane,
@@ -110,7 +111,11 @@ fn go(
                 marker: marker.clone(),
                 line: line.clone(),
             };
-            let typed = Iterm::type_when_free(&*sys, *pid, tty, &retype);
+            let kind = runner_kind(runner.as_deref())?;
+            let ctx = Ctx::load(sys, cwd)?;
+            let typed = Runners::real(&ctx.registry.defaults)
+                .get(kind)
+                .type_when_free(&*ctx.sys, *pid, tty, &retype);
             return Ok(i32::from(!typed));
         }
         Some(Command::Tui) => {
@@ -215,6 +220,15 @@ fn loaded(sys: Arc<dyn Sys>, cwd: &Path, dry: bool) -> yo_core::Result<Ctx> {
         ctx.learn_ids();
     }
     Ok(ctx)
+}
+
+/// The runner a hidden command names (`--runner`), the default kind when
+/// it names none.
+fn runner_kind(name: Option<&str>) -> Result<RunnerKind, String> {
+    match name {
+        None => Ok(RunnerKind::default()),
+        Some(n) => RunnerKind::parse(n).ok_or_else(|| format!("no runner '{n}'")),
+    }
 }
 
 /// The runners commands use, each session reached through the one its

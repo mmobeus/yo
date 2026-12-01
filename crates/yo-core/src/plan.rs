@@ -122,12 +122,13 @@ pub enum Action {
     /// Ends a running session (`harness`'s session `id`, process `pid`) the
     /// way a closed terminal would, in case closing its tab doesn't. With
     /// `after_close` (yo runs inside it, so ends with it), a detached
-    /// `yo _end-session` does it once the tab has had time to close.
+    /// `yo _end-session` does it once that runner's tab has had time to
+    /// close ([`crate::end::after_close`]).
     EndSession {
         harness: String,
         id: String,
         pid: u32,
-        after_close: bool,
+        after_close: Option<RunnerKind>,
     },
     /// Quits a running session (`harness`'s session `id`, process `pid`)
     /// the way a person would, by typing `keys` into its terminal `tty`,
@@ -369,9 +370,10 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 }
             }
             Action::CloseOwnTab { pane, tab } => match pane {
-                None => out.note(&Note::Warn(
-                    "not running inside an iTerm2 session; no tab to close".into(),
-                )),
+                None => out.note(&Note::Warn(format!(
+                    "not running inside an {} session; no tab to close",
+                    crate::runner::names()
+                ))),
                 Some(p) => {
                     let s = &p.id;
                     if !runners.get(p.runner).close_own_tab(sys, s, tab.as_deref()) {
@@ -394,9 +396,10 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     out.note(&Note::Info(format!(
                         "dry end: the {harness} session {id} (pid {pid})"
                     )));
-                } else if *after_close {
+                } else if let Some(kind) = after_close {
                     let helper = CommandSpec::new(sys.exe().to_string_lossy()).args([
                         "_end-session",
+                        &format!("--runner={}", kind.as_str()),
                         id.as_str(),
                         &pid.to_string(),
                     ]);
@@ -453,7 +456,8 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                         None
                     }
                     Typed::NotFound => Some(format!(
-                        "yo couldn't find its terminal ({tty}) in iTerm2 to type {line} into"
+                        "yo couldn't find its terminal ({tty}) in {} to type {line} into",
+                        runner.name()
                     )),
                     Typed::Yes if exits_within(ctx, id, *pid, QUIT_WAIT) => {
                         out.note(&Note::Info(format!(
@@ -516,10 +520,11 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     out.note(&n);
                     quiet = None;
                 }
-                let runner = runners.get(*runner);
+                let kind = *runner;
+                let runner = runners.get(kind);
                 let got = match (tty, tab, quiet) {
-                    // Only its terminal will do: a tab showing iTerm's CLI
-                    // view would type into the shell.
+                    // Only its terminal will do: its tab may show something
+                    // else (a hidden session), which would get the typing.
                     (Some(t), _, Some(m)) => match runner.type_line(sys, t, "", m) {
                         Typed::Yes => Focused::Yes,
                         Typed::Dry => Focused::Dry { tty: t.clone() },
@@ -547,7 +552,8 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     ))),
                     Focused::TabOnly => {
                         out.note(&Note::Info(format!(
-                            "{label} is running (pid {pid}): brought its tab forward, which is showing something else (iTerm's CLI view)"
+                            "{label} is running (pid {pid}): brought its tab forward, which is showing something else ({})",
+                            kind.hidden_view()
                         )));
                         out.note(&Note::Detail(if message.is_some() {
                             "switch it to the chat; your message was not typed".to_string()
@@ -575,7 +581,8 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                         match reach {
                             Some(r) => {
                                 out.note(&Note::Info(format!(
-                                    "{label} is running (pid {pid}), but not in an iTerm tab yo can find;"
+                                    "{label} is running (pid {pid}), but not in an {} tab yo can find;",
+                                    kind.name()
                                 )));
                                 out.note(&Note::Detail(format!("reach it {r}{lost};")));
                                 out.note(&Note::Detail(format!(
@@ -584,7 +591,8 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                             }
                             None => {
                                 out.note(&Note::Info(format!(
-                                    "{label} is running (pid {pid}), but not in an iTerm tab yo can find{lost};"
+                                    "{label} is running (pid {pid}), but not in an {} tab yo can find{lost};",
+                                    kind.name()
                                 )));
                                 out.note(&Note::Detail(format!(
                                     "end it (kill -HUP {pid}) and yo resume it"

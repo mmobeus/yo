@@ -53,26 +53,31 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
         },
     )?;
     let shared = ctx.inside_shared();
-    let in_tab = ctx.own_pane().is_some();
+    let pane = ctx.own_pane();
+    let in_tab = pane.is_some();
+    // The runner whose tab yo is in, else every one yo could have been in.
+    let runner = pane
+        .map(|p| p.runner.name().to_string())
+        .unwrap_or_else(yo_core::runner::names);
     // A session still running that yo will end itself, from outside it.
     let ending = plan.actions.iter().find_map(|a| match a {
         Action::EndSession {
             harness,
             pid,
-            after_close: false,
+            after_close: None,
             ..
         } => Some(format!("{harness} (pid {pid})")),
         _ => None,
     });
     let tab = match (&ending, in_tab) {
-        (Some(s), true) => format!("  end its {s}, still running, and close this iTerm2 tab."),
+        (Some(s), true) => format!("  end its {s}, still running, and close this {runner} tab."),
         (Some(s), false) => {
-            format!("  end its {s}, still running (not inside iTerm2: no tab to close)")
+            format!("  end its {s}, still running (not inside {runner}: no tab to close)")
         }
-        (None, true) => "  and close this iTerm2 tab, which ends the session in it.".to_string(),
+        (None, true) => format!("  and close this {runner} tab, which ends the session in it."),
         // The notes say why.
         (None, false) if shared => "  close no tab".to_string(),
-        (None, false) => "  (not inside iTerm2: no tab to close)".to_string(),
+        (None, false) => format!("  (not inside {runner}: no tab to close)"),
     };
     let lead = |what: &str| {
         if d.dry_run {

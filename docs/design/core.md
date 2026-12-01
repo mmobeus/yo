@@ -522,9 +522,15 @@ pub enum State { Running { pid: u32 }, Ready, Ended, Gone, NoId }
 pub fn state_of(rec: &Record, live: &[LiveSession]) -> State;   // today's status_of
 
 // runner.rs: whether a running session still has a tab, by its terminal or
-// the tab recorded at launch (Record::tab), against what the runner shows
+// the tab recorded at launch (Record::tab), against what its runner shows;
+// and, for down, whether it's in view in that tab or hidden there. Each
+// kind answers for itself (iTerm knows a workgroup's hidden member).
 pub enum Tab { Held, Gone, Unknown }
-pub fn tab_of(sys: &dyn Sys, tab: Option<&str>, pid: u32, shown: Option<&Tabs>) -> Tab;
+pub enum Seen { InView, Hidden, Unconfirmed, Closed }
+impl RunnerKind {
+    pub fn tab_of(self, tabs: Option<&Tabs>, tab: Option<&str>, tty: Option<&str>) -> Tab;
+    pub fn seen(self, tabs: &Tabs, s: &Sought) -> Seen;
+}
 ```
 
 `(no tab)` in `yo sessions` is `Running` with `Tab::Gone`: the
@@ -878,7 +884,10 @@ As built in phase 1, the trait has `kind`, for ledger records; `launch`,
 which also returns the tab it opened, for the record; `focus` (by terminal,
 else by recorded tab); `close_own_tab`; `tabs`, what the runner shows, for
 `tab_of`; and `ends_sessions`, false for the dry runner (`YO_DRY_LAUNCH`), which
-says what it would do and does none of it. Since #148 there's one runner per
+says what it would do and does none of it. Since #149 it also has the pane
+yo runs in's titles (`retitle_own`, `own_title`, `hold_title`,
+`resync_titles`), `mark_own` and `type_when_free`, each doing nothing by
+default, for a runner with no titles or panes. Since #148 there's one runner per
 `RunnerKind` (`Runners`), and a session is reached through the one its
 record names (see [Runners: beyond iTerm](#runners-beyond-iterm)); what they
 show is kept per kind (`Shown`), so a recorded tab is looked for only in its
@@ -1022,9 +1031,9 @@ pub struct LaunchSpec {
 ## Runners: beyond iTerm
 
 Research for #145 (2026-11-30): what it takes to run sessions somewhere
-other than iTerm2, tmux first, and to run yo on Linux. Only part 1 of the
-runner seam is built (#148); the build issues proposed on #145 are where the
-rest would be, and [ordering](#ordering) says in what order.
+other than iTerm2, tmux first, and to run yo on Linux. The runner seam is
+built (#148, #149); the build issues proposed on #145 are where the rest
+would be, and [ordering](#ordering) says in what order.
 
 ### Where iTerm and macOS show today
 
@@ -1048,21 +1057,39 @@ behind the trait first:
   runner's own variable (iTerm's `ITERM_SESSION_ID`), and `Ctx::own_pane`
   says which runner's pane yo is in and its id, for `down`, `teardown`,
   `title` and `adopt`.
-- **Commands calling iTerm directly:** `yo adopt`, `yo title` and the hidden
-  `_type-in-pane` call `Iterm::own_title`, `own_tab`, `mark_own`,
-  `resync_titles`, `retitle_own`, `hold_title` and `type_when_free`.
-- **The workgroup's hidden peer is reasoned about in the core:** `down`'s
-  `confirm_tab` (an untitled pane may be the CLI peer; a terminal shown
-  nowhere may be hidden in the tab), `quit_session`'s in-view check,
-  `tab_of`'s "tab shown but terminal not", `Focused::TabOnly`, and
-  `plan.rs`'s rule that background typing goes only by terminal.
-- **Timing sized to iTerm's undo window:** `end.rs`'s `AFTER_CLOSE` and the
-  wait for a closed tab in `reach.rs`.
-- **`yo setup`'s workgroup and profile steps**, which `setup.rs` runs by
-  calling `iterm::` directly, and the `--no-iterm` flag.
-- **iTerm's settings in the shared `Defaults`:** `layout`, `window_mode`,
-  `window_group`, `win_width`/`win_height` (pixels), `iterm_profile`; and
-  `Launched::Opened { split }`.
+- **Commands calling iTerm directly:** done in #149: `yo adopt`, `yo title`
+  and the hidden `_type-in-pane` go through the pane's runner (`Runner`'s
+  title methods, `mark_own`, `type_when_free`). Titles stay real under
+  `YO_DRY_LAUNCH`, as they were: it only ever kept yo from opening tabs.
+  `_type-in-pane` and `_end-session` take `--runner`, the default kind when
+  it's left out.
+- **The workgroup's hidden peer:** done in #149: `RunnerKind::tab_of` and
+  `RunnerKind::seen` say whether a session's tab is held, gone or unknown,
+  and whether it's in view in that tab, hidden there, or not shown to be
+  its own. `down`'s `confirm_tab` and quit check ask `seen`; iTerm's answer
+  holds the workgroup reasoning (an untitled pane may be the CLI peer; a
+  terminal shown nowhere may be hidden in its tab, and with no tab recorded,
+  yo can't say). `Focused::TabOnly` stays: a runner that can't hide a
+  session never returns it. Background typing goes only by terminal, for
+  any runner.
+- **Timing sized to iTerm's undo window:** done in #149:
+  `RunnerKind::undo_window`. `end::after_close` and `await_tabless` wait
+  that, plus a margin, for the runner concerned; `Action::EndSession`'s
+  `after_close` names the runner whose tab closes.
+- **`yo setup`'s workgroup and profile steps:** done in #149: `Step::Runner`
+  holds a runner's own steps (`runner::SetupStep`), which say how they're
+  listed and apply themselves. `--no-iterm` keeps its name, and turns off
+  every runner's setup (`SetupOpts::runners`): today only iTerm has any.
+- **iTerm's settings in the shared `Defaults`:** done in #149: `layout`,
+  `winWidth`/`winHeight` (pixels) and `itermProfile` are read into
+  `iterm::Settings`, under `Defaults::runners`; the keys and variables are
+  as they were. `windowMode` and `windowGroup` stay shared, since tmux has
+  both. `Launched::Opened` carries what the runner says it opened, not
+  `split`.
+- **Messages** name the runner (`RunnerKind::name`, `hidden_view`,
+  `tabless_why`), or every kind (`runner::names`) when yo isn't in one.
+  Outside `runner.rs` and `runner/iterm.rs`, only the config's
+  `itermProfile` key and the `--no-iterm` flag name iTerm.
 - `harness::programs()`, the job names for iTerm's triggers, is fine where
   it is: only the iTerm runner reads it.
 
@@ -1087,10 +1114,8 @@ behind the trait first:
   `cargo xtask dist` refuses to run off macOS, the release job runs on
   `macos-latest`, and the tap carries darwin checksums only.
 
-**Cosmetic:** messages and comments that say iTerm (`plan.rs`, `down.rs`,
-`render.rs`, `teardown.rs`, `ledger_cmds.rs`, ...), and "iTerm2 tab" in the
-skills yo installs. They get runner-neutral words when a second runner
-lands.
+**Cosmetic:** comments that say iTerm, and "iTerm2 tab" in the skills yo
+installs. They get runner-neutral words when a second runner lands.
 
 ### tmux, method by method
 
@@ -1240,7 +1265,7 @@ someone uses it without tmux, so none is proposed yet.
 
 ### Ordering
 
-1. **The runner seam**, with no change in behaviour. Part 1 done (#148):
+1. **The runner seam**, with no change in behaviour. Done: part 1 (#148):
    the runner chosen per record, ids checked by their runner, the own-pane
    variable. Part 2 (#149): title and
    adopt behind the trait, pane visibility answered by the runner, setup
