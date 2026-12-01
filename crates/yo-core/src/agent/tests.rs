@@ -198,6 +198,40 @@ fn an_existing_home_is_refreshed_and_resumed_or_reached() {
     );
 }
 
+#[test]
+fn a_background_message_needs_a_home_session_there() {
+    let t = T::new();
+    t.merged();
+    let o = ResumeOpts {
+        message: Some("hi".into()),
+        background: true,
+        ..ResumeOpts::default()
+    };
+    let want = "Cindy's home has no session to message without bringing its tab forward; start it with `yo agent cindy`";
+    // No record: starting one would bring its tab forward.
+    assert_eq!(refused(plan_home(&t.ctx(), "cindy", &o)), want);
+
+    // A record with no id, then one gone (no directory): refused the same,
+    // and the record left alone, since a refusal changes nothing.
+    fs::create_dir_all(t.wt()).unwrap();
+    let mut e = Entry {
+        key: Key::for_worktree(&t.home, &t.wt()),
+        record: Record {
+            worktree: t.wt(),
+            name: Some("agent-cindy".into()),
+            agent: Some("cindy".into()),
+            home: true,
+            ..Record::default()
+        },
+    };
+    t.ctx().ledger().write(&mut e).unwrap();
+    let key = t.wt().to_string_lossy().to_string();
+    assert_eq!(refused(plan_home(&t.ctx(), "cindy", &o)), want);
+    fs::remove_dir_all(t.wt()).unwrap();
+    assert_eq!(refused(plan_home(&t.ctx(), "cindy", &o)), want);
+    assert!(t.ctx().ledger().get(&key).unwrap().is_some());
+}
+
 /// A harness with agents but no `--model`, run as `persona-cli`.
 struct Personas;
 

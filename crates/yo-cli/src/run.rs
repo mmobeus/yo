@@ -286,15 +286,10 @@ fn up(
         &commands.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .map_err(|a| ambiguous(&ctx, &a))?;
+    if up.no_focus {
+        found.check_background(up.args.first().map_or("", String::as_str))?;
+    }
     let (plan, ready) = match found {
-        // A mistyped NAME would start a session, its tab in front.
-        Resolved::New if up.no_focus => {
-            return Err(format!(
-                "--no-focus is for messaging a session; no session is named '{}'",
-                up.args.first().map_or("", String::as_str)
-            )
-            .into());
-        }
         Resolved::New => return create(up, &mut ctx, cwd, out),
         Resolved::NearCommand { name, command } => {
             return Err(format!(
@@ -365,13 +360,6 @@ fn up(
                     say(out, &ensure_guest(&mut ctx, &e)?);
                     let running = matches!(st, State::Running { .. });
                     (plan_reach(&ctx, &e, st, &label, &opts)?, !running)
-                }
-                // Starting one would open its tab in front.
-                HomeTarget::New if up.no_focus => {
-                    return Err(format!(
-                        "--no-focus is for messaging a session; {name}'s home has none. Start one with `yo {name} 'message'`"
-                    )
-                    .into());
                 }
                 HomeTarget::New => {
                     writeln!(

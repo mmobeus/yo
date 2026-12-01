@@ -150,12 +150,11 @@ fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one
         done.notes,
         ["dry type: /dev/ttys003, without bringing it forward: go on"]
     );
-    // The same for Codex: typed, not `codex queue`d.
-    let (c, mut codex) = self::local(&[("a", "api", "codex")]);
-    idle(&c);
+    // The same for Codex, by its own state: typed, not `codex queue`d.
+    let (_c, mut codex) = codex_working();
     assert_eq!(
         codex.send("a", "go on").unwrap().notes,
-        ["dry type: /dev/ttys003, without bringing it forward: go on"]
+        ["dry type: /dev/ttys020, without bringing it forward: go on"]
     );
     let done = local.send("b", "go on").unwrap();
     let b = t.path().join("b");
@@ -165,6 +164,40 @@ fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one
         local.send("nope", "hi").unwrap_err().0,
         "no session 'nope' in the ledger"
     );
+}
+
+/// Session `a` as Codex, working (its rollout says a turn started), with
+/// yo's hooks installed and approved, so a prompt would be logged: none
+/// is, so it isn't waiting on you.
+fn codex_working() -> (TempDir, Local) {
+    let (t, _, sys) = local_with(&[("a", "api", "codex")]);
+    fs::remove_file(t.path().join(".claude/sessions/41.json")).unwrap();
+    let cwd = t.path().join("a");
+    let fake = yo_core::fake::FakeCodex { sys: &sys };
+    fake.rollout(
+        "2026/11/27",
+        "s-a",
+        &cwd,
+        "2026-11-27T03:53:30.908Z",
+        "cli",
+        "Plucky Gary",
+    );
+    fake.running(&[("s-a", 40, &cwd)]);
+    let ctx = Ctx::load(sys.clone(), t.path()).unwrap();
+    let hook = ctx.harness("codex").unwrap().global_hook(&*sys).unwrap();
+    fs::write(&hook.path, hook.with.unwrap()).unwrap();
+    let approvals: String = ["session_end", "permission_request"]
+        .iter()
+        .map(|key| {
+            format!(
+                "[hooks.state.\"{}:{key}:0:0\"]\ntrusted_hash = \"x\"\n",
+                hook.path.display()
+            )
+        })
+        .collect();
+    fs::write(t.path().join(".codex/config.toml"), approvals).unwrap();
+    let local = Local::new(ctx, Box::new(DryLaunch), t.path().to_path_buf());
+    (t, local)
 }
 
 /// Session `a`, done with its turn rather than at its prompt.

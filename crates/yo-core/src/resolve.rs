@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::error::{Error, Result};
 use crate::harness::LiveSession;
 use crate::ledger::{Entry, State, state_of};
 use crate::registry::Registry;
@@ -28,6 +29,28 @@ pub enum Resolved {
     /// of `command` (see [`near_command`]): refuse rather than start a
     /// session named that. `yo -- NAME` counts as a flag.
     NearCommand { name: String, command: String },
+}
+
+impl Resolved {
+    /// `yo NAME --no-focus`: a background message is for a session that's
+    /// there. NAME naming none, or a `NAME-home` repo with none, would start
+    /// one, its tab in front, so it's refused with how to start it. An
+    /// agent's home is `agent::plan_home`'s to refuse, as it knows whether
+    /// one is recorded.
+    pub fn check_background(&self, name: &str) -> Result<()> {
+        match self {
+            Resolved::New => Err(Error::Refused(format!(
+                "--no-focus is for messaging a session; no session is named '{name}'"
+            ))),
+            Resolved::Home {
+                target: HomeTarget::New,
+                ..
+            } => Err(Error::Refused(format!(
+                "--no-focus is for messaging a session; {name}'s home has none. Start one with `yo {name} 'message'`"
+            ))),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The session `yo NAME` reaches in a home repo's clone.

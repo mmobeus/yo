@@ -1706,6 +1706,18 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
         out.out
     );
 
+    // A status yo doesn't know: it can't tell, so the tab comes forward.
+    status(r#""thinking-hard""#);
+    let out = yo(&sys, t.path(), &["--no-focus", "--dry-run", "feat", "hi"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        out.out,
+        "==> yo can't tell whether feat is waiting on a prompt, so it types your message with its tab brought forward\n\
+         dry run: would\n  \
+         - bring forward the tab of pid 41 (/dev/ttys009), then type: hi\n\
+         dry run: nothing changed.\n"
+    );
+
     status(r#""idle""#);
     let out = yo(&sys, t.path(), &["--no-focus", "--dry-run", "feat", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
