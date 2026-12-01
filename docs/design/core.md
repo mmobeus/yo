@@ -9,8 +9,8 @@
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
 > The [guide](../guide.md) and [reference](../reference.md) describe the
 > Rust `yo`. Nothing from
-> phase 5 on, including ACP sessions, the relay, the daemon and `yo app`,
-> exists until its phase lands.
+> phase 5 on, including background sessions, the relay, the daemon and
+> `yo app`, exists until its phase lands.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
-| 5 | the daemon, ACP runner and relay | not started |
+| 5 | background sessions, the relay and the daemon | planned (#156): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). Steps proposed on #156 |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
 
@@ -46,6 +46,7 @@ the port is tested. No code comes with it; phase 1 builds against it.
 - [The core's API](#the-cores-api)
 - [Harnesses](#harnesses)
 - [Runners](#runners)
+- [Background sessions](#background-sessions)
 - [Messages](#messages)
 - [Machine ids](#machine-ids)
 - [Events and status](#events-and-status)
@@ -61,12 +62,12 @@ the port is tested. No code comes with it; phase 1 builds against it.
 | --- | --- |
 | language | Rust, for the core, CLI, daemon, TUI and the app's native side |
 | coding agents | more than Claude Code. yo calls them **harnesses** (`claude`, `codex`, ...), because "agent" already means a persona like `--agent=cindy`. Claude is the first; Codex is the second, right after the port |
-| background sessions | run over [ACP](https://agentclientprotocol.com) (the Agent Client Protocol), which works for many harnesses, not by driving one harness's own stream format |
-| messages | by typing into the tab, by ACP, or through a relay session that uses Claude's `SendMessage`; see [messages](#messages) |
+| background sessions | each harness's own background mode: Claude's `claude --bg`, and a Codex app-server yo starts, both shared live with the harness's TUI to take over. [ACP](https://agentclientprotocol.com) (the Agent Client Protocol) for a harness with none, once one is wanted. Until phase 5's research (#156) it was ACP for every harness; see [background sessions](#background-sessions) |
+| messages | by typing into the tab, through a background session's own server (Codex's), or through the relay, a `claude -p` that uses Claude's `SendMessage`; see [messages](#messages) |
 | app | a Tauri app (`yo app`): one web UI, wrapped by Tauri, talking to the daemon over its Unix socket. The app holds no yo logic. The same UI can be served over the daemon's opt-in HTTP, for a phone or for UI development. Not Wails |
 | compatibility | yo has one user and isn't public yet, so there is no migration and no backward compatibility to keep. Config and ledger formats stay as they are unless there's a reason to change them; the changes planned are new `machine` and `harness` fields in ledger records (and, as it turned out, `tab` and `from`), and a `harness` setting in config |
 | the port | it keeps today's *effects* (ledger, config, git, files written, commands launched); output may change, deliberately. Each command is tested by `yo-core` unit tests on its plan, with a fake `Sys`, and was compared with `scripts/yo` by hand while porting, since bash `yo` went about a day after the Rust one ran. See [testing the port](#testing-the-port) |
-| daemon | optional for the CLI and the TUI; started on demand by what needs it (`yo app`, background sessions, the relay). Listens only on a Unix socket unless TCP is turned on. A launchd agent can come later |
+| daemon | optional for the CLI and the TUI; started on demand by what needs it (`yo app`, status pushed from background sessions, the relay's inbox). Listens only on a Unix socket unless TCP is turned on. A launchd agent can come later |
 | how it's built | gates cheapest first, everything CI runs can run locally (`cargo xtask`), review skills by hand, and only the maintainer loosens a gate; see [how it's built](#how-its-built) |
 | "latest focus" | raw: the last prompt and the last tool used. A summary can come later |
 | phone | Claude's Remote Control for Claude sessions, for now; for every harness later, the same web UI over the daemon's opt-in HTTP, on a tailnet |
@@ -79,7 +80,7 @@ the port is tested. No code comes with it; phase 1 builds against it.
 - **yo coordinates; harnesses do the work.** yo starts, finds, reaches, resumes
   and cleans up sessions. It doesn't show conversations, edit prompts or answer
   tool calls: each harness's own UI does that. Where yo runs a session with no
-  UI (over ACP), the way to take over is opening it in the harness's own TUI.
+  UI (in the background), the way to take over is opening it in the harness's own TUI.
 - **Build on what harnesses ship.** Claude Code now has background sessions
   and a status board (`claude agents`), Remote Control and cross-session
   messaging; others will grow similar things. yo uses those through an adapter
@@ -91,7 +92,7 @@ the port is tested. No code comes with it; phase 1 builds against it.
   available", not as a failure.
 - **Two of everything that's meant to be general.** An interface with one
   implementation is a guess. Each interface meant to be general (harnesses,
-  ACP's harnesses, the yo API) gets a second implementation in the phase that
+  background modes, the yo API) gets a second implementation in the phase that
   introduces it, or soon after.
 - **The same bar for every change.** Most of yo will be written by coding
   agents, so every PR clears the same gates whoever wrote it, and everything
@@ -110,7 +111,7 @@ events and glue. Rust wins here for reasons specific to how yo is built:
   those into build errors that must be fixed before anything runs. Go
   compiles them.
 - **Types as the contract between phases.** Config, ledger records, events,
-  the daemon's API and ACP's messages are all serde types. Later phases,
+  the daemon's API and harnesses' protocols are all serde types. Later phases,
   often built by separate sessions, build against those types rather than
   against prose.
 - **Ceremony is cheap when an agent writes it.** Rust's extra code (error
@@ -118,15 +119,16 @@ events and glue. Rust wins here for reasons specific to how yo is built:
   hand.
 - **Few human readers**, even once public, which takes away Go's main
   remaining advantage: that newcomers can read and contribute easily.
-- **ACP's official Rust crate** (`agent-client-protocol`) is at 1.0, and Zed
-  uses it. **Tauri**, for the app, is Rust too: the same workspace, the same
+- **ACP's official Rust crate** (`agent-client-protocol`) was at 1.0 when
+  this was decided, and Zed uses it. (Phase 5 doesn't use ACP: see
+  [background sessions](#background-sessions).) **Tauri**, for the app, is Rust too: the same workspace, the same
   `yo-proto` types, the same gates.
 
 ### Keeping Rust's costs down
 
 - **A synchronous core.** Config, the ledger, name resolution, sweep's rules,
   git calls, harnesses and the iTerm runner don't need async. Only the daemon
-  (the ACP runner, the relay, the API) uses tokio. The CLI stays plain and
+  (the API, the event tailer) uses tokio. The CLI stays plain and
   starts fast, which matters for the ledger hook that runs at every `claude`
   start and exit.
 - **Simple ownership.** Owned data, `Arc` where something is shared, and one
@@ -195,21 +197,21 @@ Wails was considered and rejected.
            \   in process    yo-client (Unix socket)   opt-in HTTP
             \     |               \                         |
              \    |           yo serve (daemon, async) -----+
-             \    |           ACP runner · relay · API · event tailer
+             \    |           API · event tailer · background status
               \   |                 |
               +------------ yo-core (sync) ---------------------------+
               | config · registry (repos, profiles, agents, homes)    |
               | ledger · resolve (`yo NAME`) · create · resume · down |
               | sweep · events · status                               |
               | harnesses: claude · codex · ...                        |
-              | runners: iterm · acp (via the daemon) · ...            |
+              | runners: iterm · tmux · bg (the harness's own) · ...  |
               | sys: clock, ids, processes, fs roots (fakeable)       |
               +-------------------------------------------------------+
 ```
 
 - The CLI calls `yo-core` directly and works with no daemon running, as
-  today. For what only a daemon has (ACP sessions, the relay), it starts one
-  or asks the running one, through `yo-client`.
+  today. For what only a daemon has (status pushed as it changes, the relay's
+  inbox), it starts one or asks the running one, through `yo-client`.
 - The TUI and the app use **the yo API**: one trait, with its types in
   `yo-proto`, and two implementations.
   - **In process,** over `yo-core` and the event log files, with no daemon.
@@ -217,7 +219,7 @@ Wails was considered and rejected.
     none is running.
   - **Over `yo-client`,** talking to the daemon on this machine through its
     Unix socket. The app always uses it, and the TUI does once a daemon is
-    running, since only the daemon has ACP sessions and the relay.
+    running, since only the daemon pushes status as it changes.
 
   Nothing above the trait knows which implementation it has.
 - **The daemon is local; sessions needn't be.** The TUI and app talk to this
@@ -299,7 +301,7 @@ A Cargo workspace:
 | `yo-proto` | lib | the yo API: its trait and types (requests, responses, the event stream), shared by daemon and clients; an OpenAPI spec is generated from them. Types only |
 | `yo-local` | lib | the yo API in process, over `yo-core` and the event log files: what the TUI uses with no daemon |
 | `yo-client` | lib | the yo API over this machine's daemon's Unix socket, used by the TUI, the app and the CLI. Later, also over HTTPS, for daemons reaching the hub and each other |
-| `yo-daemon` | lib, async | `yo serve`: the API, the event tailer, the ACP runner, the relay |
+| `yo-daemon` | lib, async | `yo serve`: the API, the event tailer, listening to background sessions' servers (Codex's), the relay's inbox |
 | `yo-tui` | lib | `yo tui` |
 | `yo-app` | bin, Tauri | `yo app`: the Tauri shell around `web/`. Forwards to the daemon through `yo-client`; tray, notifications, shortcut, Keychain. No yo logic |
 | `xtask` | bin, dev | the gates, run the same way locally and in CI (`cargo xtask ci`); see [how it's built](#how-its-built) |
@@ -333,7 +335,7 @@ yo-core/src/
   events.rs     event types, append, read, tail
   status.rs     the status model: a fold over records, liveness and events
   harness/      the Harness trait; claude.rs (live sessions; later settings layer, trust, memory, hooks, agents), codex/
-  runner.rs     the Runner trait, the dry runner; iterm.rs (and its scripts in iterm/). The ACP runner's client side lives here; its processes live in the daemon
+  runner.rs     the Runner trait, the dry runner; iterm.rs (and its scripts in iterm/). From phase 5, bg.rs: the background runner, over each harness's `Background`
   message.rs    delivering a message: choosing a method, and the result
 ```
 
@@ -566,7 +568,7 @@ layer by hand, still matches by directory and takes the record (#72).
 started, and how `resume-all` brings back one that crashed early. Other
 harnesses may only report an id once they're running. For those, the record is
 written with no id, and `learn_id` fills it in when the harness reports one: by
-its hook, by its list of live sessions, or from ACP's `session/new`. Until then
+its hook, by its list of live sessions, or from a background session's start (Codex's `thread/start`). Until then
 the record is `no-id`, as a record without an id is today.
 
 ### Commands as plans
@@ -689,7 +691,6 @@ pub trait Harness {
     fn resume_command(&self, id: &str, s: &SessionSpec) -> Argv; // reopen a session in its TUI
     fn ids(&self) -> IdPolicy;                                    // yo picks the id | the harness reports it
     fn live(&self, sys: &dyn Sys) -> Vec<LiveSession>;            // what's running now: id, pid, cwd, name
-    fn acp(&self) -> Option<Argv>;                                // how to run it over ACP, if it can be
 
     // optional: what a harness has, it says here
     fn capabilities(&self) -> Capabilities;
@@ -699,6 +700,7 @@ pub trait Harness {
     fn global_hook(&self, sys: &dyn Sys) -> Option<GlobalHook> { None } // a hook yo setup adds to its own hooks file
     fn prepare(&self, ctx: &Ctx, s: &SessionSpec) -> Result<Vec<HarnessPrep>> { Ok(vec![]) }
     fn relay(&self) -> Option<&dyn Relay> { None }
+    fn background(&self) -> Option<&dyn Background> { None }     // phase 5: see "Background sessions"
 }
 
 pub struct Capabilities {
@@ -735,8 +737,9 @@ pub struct SessionSpec {
   can.
 - **The Codex harness** (phase 2, `harness/codex.rs`) is the second
   implementation: launch, resume, live sessions, a ledger record with an id
-  learned after launch, and messages typed into its tab. Its ACP command
-  (`codex-acp`) is used from phase 5. Everything else is "not available"
+  learned after launch, and messages typed into its tab. From phase 5 it
+  runs in the background on an app-server yo starts (see
+  [background sessions](#background-sessions)). Everything else is "not available"
   until Codex offers it. What Codex 0.172.0 turned out to offer:
   - **Ids:** Codex picks them (UUIDs) and has no flag to take one, so
     `ids()` is `Reported`. The record is written at launch with none, and
@@ -909,7 +912,7 @@ else gets a new tab.
 
 ```rust
 pub trait Runner {
-    fn kind(&self) -> RunnerKind;                                  // iterm | acp | ...
+    fn kind(&self) -> RunnerKind;                                  // iterm | tmux | bg | ...
     fn launch(&self, h: &dyn Harness, spec: &LaunchSpec) -> Result<Launched>;
     fn locate(&self, live: &LiveSession) -> Option<Location>;      // where it is, if this runner can tell
     fn deliver(&self, at: &Location, message: &str) -> Result<Delivered>;
@@ -996,33 +999,15 @@ pub struct LaunchSpec {
   its first message) may be working too. Records keep `--from`, so a
   session can find the ones it started (`down --children`), however it was
   named (`session::started_from`).
-- **ACP** (phase 5): for sessions nobody is watching. The daemon runs the
-  harness's ACP command (`claude-agent-acp`, `codex-acp`, ...) as a child
-  process and talks JSON-RPC to it over stdin and stdout, through the
-  `agent-client-protocol` crate:
-  - `session/new` in the worktree starts it, and its `sessionId` goes into
-    the ledger.
-  - `session/prompt` sends messages.
-  - `session/update` notifications become events. ACP v2's `state_update`
-    (running, idle, requires_action) gives "needs me" for every harness. v2 is
-    a preview; on v1, yo infers it from turns in flight and pending
-    permission requests (see [open questions](#open-questions)).
-  - `session/request_permission` becomes a "needs me" with the question in
-    it. Answering it from the TUI or app is possible, but yo's first answer
-    is the principle above: open the session in the harness's TUI
-    (`resume_command`) and answer it there.
-  - After a daemon restart, `session/resume` reattaches, where the harness
-    supports it.
-
-  ACP replaces two earlier ideas: driving `claude --print` over its own
-  stream-json format (one harness only), and Claude's `claude --bg` (one
-  harness only, and its process isn't yo's to manage). It's built and tested
-  against two harnesses at once: Claude and Codex.
-- **Moving between runners** is the harness's `resume_command` in a tab: a
-  session started over ACP is opened in its TUI when you want to take over.
-  Whether a harness lets its TUI and an ACP client share a live session isn't
-  defined by ACP; until a harness supports it, taking over means the daemon
-  closes its side first.
+- **Background** (`bg`, phase 5): for sessions nobody is watching, run by
+  the harness's own background mode (Claude's `claude --bg`, a Codex
+  app-server yo starts) and taken over live in its TUI, in a tab. See
+  [background sessions](#background-sessions), which also says why ACP was
+  set aside for it.
+- **Moving between runners** is the harness's `resume_command` in a tab for
+  a stopped session. A background session is taken over live (`claude
+  attach`, `codex --remote ... resume`), and keeps running in the background
+  when that tab closes.
 - **Remote workers** (phase 7) are another machine's daemon, reached through a
   hub. The trait makes no assumption of a tab, a tty or a local process.
 - **Other terminals** (tmux first) and yo on Linux: researched in #145, in
@@ -1284,6 +1269,211 @@ someone uses it without tmux, so none is proposed yet.
 Phase 5 can start once the seam is in, beside the tmux runner. Other
 terminals wait until someone asks for one.
 
+## Background sessions
+
+Research for phase 5 (#156, 2026-11-30), against Claude Code 2.1.333 and
+Codex 0.172.0, with throwaway spikes run in a scratch directory (the
+`ITERM_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` and
+`YO_SESSION_KEY` variables unset). It answers the
+[open questions](#open-questions) phase 5 depended on, and changes how
+phase 5 builds background sessions: on what each harness ships, with ACP kept
+for a harness that ships nothing of its own.
+
+### What Claude Code ships: `claude --bg`
+
+From [agent view](https://code.claude.com/docs/en/agent-view.md) (a
+research preview) and `claude --help`, then tried:
+
+- `claude --bg 'prompt'` starts a session under Claude's own supervisor and
+  returns at once, printing a short id (`backgrounded · 8ae4e315 · NAME`).
+  `claude attach ID` opens it in a terminal, and detaching never stops it.
+  `claude logs`, `stop`, `respawn` and `rm` manage it, and `claude agents
+  --json` lists it with `kind: "background"`, its `sessionId`, `state`
+  (working, blocked, done, failed, stopped), `status` and `waitingFor`.
+- **It's Claude's full interactive TUI**, run in a pty the supervisor hosts
+  (`claude bg-pty-host` above `claude bg-spare`; the pty is a `ttys`
+  device). So it writes the session file yo already reads
+  (`~/.claude/sessions/PID.json`, with `kind: "bg"`, `jobId`, `status` and
+  `messagingSocketPath`), runs the person's hooks (`SessionStart` and
+  `UserPromptSubmit` were seen), takes `--name`, `--model` and
+  `--permission-mode`, and opens an inbox. `live`, the status rows, yo's
+  hooks and the relay see it as they see a session in a tab.
+- **Attaching is the live session, not a copy**, so taking one over is
+  `claude attach ID` in a tab.
+- **It refuses an untrusted directory** ("Workspace not trusted. Run
+  `claude` ... once and accept the trust prompt"). yo's worktrees are
+  trusted already: the Claude harness seeds trust at launch.
+- **Its permission prompts are answered by attaching.** Nothing else answers
+  them, and a cross-session message never does.
+- **Prompting it in your voice means attaching.** `SendMessage` reaches it,
+  as a peer. Resuming a stopped one with a prompt (`claude --resume ID --bg
+  'text'`) started a new session with a new id rather than continuing the
+  old one. The supervisor's sockets (`/tmp/cc-daemon-UID/...`) and state
+  files (`~/.claude/daemon/roster.json`) aren't a stable interface, the docs
+  say, so yo doesn't use them.
+- An idle session nobody is attached to has its process stopped after about
+  an hour unless it's pinned, and attaching starts it again (the docs).
+
+### What Codex ships: the app-server
+
+From [the app-server docs](https://learn.chatgpt.com/docs/app-server.md),
+the schema `codex app-server generate-json-schema` writes, and the CLI's
+help, then tried:
+
+- `codex app-server --listen unix://PATH` serves Codex's own JSON-RPC
+  protocol (threads, turns, items, approvals) on a Unix socket, as
+  WebSocket frames after an HTTP upgrade. Over stdio, the default, it's
+  JSON lines. A long `PATH` comes back as a symlink into
+  `/tmp/codex-daemon-UID/`, since a socket path has a length limit.
+- The TUI joins a server with `codex --remote unix://PATH`, and so do
+  `codex exec --remote` and `codex queue --remote` (0.171.0). The shared
+  daemon a plain `codex` attaches to (see [Harnesses](#harnesses)) is this
+  same server, managed by Codex (`codex app-server daemon start|stop|...`).
+  It's marked experimental, and many methods need `experimentalApi`.
+- **Several clients share a live thread.** Tried with two clients on a
+  throwaway server:
+  - A `thread/start`s (with `cwd`, `approvalPolicy`, `sandbox` and
+    `developerInstructions`) and `turn/start`s, and the reply comes as
+    `item/*` notifications and `turn/completed`.
+  - B `thread/resume`s the running thread by id and sees A's next turn
+    live, and B's own `turn/start` shows in A's stream.
+  - Before the thread's first turn there's no rollout yet, and
+    `thread/resume` fails (`no rollout found for thread id`), as a Codex
+    TUI writes its rollout only with the first message.
+  - The thread stays loaded when A leaves (`thread/loaded/list`). The docs
+    say it unloads 60s after its last subscriber goes.
+- **Every client hears the thread's state:** `thread/status/changed` gives
+  `active` with `activeFlags` (`waitingOnApproval`, `waitingOnUserInput`),
+  `idle`, `systemError` or `notLoaded`.
+- **Approvals are requests from the server to its clients**
+  (`item/commandExecution/requestApproval`,
+  `item/fileChange/requestApproval`, ...), and `serverRequest/resolved`
+  tells every client when one is answered, by whichever client answered it.
+- So a Codex session yo starts on a server of its own can be taken over
+  live by a TUI on the same server (`codex --remote unix://PATH resume
+  ID`). That last part, with the real TUI, isn't tried yet: it needs a
+  terminal, and it's the first check of the step that builds it.
+
+### What ACP offers now
+
+- **v1 is the stable protocol**, and gained `session/list`,
+  `session/resume` and `session/close` in 2026. **v2 entered preview on
+  2026-11-20** (`state_update`, history replay, several clients observing
+  one session), and its notice says not to ship it by default yet
+  ([updates](https://agentclientprotocol.com/updates)). The Rust crate
+  `agent-client-protocol` is at 5.6.1, with v2 behind its
+  `unstable_protocol_v2` feature.
+- **The adapters** moved to the `agentclientprotocol` organisation.
+  `claude-agent-acp` (0.113.0) runs on the Claude Agent SDK, from npm or
+  as standalone binaries that bundle a `claude`. `codex-acp` (2.12.1, npm)
+  is built on Codex's app-server. Both serve v1 and v2.
+- **Neither shares its session with the harness's TUI.** Each adapter is
+  one more client of the harness, between yo and it. Claude's TUI can take
+  an adapter's session only once the adapter lets it go. Codex's can join
+  the app-server underneath, which yo can talk to directly anyway.
+- Not tried: neither adapter is installed (they need Node, or a binary
+  download), and nothing below needs one.
+
+### The relay, tried
+
+A plain `claude -p` has `ListAgents` and `SendMessage`, and opens an inbox
+([cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging.md):
+`--bare` doesn't). This ran from a scratch directory:
+
+```sh
+claude -p --model haiku --tools "SendMessage,ListAgents" --allowedTools SendMessage \
+  --output-format stream-json --verbose --name yo-relay \
+  'Use SendMessage to send this exact text, verbatim, to the session named NAME, then stop: TEXT'
+```
+
+The message arrived in the named session as a peer's message from
+`yo-relay`. The stream has the `SendMessage` call with its `to` and
+`message`, and the tool's result (`"success":true`), so yo can check both
+as [the relay](#the-relay) says. It cost $0.0017. `ListAgents` from such a
+run lists the named sessions on this machine. Whether a `claude-agent-acp`
+session has the same tools wasn't checked: nothing needs it now.
+
+### What it changes
+
+Phase 5 was a daemon running each harness over ACP, with a relay session
+inside it. Both harnesses now ship background sessions of their own, and
+both share a live session with their own TUI, which ACP doesn't. So:
+
+- **Background sessions use each harness's own:** `claude --bg` for Claude,
+  and a Codex app-server yo starts for Codex. This replaces "background
+  sessions over ACP" (in [decisions](#decisions)). The reasons given for ACP
+  were that `claude --bg` is one harness only and its process isn't yo's to
+  manage. Now each harness has its own, and Claude and Codex are two
+  implementations of one capability, which proves the trait as ACP would
+  have. Claude's supervisor manages its processes, and yo reaches them
+  through Claude's own commands, as it reaches its tabs through iTerm's.
+- **ACP stays** the way to run a harness that has no background mode of its
+  own. It isn't built until one is wanted.
+- **The relay needs no daemon:** one `claude -p` per message, as above.
+- **Phase 5 needs no daemon to start, reach or stop a background session.**
+  Claude's supervisor holds its sessions. Codex's server is started by yo,
+  detached, as Codex starts its own, and each yo command connects to it for
+  as long as it needs to. What still wants a long-running yo process is
+  listed under [the daemon](#the-daemon).
+
+### The background runner
+
+A background session is a record whose runner is `bg`. Its harness says how
+it runs in the background, through a new optional capability:
+
+```rust
+pub trait Harness {
+    // ...
+    fn background(&self) -> Option<&dyn Background> { None }
+}
+
+pub trait Background {
+    fn start(&self, s: &SessionSpec) -> Plan;            // Claude: `claude --bg ...`; Codex: thread/start then turn/start
+    fn take_over(&self, id: &str) -> Argv;               // the command a tab runs: `claude attach ID`, `codex --remote unix://PATH resume ID`
+    fn send(&self, id: &str, text: &str) -> Option<Plan>; // in your voice without a tab: Codex's turn/start (or turn/steer); Claude: None
+    fn stop(&self, id: &str) -> Plan;                     // `claude stop ID`; Codex: turn/interrupt, then let the thread unload
+}
+```
+
+- **Starting:** `yo --bg NAME 'brief'` (short for `--runner=bg`, the setting
+  and flag the tmux runner adds, #150), with everything a tab session gets:
+  the worktree, the codename, the settings layer and hooks, `--name`. The
+  record carries the harness's background id (Claude's job id, for `attach`
+  and `stop`) beside its session id.
+- **Status** comes from where it comes from now. Claude's session files
+  cover background sessions already (`kind: "bg"`), with `waitingFor`.
+  Codex's app-server writes rollouts, which yo reads for working, idle and
+  focus. Whether Codex's `PermissionRequest` hook runs inside an app-server
+  thread is to check: if it doesn't, a background Codex session's "needs
+  you" comes from `thread/status/changed`, which needs a client listening,
+  so from the daemon.
+- **Taking over** (`yo NAME` on a background session) opens a tab through
+  the tab runner (iTerm or tmux) running `take_over`, and focuses it if one
+  is open already. Closing that tab leaves the session running in the
+  background. The record keeps its runner, `bg`, and gains the tab.
+- **Sending** (`yo NAME 'text'`) is in your voice where it can be: typed
+  into its tab when one is open, else `send` (Codex). A Claude background
+  session with no tab is opened in one and typed into, as a focused send.
+  With `--no-focus`, it goes through the relay instead, and yo says so.
+- **Down** stops it through the harness (`stop`), then removes the worktree
+  as for any session. Claude's `claude rm` deletes a worktree it made
+  itself, which yo's aren't, so yo uses `stop` only.
+- **Approvals** are answered in the harness's TUI, by taking over: see
+  [open questions](#open-questions).
+- **Codex's server** is yo's own, not Codex's managed daemon (which yo keeps
+  out of with `--no-daemon`): one per machine, its socket in yo's state
+  directory, started on demand with a clean environment, so its commands
+  don't inherit a tab's `ITERM_SESSION_ID` or a session's `YO_SESSION_KEY`
+  (the shared daemon's problem, in [Harnesses](#harnesses)). It has to
+  match the `codex` the TUI runs, so yo restarts it, when no thread is
+  active, after the version changes.
+- **Codex's live sessions** need to tell yo's server from Codex's shared
+  daemon. Today a thread whose lock is held by an `app-server` process
+  with no terminal is taken to be in the shared daemon (`LiveSession::shared`)
+  and left alone. A thread on yo's server is held the same way, so yo
+  knows its own server by the pid it records when starting it, and a
+  thread there is a background session of its own, not a shared one.
+
 ## Messages
 
 `yo NAME 'message'` reaches a session and gives it the message. There are three
@@ -1292,32 +1482,33 @@ ways to deliver one, and they aren't the same thing:
 | method | the session sees | reaches | harnesses |
 | --- | --- | --- | --- |
 | type into the tab | **you**: your input, with your authority | a session in an iTerm tab yo can find | any with a TUI |
-| ACP `session/prompt` | **you** | sessions on yo's ACP runner | any ACP harness |
+| the background session's own server (Codex's `turn/start`) | **you** | background sessions with no tab | Codex (and a harness run over ACP, later) |
 | the relay | **another session**: a peer's message | any Claude session the relay can address: on this machine, on others over Remote Control, in the cloud | Claude |
 
 ### The relay
 
-The relay is a Claude session the daemon keeps running, on the ACP runner,
-whose only tools are Claude Code's `ListAgents` and `SendMessage`. To send, yo
+The relay is a `claude -p` run per message, whose only tools are Claude
+Code's `ListAgents` and `SendMessage`. To send, yo
 prompts it to send exact text to a named session. yo doesn't trust the model's
-summary of what it did: it reads the relay's tool calls from the
-`session/update` stream and checks that `SendMessage` went to the right session
+summary of what it did: it reads the relay's tool calls from its
+stream-json output and checks that `SendMessage` went to the right session
 with exactly the right text. Anything else is a failed delivery, and is
 reported as one.
 
-- **To verify first, in phase 5:** that a session run through
-  `claude-agent-acp` (which is built on the Claude Agent SDK) opens an inbox
-  and has `ListAgents` and `SendMessage`. Claude's docs say `--bare` sessions
-  get no inbox, and don't say what an SDK session gets. If it doesn't, the
-  relay is a plain `claude -p` run per message, with the same tool limits and
-  the same check of its output, instead of a long-running ACP session.
+- **Tried in phase 5's research:** a `claude -p` with `--tools
+  "SendMessage,ListAgents"` sent exact text to a named session, and its
+  stream showed the call and its result (see
+  [the relay, tried](#the-relay-tried)). No daemon is needed to send.
 - **Reaching other machines** needs the relay itself connected to Remote
   Control, and signed in with a claude.ai account rather than an API key.
 - **It runs on a cheap model** (Haiku), and costs one short turn per message.
-- **Replies come back.** A session answers a peer with `SendMessage` to the
-  sender's address, so replies arrive at the relay. The daemon turns them into
-  events: yo gets an inbox, which today doesn't exist ("messages are
-  invisible", in #9).
+- **Replies need somewhere to go.** A session answers a peer with
+  `SendMessage` to the sender's address, and a `claude -p` relay's address
+  (its inbox socket) is gone once it exits. So an inbox, which today
+  doesn't exist ("messages are invisible", in #9), needs a sender that
+  stays: a long-running Claude session yo keeps (a `claude --bg` one, say)
+  whose received messages yo reads and turns into events. Not tried; see
+  [open questions](#open-questions).
 - **Addresses are names.** That's why the Claude harness passes
   `--name <yo name>` at launch.
 
@@ -1332,14 +1523,17 @@ on another session's report. It's wrong when you mean "this is me".
 
 So `yo NAME 'message'` delivers in your voice where it can:
 
-1. ACP `session/prompt`, for a session on the ACP runner.
-2. Typing into the tab, for a session in iTerm.
+1. Typing into the tab, for a session in a tab: iTerm's, tmux's, or a
+   background session's opened there to take it over.
+2. The background session's own server, for one with no tab that has one
+   (Codex's `turn/start`). A Claude background session with no tab is
+   opened in one and typed into.
 3. Otherwise, the relay, for a Claude session neither can reach: one started
-   outside yo (with `claude --bg`, say), one on another machine, or one with
-   no tab yo can find. Today that case
+   outside yo (with `claude --bg`, say), one on another machine, one with
+   no tab yo can find, or a background one sent to with `--no-focus`. Today that case
    prints "your message was not delivered". yo says when it used the relay.
 
-`--via=tab|acp|relay` picks one explicitly, and a `messages` setting can make
+`--via=tab|bg|relay` picks one explicitly, and a `messages` setting can make
 the relay the default. Typing keeps today's type, pause, then Enter sequence,
 with the tab brought forward or, with `--no-focus` (#125), left where it is.
 
@@ -1381,8 +1575,9 @@ through them.
 
 JSON lines in `$XDG_STATE_HOME/yo/events/YYYY-MM-DD.jsonl`, one file per day,
 so old days can be pruned. Writers append with `O_APPEND` under an advisory
-lock (`flock`), one line per event, kept small. Hooks, the daemon (ACP
-sessions, the relay) and the CLI all write here.
+lock (`flock`), one line per event, kept small. Hooks, the daemon
+(background sessions' status, the relay's inbox) and the CLI (the relay's
+sends among them) all write here.
 
 ```rust
 #[derive(Serialize, Deserialize)]
@@ -1415,7 +1610,7 @@ Phase 3 renamed phase 1's hook entry point, `yo _session-hook`, to
 `yo _hook`, which reads the event name from the payload, and added Claude's
 `UserPromptSubmit`, `PostToolUse`, `Notification` and `Stop` to yo's settings
 layer. The old name still works, for sessions already running and for
-Codex's hook, whose approval is tied to its command. Events from ACP sessions
+Codex's hook, whose approval is tied to its command. Events from background sessions
 will use the same kinds, so nothing downstream cares which harness or runner a
 session is on.
 
@@ -1564,13 +1759,27 @@ TUI (`--no-daemon`), so there's no app-server to ask:
 
 ## The daemon
 
-`yo serve`, from phase 5. It exists because the ACP runner and the relay need
-a long-running process; everything else works without it. It stays small.
+`yo serve`. It exists for what needs a long-running process; everything else
+works without it. It stays small. Phase 5's research (#156) found that
+starting, reaching and stopping background sessions, and the relay's sends,
+don't: Claude's supervisor holds its background sessions, yo starts Codex's
+app-server detached, and the relay is a `claude -p` per message. What does:
+
+- status pushed as it changes, for the TUI and the app, rather than looked
+  at every 2 seconds;
+- a background Codex session's "needs you", if Codex's `PermissionRequest`
+  hook doesn't run inside an app-server thread (`thread/status/changed`
+  reaches only a client that's listening);
+- the relay's inbox (see [the relay](#the-relay));
+- the app (phase 6).
+
+So it lands with the first of these that's built, in phase 5 or 6.
+
 
 - **Started on demand** by whatever needs it, and left running. One per
   machine: a pid file and a lock in the state directory.
-- **What it holds:** ACP child processes and their sessions, the relay, the
-  event tailer, and the API.
+- **What it holds:** connections to background sessions' servers (Codex's),
+  the relay's inbox, the event tailer, and the API.
 - **API:** versioned JSON over HTTP semantics (`/v1/...`), with server-sent
   events for the event stream, and an OpenAPI spec generated from `yo-proto`.
   Mostly the core's plan and execute functions, made remote.
@@ -1654,8 +1863,8 @@ This replaces the phase list in #9. Each phase is useful on its own.
    `yo sessions` reads it (`status::asked`). Idle is never at a prompt.
    The check is made again just before typing (`plan::execute`, #140), but
    stays best effort: a session can reach a prompt in between, and
-   Claude's session file can lag one. A delivery that needs no tab is phase 5's: ACP
-   `session/prompt` for both, and the relay (see [messages](#messages)).
+   Claude's session file can lag one. A delivery that needs no tab is phase 5's: a
+   background session's own server, and the relay (see [messages](#messages)).
    A stopped session is still resumed in a tab. Nothing is started,
    though: a NAME with no session, an agent's home or a `NAME-home` repo
    with none, is refused with how to start it (#133), in yo-core: the
@@ -1668,10 +1877,13 @@ This replaces the phase list in #9. Each phase is useful on its own.
    - placing a URL's unregistered repo from the TUI (the CLI asks where it
      goes; the TUI refuses, pointing to a shell), and asking a launch's
      questions (Codex's trust) there rather than answering no.
-5. **The daemon, the ACP runner and the relay:** background sessions for
-   Claude and Codex, opening them in a tab to take over, the relay and its
-   inbox. `yo-client` lands here, and the TUI uses it when a daemon is
-   running.
+5. **Background sessions, the relay and the daemon:** background sessions
+   for Claude and Codex on each harness's own (`claude --bg`, a Codex
+   app-server yo starts), taken over live in a tab; the relay, a
+   `claude -p` per message; and the daemon and `yo-client` once something
+   needs them (the TUI uses `yo-client` when a daemon is running). Planned
+   in #156; see [background sessions](#background-sessions). ACP waits for
+   a harness with no background mode of its own.
 6. **`yo app`:** the Tauri app: the web UI, the menu bar icon, notifications.
    Maybe the MCP server.
 7. **Reach:** a phone (Remote Control for Claude sessions; for any harness,
@@ -1763,9 +1975,10 @@ today (unknown flag, unknown repo, bad name, ambiguous match):
 | config | no config (single-repo mode); `show`, `path`, `add-repo` from a directory, a URL and `owner/repo`; unknown keys; env overrides beating the file |
 | agents | `yo agent` bare, start, reach; an agent not merged on base |
 
-Later phases extend the same tests: a fake `codex` (phase 2), and a fake ACP
-agent that plays scripted `session/update` streams (phase 5), so the ACP
-runner and the relay's delivery check can be tested without a model.
+Later phases extend the same tests: a fake `codex` (phase 2), and for phase 5, a
+fake `claude -p` that plays scripted stream-json, and a fake Codex
+app-server that plays scripted notifications, so the relay's delivery check
+and the background runner can be tested without a model.
 
 ## How it's built
 
@@ -1861,7 +2074,7 @@ it.
   no TCP port at all, and when TCP is turned on it never binds all interfaces.
 - **The app:** it's granted only the Tauri commands the UI uses, and a test
   fails if that list grows without the test being updated.
-- **The relay:** a fake ACP stream with a changed recipient or changed text is
+- **The relay:** a fake stream with a changed recipient or changed text is
   a failed delivery. A relayed message is never reported as your voice.
 - **The hook:** random and malformed payloads never make it fail or hang.
 - **The event log:** newlines and control characters in any text can't break
@@ -1933,17 +2146,39 @@ as a PR.
 
 These stay open. Nothing in the design depends on how they're answered.
 
-- **ACP v1 or v2.** v2 has `state_update`, `session/status` and resume with
-  history replay, but is a preview. Decide in phase 5, against what
-  `claude-agent-acp` and `codex-acp` support then.
-- **Sharing a live session** between an ACP client and the harness's own TUI.
-  ACP leaves it to each harness, and a proposal for clients joining a session
-  another client started isn't settled.
-- **Approvals in yo's UI:** for ACP sessions, showing and answering
-  `session/request_permission` is possible. Whether yo should, or always send
-  you to the harness's TUI, is for phase 5 or 6.
-- **The relay inside ACP:** whether a `claude-agent-acp` session can use
-  `SendMessage` (see [the relay](#the-relay)). Checked first thing in phase 5.
+Answered by phase 5's research (#156; see
+[background sessions](#background-sessions)):
+
+- **ACP v1 or v2:** neither, for phase 5, which doesn't use ACP. For a
+  harness run over ACP later: v1, with its stable `session/list`,
+  `session/resume` and `session/close`, until v2 leaves preview (it entered
+  it on 2026-11-20).
+- **Sharing a live session** with the harness's own TUI: both harnesses do
+  it, natively. Claude's `claude attach` is the live background session,
+  and Codex's app-server shares a running thread with every client,
+  `codex --remote` among them. Through an ACP adapter, neither does.
+- **Approvals in yo's UI:** not in phase 5. A background session that needs
+  you is shown and notified as one in a tab is, and `yo NAME` opens it in
+  its TUI to answer there. Claude's background sessions can only be
+  answered that way, and answering Codex's alone (its server would allow
+  it) would make the two harnesses differ. Phase 6 can ask again, for the
+  app.
+- **The relay inside ACP:** moot. A plain `claude -p` has `ListAgents` and
+  `SendMessage`, and the relay is one per message.
+
+Still open:
+
+
+- **A background Codex session's "needs you":** whether Codex's
+  `PermissionRequest` hook runs inside an app-server thread. If not, it
+  comes from `thread/status/changed`, through the daemon.
+- **The relay's inbox:** what keeps an address for replies (a long-running
+  `claude --bg` session yo keeps, say), and how yo reads what it receives
+  without it acting on each message as a prompt.
+- **Codex's app-server is experimental**, and so is much of its protocol
+  (`experimentalApi`). The background runner uses as little of it as it
+  can (`thread/start`, `turn/start`, `turn/interrupt`, `thread/resume`),
+  and checks the server's version.
 - **The relay's reach:** whether cross-machine messages to sessions that
   aren't connected over Remote Control are useful enough to need anything
   more, and how replies with no reply address show up.

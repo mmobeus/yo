@@ -1,6 +1,6 @@
 [package]
 name = "yo-daemon"
-description = "yo serve: the API, the event tailer, the ACP runner and the relay."
+description = "yo serve: the API, the event tailer, background sessions' status and the relay's inbox."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
