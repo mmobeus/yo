@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use crate::Ctx;
-use crate::events::{EventLog, TEXT, WORD, clean};
+use crate::events::{EventLog, NeedsInput, TEXT, WORD, clean};
 use crate::git::current_branch;
 use crate::github::{Pr, pr_index};
 use crate::harness::{self, LiveSession, LiveStatus};
@@ -335,7 +335,7 @@ pub fn statuses(
 /// person (Codex): needs you, when its hook logged that it asked for one
 /// after the session last wrote anything. An answer either way has the
 /// harness write again, which clears it. The log is read only when there's
-/// such a session.
+/// such a session; one yo can't read leaves them working.
 fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
     let harnesses = harness::all();
     let says = |name: &str| {
@@ -352,7 +352,9 @@ fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
     if ask.is_empty() {
         return;
     }
-    let needs = EventLog::new(&*ctx.sys, &ctx.paths).needs_input(&ask);
+    let needs = EventLog::new(&*ctx.sys, &ctx.paths)
+        .needs_input(&ask)
+        .unwrap_or_default();
     for s in all {
         if s.state != Status::Working {
             continue;
@@ -373,10 +375,13 @@ fn add_needs(ctx: &Ctx, all: &mut [SessionStatus], live: &[LiveSession]) {
 /// person: when (unix ms) its hook logged that it asked for one, and why,
 /// if it did after `l` last wrote anything (an answer has it write again).
 /// `needs` is [`EventLog::needs_input`]'s.
-pub(crate) fn asked(
-    needs: &std::collections::HashMap<(String, String), (i64, String)>,
-    l: &LiveSession,
-) -> Option<(i64, Option<String>)> {
+///
+/// The one rule for a hook's log, here and for a background send
+/// ([`crate::reach`]): a prompt logged counts whatever state yo's hooks are
+/// in now (they logged it). Only a background send asks whether no prompt
+/// logged means none was asked, which needs yo's hooks current and
+/// approved.
+pub(crate) fn asked(needs: &NeedsInput, l: &LiveSession) -> Option<(i64, Option<String>)> {
     let (ts, why) = needs.get(&(l.harness.clone(), l.id.clone()))?;
     (*ts > l.updated_at).then(|| (*ts, Some(why.replace('_', " ")).filter(|w| !w.is_empty())))
 }

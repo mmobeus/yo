@@ -148,6 +148,8 @@ pub enum Action {
     /// its tab brought forward, and `message` typed in. With `background`,
     /// `message` is typed into its terminal and its tab left where it is.
     Focus {
+        /// The harness it runs on, by name.
+        harness: String,
         pid: u32,
         tty: Option<String>,
         /// The tab it was recorded in, for when its terminal isn't shown.
@@ -482,6 +484,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 out.launched(spec, &l);
             }
             Action::Focus {
+                harness,
                 pid,
                 tty,
                 tab,
@@ -490,7 +493,20 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runner: &dyn Runner, out: &mut dyn Report
                 message,
                 background,
             } => {
-                let quiet = message.as_deref().filter(|_| *background);
+                let mut quiet = message.as_deref().filter(|_| *background);
+                // Checked again just before it's typed: it may have reached
+                // a prompt since it was planned.
+                if quiet.is_some()
+                    && let Some(n) = crate::reach::unseen(
+                        ctx,
+                        harness,
+                        ctx.live().iter().find(|l| l.pid == *pid),
+                        label,
+                    )?
+                {
+                    out.note(&n);
+                    quiet = None;
+                }
                 let got = match (tty, tab, quiet) {
                     // Only its terminal will do: a tab showing iTerm's CLI
                     // view would type into the shell.

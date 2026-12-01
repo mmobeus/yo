@@ -351,9 +351,13 @@ One that needs you (`needs you` in `yo sessions`: Claude's session file
 says it's waiting, or a Codex session's `PermissionRequest` hook logged a
 prompt since it last moved on) is refused, saying why, and nothing is
 typed. One yo can't tell about gets the message with its tab brought
-forward, as without the flag, and yo says why: a status it doesn't know, or
-a working Codex session without yo's hooks in `~/.codex/hooks.json`,
-current and approved (`yo setup` adds them).
+forward, as without the flag, and yo says why: a status it doesn't know,
+or a working Codex session with no prompt logged when yo's hooks in
+`~/.codex/hooks.json` aren't current and approved (`yo setup` fixes that;
+an older yo's path, after an upgrade, isn't current), or whose event log
+yo can't read. The check is made when the send is planned and again just
+before typing, but it's best effort: a session can reach a prompt in the
+moment between, and Claude's session file can lag its prompt.
 
 ### Reopening in the same tab
 
