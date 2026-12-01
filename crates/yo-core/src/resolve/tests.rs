@@ -282,3 +282,35 @@ fn a_name_near_a_command_is_refused_only_when_nothing_else_matches() {
         Ok(Resolved::Ledger(..))
     ));
 }
+
+#[test]
+fn a_background_message_refuses_what_would_start_a_session() {
+    let t = t();
+    let refused = |r: Resolved, name: &str| match r.check_background(name) {
+        Err(Error::Refused(m)) => m,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let found = |es: &[Entry], q: &str| resolve(&t.reg, es, &[], &args(&[q]), false, &[]).unwrap();
+    assert_eq!(
+        refused(found(&[], "nobody"), "nobody"),
+        "--no-focus is for messaging a session; no session is named 'nobody'"
+    );
+    assert_eq!(
+        refused(found(&[], "cindy"), "cindy"),
+        "--no-focus is for messaging a session; cindy's home has none. Start one with `yo cindy 'message'`"
+    );
+    // A session there, an agent (its home is plan_home's to refuse), or a
+    // name like a command (refused already) pass.
+    let ready = entry(&t, "n", "new", Some("id-new"), "src/cindy-home");
+    assert!(
+        found(std::slice::from_ref(&ready), "cindy")
+            .check_background("cindy")
+            .is_ok()
+    );
+    assert!(
+        found(std::slice::from_ref(&ready), "new")
+            .check_background("new")
+            .is_ok()
+    );
+    assert!(found(&[], "ag").check_background("ag").is_ok());
+}
