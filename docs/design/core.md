@@ -1306,7 +1306,7 @@ someone uses it without tmux, so none is proposed yet.
 2. **The tmux runner**, on macOS first, where it can be tried beside iTerm,
    with the `runner` setting, the `$TMUX` default and the `RUNNER` column.
    In progress (#150): the runner, the `runner` and `tmuxSocket` settings,
-   `--runner` and the `$TMUX` default (PR #<tbd>); the `RUNNER` column and
+   `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column and
    runner-neutral words in the skills next.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux.
