@@ -3310,8 +3310,14 @@ fn a_message_to_a_codex_background_session_is_sent_not_typed() {
     );
 }
 
-#[test]
-fn down_says_it_stops_a_background_session() {
+/// feat as a Claude background session (job abcdef12, pid 77), its
+/// worktree clean.
+fn with_background_session() -> (
+    TempDir,
+    Arc<FakeSys>,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
     let (t, sys, api, wt) = with_session();
     let (a, w) = (api.display().to_string(), wt.display().to_string());
     sys.answer_ok("git", &["-C", &w, "rev-parse", "--show-toplevel"], &w);
@@ -3341,6 +3347,12 @@ fn down_says_it_stops_a_background_session() {
     )
     .unwrap();
     sys.add_process(77, "claude", Some("ttys050"));
+    (t, sys, api, wt)
+}
+
+#[test]
+fn down_says_it_stops_a_background_session() {
+    let (_t, sys, _api, wt) = with_background_session();
     let out = yo(&sys, &wt, &["down", "--dry-run"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(
@@ -3349,5 +3361,68 @@ fn down_says_it_stops_a_background_session() {
         "{}",
         out.out
     );
+    assert!(sys.signals().is_empty());
+}
+
+#[test]
+fn down_inside_a_background_session_stops_it_once_yo_is_done() {
+    let (t, sys, api, wt) = with_background_session();
+    // yo runs as one of its commands; iTerm shows the tab taking it over.
+    sys.set_env("CLAUDE_JOB_DIR", "/h/.claude/jobs/abcdef12");
+    sys.set_env(
+        "CLAUDE_CODE_SESSION_ID",
+        "abcdef12-0000-4000-8000-000000000000",
+    );
+    sys.set_env("YO_DRY_LAUNCH", "");
+    sys.answer_ok("pgrep", &["-axq", "iTerm2"], "");
+    sys.answer_ok("osascript", &["-"], "/dev/ttys009\tpty-W/40\tfeat\n");
+    sys.add_process(42, "claude", Some("ttys009"));
+    sys.set_command(42, "claude attach abcdef12");
+    sys.set_foreground("ttys009", 42);
+    let rec = t
+        .path()
+        .join(".local/state/yo/sessions/src__api-worktrees__feat.json");
+    let text = fs::read_to_string(&rec).unwrap();
+    fs::write(&rec, text.replacen('{', r#"{"tab": "pty-W/40", "#, 1)).unwrap();
+    let before = snapshot(t.path());
+    // No answer (the fake's stdin is at its end): a no.
+    let out = yo(&sys, &wt, &["down"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "\n  stop its claude background session (claude stop), once yo is done, \
+             and close the tab taking it over (pty-W/40).\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out
+            .contains("Remove the worktree and stop its background session? [y/N] "),
+        "{}",
+        out.out
+    );
+    assert!(out.out.ends_with("aborted.\n"), "{}", out.out);
+    assert_eq!(snapshot(t.path()), before);
+
+    // From outside a yo worktree: its record is found by its id, and only
+    // the session goes.
+    let out = yo(&sys, &api, &["down"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "\n  stop its claude background session (claude stop), once yo is done, \
+             and close the tab taking it over (pty-W/40).\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out
+            .contains("\nStop its background session? [y/N] aborted.\n"),
+        "{}",
+        out.out
+    );
+    assert_eq!(snapshot(t.path()), before);
     assert!(sys.signals().is_empty());
 }

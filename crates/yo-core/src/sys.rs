@@ -596,13 +596,25 @@ mod tests {
     #[test]
     fn a_run_past_its_deadline_is_killed_keeping_what_it_wrote() {
         let started = std::time::Instant::now();
+        // The shell's child, not the shell itself: the deadline kills both
+        // (the shell, or the sleep it becomes once its child is gone). It
+        // writes the child's pid at once, well inside the deadline.
         let spec = CommandSpec::new("sh")
-            .args(["-c", "echo started; sleep 30"])
-            .timeout(Duration::from_millis(300));
+            .args(["-c", "sleep 30 & echo $!; wait; exec sleep 30"])
+            .timeout(Duration::from_secs(2));
         let out = RealSys.run(&spec).unwrap();
         assert!(out.timed_out && !out.success(), "{out:?}");
-        assert_eq!(out.text(), "started");
+        let pid: u32 = out.text().parse().expect("the child's pid");
         assert!(started.elapsed() < Duration::from_secs(10));
+        // Killed, it's gone once whoever inherited it reaps it.
+        let gone = (0..100).any(|_| {
+            if RealSys.procs().comm(pid).is_none() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            false
+        });
+        assert!(gone, "the shell's child ({pid}) is still running");
 
         // One that ends in time is as it would be without a deadline.
         let mut spec = CommandSpec::new("sh")

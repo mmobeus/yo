@@ -32,6 +32,9 @@ pub struct FakeSys {
     commands: FakeCommands,
     procs: FakeProcs,
     slept: Mutex<Vec<Duration>>,
+    /// Foregrounds that change when it's asked to sleep for a duration:
+    /// what changes while yo waits.
+    on_sleep: Mutex<Vec<(Duration, String, u32)>>,
     interactive: Mutex<bool>,
     answers: Mutex<VecDeque<String>>,
     server: Arc<FakeServer>,
@@ -52,6 +55,7 @@ impl FakeSys {
             commands: FakeCommands::default(),
             procs: FakeProcs::default(),
             slept: Mutex::new(Vec::new()),
+            on_sleep: Mutex::new(Vec::new()),
             server: Arc::new(FakeServer::default()),
         }
     }
@@ -180,6 +184,12 @@ impl FakeSys {
         lock(&self.procs.foreground).insert(tty.to_string(), pid);
     }
 
+    /// Once it's asked to sleep for `d`, `pid` leads `tty`'s foreground
+    /// group: a terminal that changes while yo waits.
+    pub fn set_foreground_after_sleep(&self, d: Duration, tty: &str, pid: u32) {
+        lock(&self.on_sleep).push((d, tty.to_string(), pid));
+    }
+
     /// `pid` shrugs off `sig` (by default a signal ends the process, and its
     /// children with it, as a shell passes a hangup on).
     pub fn ignore_signal(&self, pid: u32, sig: Signal) {
@@ -282,6 +292,10 @@ impl Sys for FakeSys {
 
     fn sleep(&self, d: Duration) {
         lock(&self.slept).push(d);
+        let mut hooks = lock(&self.on_sleep);
+        for (_, tty, pid) in hooks.extract_if(.., |(at, _, _)| *at == d) {
+            self.set_foreground(&tty, pid);
+        }
     }
 
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
