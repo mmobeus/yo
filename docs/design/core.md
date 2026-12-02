@@ -1322,7 +1322,9 @@ someone uses it without tmux, so none is proposed yet.
    Done (#150): the runner, the `runner` and `tmuxSocket` settings,
    `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column (in
    `-o wide`, and beside the harness in the TUI's detail pane) and
-   runner-neutral words in the skills (PR #163). Follow-up: #161.
+   runner-neutral words in the skills (PR #163). Follow-up done (#161,
+   PR #185): a session recorded from a live one gets the runner showing
+   its terminal.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux.
 4. **Linux releases** and Homebrew on Linux.
