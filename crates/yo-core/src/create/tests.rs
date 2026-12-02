@@ -1265,6 +1265,7 @@ fn a_background_start_that_says_no_id_fails() {
             status: Some(1),
             stdout: Vec::new(),
             stderr: b"Workspace not trusted.\n".to_vec(),
+            timed_out: false,
         },
     );
     let mut rep = Rec::default();

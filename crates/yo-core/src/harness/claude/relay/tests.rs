@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::fake::{FakeSys, TempDir, failed, ok};
+use crate::fake::{FakeSys, TempDir, failed, ok, timed_out};
 
 /// A relay's stream-json, as Claude Code 2.1.333 wrote it (trimmed): a
 /// `SendMessage` call to `to` with `message`, and its result, `success`.
@@ -152,17 +152,25 @@ fn ctx(t: &TempDir, cfg: &str) -> (Ctx, Arc<FakeSys>) {
     (Ctx::load(sys.clone(), t.path()).unwrap(), sys)
 }
 
+fn to(name: &str, command: &str) -> RelayTo {
+    RelayTo {
+        name: name.into(),
+        command: command.into(),
+    }
+}
+
 #[test]
 fn the_text_never_reaches_a_command_line() {
     let t = TempDir::new().unwrap();
-    let (c, sys) = ctx(
-        &t,
-        r#"{"harnesses": {"claude": {"command": "CLAUDE_CONFIG_DIR=/x my-claude --verbose"}}}"#,
-    );
+    let (c, sys) = ctx(&t, "{}");
     const ID: &str = "0b9e7f3c-1d2a-4c5b-8e6f-7a8b9c0d1e2f";
     sys.push_ids([ID]);
     let text = "it's `$(rm -rf ~)`; done";
-    let cmd = command(&c, "feat", text);
+    let cmd = command(
+        &c,
+        &to("feat", "CLAUDE_CONFIG_DIR=/x my-claude --verbose"),
+        text,
+    );
     assert_eq!(cmd.program, "env");
     // The session's and tab's variables are dropped.
     for k in [
@@ -181,7 +189,7 @@ fn the_text_never_reaches_a_command_line() {
     assert_eq!(cmd.args[sh + 1], "-c");
     let line = &cmd.args[sh + 2];
     assert_eq!(cmd.args.len(), sh + 3);
-    // The configured command, as it's configured, then fixed words only.
+    // The session's command, as it's configured, then fixed words only.
     assert!(
         line.starts_with(
             "CLAUDE_CONFIG_DIR=/x my-claude --verbose -p --model haiku --tools SendMessage,ListAgents \
@@ -196,16 +204,19 @@ fn the_text_never_reaches_a_command_line() {
         format!("Session: feat\nMarker: MESSAGE-{ID}\n<<<MESSAGE-{ID}\n{text}\nMESSAGE-{ID}>>>\n")
     );
     assert_eq!(cmd.cwd.as_deref(), Some(c.paths.state.as_path()));
+    // It can't hold yo for longer than its deadline.
+    assert_eq!(cmd.timeout, Some(DEADLINE));
 }
 
 #[test]
 fn send_checks_the_stream() {
     let t = TempDir::new().unwrap();
     let (c, sys) = ctx(&t, "{}");
-    let cmd = command(&c, "feat", TEXT);
+    let feat = to("feat", "claude");
+    let cmd = command(&c, &feat, TEXT);
     let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
     sys.answer("env", &args, ok(&stream("feat", TEXT, true, "")));
-    send(&c, "feat", TEXT).unwrap();
+    send(&c, &feat, TEXT).unwrap();
     assert_eq!(sys.calls().last().unwrap().stdin, cmd.stdin);
 
     sys.answer(
@@ -214,7 +225,7 @@ fn send_checks_the_stream() {
         ok(&stream("feat", TEXT, false, "not reachable")),
     );
     assert_eq!(
-        send(&c, "feat", TEXT).unwrap_err().to_string(),
+        send(&c, &feat, TEXT).unwrap_err().to_string(),
         "SendMessage failed: not reachable"
     );
 
@@ -223,7 +234,29 @@ fn send_checks_the_stream() {
     out.stderr = b"Not logged in \xc2\xb7 Please run /login\n".to_vec();
     sys.answer("env", &args, out);
     assert_eq!(
-        send(&c, "feat", TEXT).unwrap_err().to_string(),
+        send(&c, &feat, TEXT).unwrap_err().to_string(),
         "the relay didn't send it (no SendMessage call) (claude -p: Not logged in · Please run /login)"
+    );
+
+    // Stopped at its deadline: what it did until then decides. A delivery
+    // its stream already shows has arrived.
+    sys.answer("env", &args, timed_out(&stream("feat", TEXT, true, "")));
+    send(&c, &feat, TEXT).unwrap();
+    // A call with no result yet may or may not have arrived: not delivered,
+    // and says it was stopped.
+    let unanswered: String = stream("feat", TEXT, true, "")
+        .lines()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("\n");
+    sys.answer("env", &args, timed_out(&unanswered));
+    assert_eq!(
+        send(&c, &feat, TEXT).unwrap_err().to_string(),
+        "the relay (claude -p) was stopped after 60s, still running: the relay's stream has no result for its SendMessage call"
+    );
+    sys.answer("env", &args, timed_out(""));
+    assert_eq!(
+        send(&c, &feat, TEXT).unwrap_err().to_string(),
+        "the relay (claude -p) was stopped after 60s, still running: the relay didn't send it (no SendMessage call)"
     );
 }

@@ -212,7 +212,8 @@ fn no_focus_types_into_a_takeover_tab_or_relays() {
     let p = reach(&t, &quiet);
     assert!(matches!(
         &p.actions[..],
-        [Action::TakeOver { background: true, relay: Some(to), .. }] if to == "feat"
+        [Action::TakeOver { background: true, relay: Some(to), .. }]
+            if to.name == "feat" && to.command == "claude --permission-mode auto"
     ));
     let mut said = Said::default();
     execute(&t.ctx(), &p, &Runners::dry(), &mut said).unwrap();

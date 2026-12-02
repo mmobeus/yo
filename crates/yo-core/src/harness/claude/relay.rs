@@ -9,10 +9,12 @@
 //! was asked to reach, with exactly the text it was given, that the tool
 //! says succeeded ([`check`]). Anything else is a failed delivery.
 
+use std::time::Duration;
+
 use serde_json::Value;
 
-use super::Claude;
-use crate::harness::{Argv, Harness};
+use crate::harness::Argv;
+use crate::plan::RelayTo;
 use crate::sys::CommandSpec;
 use crate::{Ctx, Error, Result};
 
@@ -21,6 +23,11 @@ pub const NAME: &str = "yo-relay";
 
 /// What the relay runs on: one short turn per message.
 const MODEL: &str = "haiku";
+
+/// How long a relay may run. One short turn takes seconds; a stalled one
+/// (the network, a login, a slow model) would otherwise hold yo, and the
+/// yo API's `send`, for as long as it stalls.
+pub const DEADLINE: Duration = Duration::from_secs(60);
 
 /// Variables that would tie the relay to the session or tab yo runs in
 /// (yo run by a session's tool): the relay is a session of its own.
@@ -50,16 +57,17 @@ fn prompt(to: &str, marker: &str, text: &str) -> String {
     format!("Session: {to}\nMarker: {marker}\n<<<{marker}\n{text}\n{marker}>>>\n")
 }
 
-/// The command that relays `text` to the session named `to`: the Claude
-/// harness's command, as configured, then fixed words, in yo's state
-/// directory, without the variables of the session or tab yo may be
-/// running in. The command is shell words (it may set variables, as
-/// `CLAUDE_CONFIG_DIR=... claude`), so `sh` runs it, with its words quoted
-/// by [`Argv::line`]; `to` and `text` go on stdin, never on its line.
-pub fn command(ctx: &Ctx, to: &str, text: &str) -> CommandSpec {
+/// The command that relays `text` to the session `to`: `to`'s Claude
+/// command (its repo's and profile's, as configured), then fixed words, in
+/// yo's state directory, without the variables of the session or tab yo
+/// may be running in, killed at [`DEADLINE`]. The command is shell words
+/// (it may set variables, as `CLAUDE_CONFIG_DIR=... claude`), so `sh` runs
+/// it, with its words quoted by [`Argv::line`]; `to`'s name and `text` go
+/// on stdin, never on its line.
+pub fn command(ctx: &Ctx, to: &RelayTo, text: &str) -> CommandSpec {
     let argv = Argv {
         env: Vec::new(),
-        command: Claude.command(&ctx.registry, None, None),
+        command: to.command.clone(),
         args: [
             "-p",
             "--model",
@@ -88,16 +96,19 @@ pub fn command(ctx: &Ctx, to: &str, text: &str) -> CommandSpec {
     let mut cmd = cmd
         .args(["sh", "-c"])
         .arg(argv.line())
-        .cwd(ctx.paths.state.clone());
+        .cwd(ctx.paths.state.clone())
+        .timeout(DEADLINE);
     // A v4 UUID: the text can't hold it, short of guessing it.
     let marker = format!("MESSAGE-{}", ctx.sys.new_session_id());
-    cmd.stdin = Some(prompt(to, &marker, text).into_bytes());
+    cmd.stdin = Some(prompt(&to.name, &marker, text).into_bytes());
     cmd
 }
 
-/// Relays `text` to the session named `to`, and checks it arrived (see
-/// [`check`]). `Error::Failed` says why it wasn't delivered.
-pub fn send(ctx: &Ctx, to: &str, text: &str) -> Result<()> {
+/// Relays `text` to the session `to`, and checks it arrived (see
+/// [`check`]). `Error::Failed` says why it wasn't delivered. A run killed
+/// at its deadline is checked for what it did until then: a delivery its
+/// stream already shows counts, since the message has arrived.
+pub fn send(ctx: &Ctx, to: &RelayTo, text: &str) -> Result<()> {
     let cmd = command(ctx, to, text);
     // The state directory may not exist yet; the relay needs somewhere
     // neutral to run, and it writes nothing there.
@@ -108,10 +119,15 @@ pub fn send(ctx: &Ctx, to: &str, text: &str) -> Result<()> {
         .run(&cmd)
         .map_err(|e| Error::Failed(format!("couldn't run the relay (claude -p): {e}")))?;
     let stream = String::from_utf8_lossy(&out.stdout);
-    check(&stream, to, text).map_err(|why| {
+    check(&stream, &to.name, text).map_err(|why| {
         let err = String::from_utf8_lossy(&out.stderr);
         let err = err.trim();
-        if !out.success() && !err.is_empty() {
+        if out.timed_out {
+            Error::Failed(format!(
+                "the relay (claude -p) was stopped after {}s, still running: {why}",
+                DEADLINE.as_secs()
+            ))
+        } else if !out.success() && !err.is_empty() {
             Error::Failed(format!("{why} (claude -p: {})", first_line(err)))
         } else {
             Error::Failed(why)
@@ -123,7 +139,7 @@ pub fn send(ctx: &Ctx, to: &str, text: &str) -> Result<()> {
 pub struct ClaudeRelay;
 
 impl crate::harness::Relay for ClaudeRelay {
-    fn send(&self, ctx: &Ctx, to: &str, text: &str) -> Result<String> {
+    fn send(&self, ctx: &Ctx, to: &RelayTo, text: &str) -> Result<String> {
         send(ctx, to, text)?;
         Ok(format!("with SendMessage, from {NAME}"))
     }

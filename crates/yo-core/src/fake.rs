@@ -158,6 +158,18 @@ pub fn ok(stdout: &str) -> Output {
         status: Some(0),
         stdout: stdout.as_bytes().to_vec(),
         stderr: Vec::new(),
+        timed_out: false,
+    }
+}
+
+/// A command killed at its deadline ([`crate::sys::CommandSpec::timeout`]),
+/// having written `stdout` until then.
+pub fn timed_out(stdout: &str) -> Output {
+    Output {
+        status: None,
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: Vec::new(),
+        timed_out: true,
     }
 }
 
@@ -260,6 +272,7 @@ impl CommandRunner for FakeCommands {
                 status: Some(127),
                 stdout: Vec::new(),
                 stderr: format!("fake: no answer for {} {:?}", cmd.program, cmd.args).into_bytes(),
+                timed_out: false,
             },
             |a| a.out.clone(),
         ))

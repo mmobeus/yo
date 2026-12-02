@@ -157,11 +157,11 @@ pub trait Harness: Send + Sync {
 /// A harness's way to message its running sessions as a peer, without
 /// their tab: see "Messages" in the design.
 pub trait Relay: Send + Sync {
-    /// Sends `text` to its running session named `to`, and checks it
-    /// arrived exactly. `Ok`: how it went, as it follows "delivered to TO "
+    /// Sends `text` to its running session `to` (by its name, running the
+    /// command it gives), and checks it arrived exactly. `Ok`: how it went, as it follows "delivered to TO "
     /// (Claude: "with SendMessage, from yo-relay"). `Error::Failed`: it
     /// wasn't delivered, and why.
-    fn send(&self, ctx: &Ctx, to: &str, text: &str) -> Result<String>;
+    fn send(&self, ctx: &Ctx, to: &crate::plan::RelayTo, text: &str) -> Result<String>;
 }
 
 /// A harness's own background mode ([`Harness::background`]): see

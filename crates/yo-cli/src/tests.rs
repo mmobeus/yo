@@ -2010,11 +2010,23 @@ fn homes() -> (TempDir, Arc<FakeSys>) {
     (t, sys)
 }
 
-/// The relay's run for `text` to `to` answered with a stream-json saying
-/// `SendMessage` to `to` with `text` came back `success`.
-fn answer_relay(sys: &Arc<FakeSys>, home: &Path, to: &str, text: &str, success: bool) {
+/// The relay's run (of Claude's `command`) for `text` to `to` answered
+/// with a stream-json saying `SendMessage` to `to` with `text` came back
+/// `success`.
+fn answer_relay(
+    sys: &Arc<FakeSys>,
+    home: &Path,
+    (to, command): (&str, &str),
+    text: &str,
+    success: bool,
+) {
     let ctx = yo_core::Ctx::load(sys.clone(), home).unwrap();
-    let cmd = yo_core::harness::claude::relay::command(&ctx, to, text);
+    let to = yo_core::plan::RelayTo {
+        name: to.to_string(),
+        command: command.to_string(),
+    };
+    let cmd = yo_core::harness::claude::relay::command(&ctx, &to, text);
+    let to = to.name.as_str();
     let call = serde_json::json!({"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {"to": to, "message": text}}]}});
     let inner = serde_json::json!({"success": success, "message": format!("No agent named '{to}' is reachable.")});
@@ -2053,7 +2065,13 @@ fn via_relay_sends_as_another_session() {
         "dry run: would\n  - relay to feat, as another session's message: hi\ndry run: nothing changed.\n"
     );
 
-    answer_relay(&sys, t.path(), "feat", "hi", true);
+    answer_relay(
+        &sys,
+        t.path(),
+        ("feat", "claude --permission-mode auto"),
+        "hi",
+        true,
+    );
     let out = yo(&sys, t.path(), &["--via=relay", "feat", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert_eq!(
@@ -2083,7 +2101,13 @@ fn via_relay_sends_as_another_session() {
 
     // A name yo doesn't know is looked up by the relay, and a failed
     // delivery is an error.
-    answer_relay(&sys, t.path(), "elsewhere", "hi", false);
+    answer_relay(
+        &sys,
+        t.path(),
+        ("elsewhere", "claude --permission-mode auto"),
+        "hi",
+        false,
+    );
     let out = yo(&sys, t.path(), &["--via=relay", "elsewhere", "hi"]);
     assert_eq!(
         (out.code, out.err.as_str()),

@@ -425,7 +425,8 @@ the relay instead: a one-off `claude -p` on Haiku that sends it with Claude's
 another session (`yo-relay`), not as you, so "go ahead and push" sent this
 way is a request, not your go-ahead. yo checks that the relay sent exactly
 your text to exactly that session, and if not, says the message wasn't
-delivered. To pick the way yourself, use `--via=relay` (only the relay) or
+delivered. The relay runs the session's own Claude command (its profile's),
+and gives up after a minute. To pick the way yourself, use `--via=relay` (only the relay) or
 `--via=tab` (only typing). `--via=relay` also reaches a Claude session yo
 doesn't know, by its Claude name: one started with `claude --bg`, say.
 

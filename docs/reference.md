@@ -372,9 +372,14 @@ moment between, and Claude's session file can lag its prompt.
 Code's `SendMessage`, from a `claude -p` that yo runs for that one message:
 on Haiku, with only the `SendMessage` and `ListAgents` tools, no MCP
 servers and no saved session, named `yo-relay`. It runs the Claude
-harness's command as configured, in yo's state directory, without the
-variables of the session or tab yo runs in; the text and the session's name
-go to it on stdin. The session gets the message in its inbox, as another
+command the session itself was started with, as configured for its repo
+and profile (so a profile's `CLAUDE_CONFIG_DIR=... claude` reaches the
+session in that Claude environment), or the default one for a session yo
+has no record of; in yo's state directory, without the variables of the
+session or tab yo runs in. The text and the session's name go to it on
+stdin. A relay still running after 60 seconds is stopped: the message
+counts as delivered only if what it did by then shows it was, and
+otherwise yo says it was stopped and wasn't delivered. The session gets the message in its inbox, as another
 session's: Claude Code never counts such a message as its person's consent,
 and a session set to hold or refuse messages from other sessions may do
 that (`crossSessionInbound`). yo reads the relay's stream-json and counts
