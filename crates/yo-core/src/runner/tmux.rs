@@ -25,7 +25,7 @@
 //! inherits the server's, so one started from inside a harness's session
 //! would hand that session's identity (`CLAUDE_CODE_*`, `CODEX_THREAD_ID`,
 //! `YO_SESSION_KEY`) to every session after it. It's started as a terminal
-//! app starts a tab: with only the login's own variables ([`KEEP`]), and the
+//! app starts a tab: with only the login's own variables ([`super::login_env`]), and the
 //! login shell builds the rest.
 //!
 //! Every value reaches tmux as an argument of its own. Two traps: tmux
@@ -53,25 +53,6 @@ pub const NAME: &str = "tmux";
 /// pane, so it's only a window titled as the session's with the session's
 /// terminal not in it (it isn't running).
 pub const HIDDEN_VIEW: &str = "its shell";
-
-/// The variables a server yo starts keeps, as a login would have them (see
-/// the module's docs); and every `LC_*`, `XDG_*` and `YO_*` but
-/// `YO_SESSION_KEY`, so yo's own settings reach the sessions; and where each
-/// harness's config is ([`crate::harness::config_vars`]).
-const KEEP: &[&str] = &[
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "PATH",
-    "TMPDIR",
-    "TMUX_TMPDIR",
-    "LANG",
-    "TERM",
-    "SSH_AUTH_SOCK",
-    "DISPLAY",
-    "__CF_USER_TEXT_ENCODING",
-];
 
 /// The pause after typing `clear`, and after a line before its Enter: a TUI
 /// reads a fast burst of input as a paste, and in a paste Enter is a line
@@ -402,19 +383,11 @@ impl Tmux {
         spec: &LaunchSpec,
     ) -> std::io::Result<Output> {
         let mut env = vec!["-i".to_string()];
-        let mut names = sys.env_names();
-        names.sort();
-        let harnesses = crate::harness::config_vars();
-        for k in names {
-            let keep = KEEP.contains(&k.as_str())
-                || harnesses.contains(&k)
-                || k.starts_with("LC_")
-                || k.starts_with("XDG_")
-                || (k.starts_with("YO_") && k != "YO_SESSION_KEY");
-            if let Some(v) = sys.env(&k).filter(|_| keep) {
-                env.push(format!("{k}={v}"));
-            }
-        }
+        env.extend(
+            super::login_env(sys)
+                .into_iter()
+                .map(|(k, v)| format!("{k}={v}")),
+        );
         let dir = unformatted(&spec.dir.to_string_lossy());
         let title = unformatted(&spec.title);
         let name = name.map(unformatted);

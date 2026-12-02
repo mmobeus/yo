@@ -8,9 +8,9 @@
 > live and acts on it, over the yo API's in-process implementation.
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
 > The [guide](../guide.md) and [reference](../reference.md) describe the
-> Rust `yo`. Phase 5 has begun with the relay (step 1). Nothing else
-> from phase 5 on, including background sessions, the daemon and `yo app`,
-> exists until its step or phase lands.
+> Rust `yo`. Phase 5 has the relay (step 1) and background sessions for
+> Claude and Codex (steps 2 and 3). Nothing else from phase 5 on,
+> including the daemon and `yo app`, exists until its step or phase lands.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
-| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 in progress (#165): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)) |
+| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect` |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
 
@@ -312,7 +312,8 @@ Inside `yo-core`:
 
 ```
 yo-core/src/
-  sys.rs        Sys: clock, ids, rng, process table, command runner, env, paths
+  sys.rs        Sys: clock, ids, rng, process table, command runner, env, paths, sockets
+  ws.rs         a WebSocket client, as little as Codex's app-server needs: its frames and handshake, over a stream Sys connected
   fake.rs       the fake Sys, for tests (the `fake` feature); outside sys.rs, so not exempt from its bans
   error.rs      yo-core's errors; the CLI renders them
   paths.rs      XDG dirs, config path, state dir, worktree roots
@@ -335,7 +336,7 @@ yo-core/src/
   plan.rs       Plan and Action: what a command will do, before it does it
   events.rs     event types, append, read, tail
   status.rs     the status model: a fold over records, liveness and events
-  harness/      the Harness trait; claude.rs (live sessions; later settings layer, trust, memory, hooks, agents), codex/
+  harness/      the Harness trait; claude.rs (live sessions; later settings layer, trust, memory, hooks, agents), codex/ (codex/server.rs: yo's app-server and its JSON-RPC client)
   runner.rs     the Runner trait, the dry runner; iterm.rs (and its scripts in iterm/), tmux.rs
   background.rs background sessions (phase 5): started, taken over in a tab and stopped through each harness's `Background`; not a runner
   message.rs    delivering a message: choosing a method, and the result
@@ -366,6 +367,12 @@ pub trait Sys: Send + Sync {
     fn sleep(&self, d: Duration);                    // iTerm loading a profile yo just wrote
     fn interactive(&self) -> bool { false }          // stdin and stdout a terminal, so yo can ask
     fn read_answer(&self) -> Option<String> { None } // a line of stdin: a [y/N] answer
+    fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>>; // a WebSocket over a Unix socket: Codex's app-server
+}
+
+pub trait Socket: Send {
+    fn send(&mut self, text: &str) -> io::Result<()>;
+    fn recv(&mut self, wait: Duration) -> io::Result<Option<String>>; // None: nothing within `wait`
 }
 
 pub trait CommandRunner: Send + Sync {
@@ -376,6 +383,15 @@ pub trait CommandRunner: Send + Sync {
 
 Files are touched with plain `std::fs` under paths the `Sys` gives (`home`, and
 XDG variables via `env`), so a throwaway `HOME` sandboxes them, as today.
+
+`connect` is the seam for Codex's app-server (phase 5, #158): the real one
+connects a `UnixStream` and opens WebSocket over it (`ws.rs`, written by
+hand: the handshake, masked text frames out, pings answered), and the fake
+is a scripted JSON-RPC server, answering each method as a test sets and
+keeping what it was sent. The JSON-RPC client sits above it, in
+`harness/codex/server.rs`, so `yo-core` stays synchronous and gains no
+crate: not `yo-client` (the yo API, to yo's own daemon) nor `yo-daemon`
+(async).
 
 The real `Sys` takes its randomness from `/dev/urandom`, asks `ps` whether a
 pid is alive and what it is, and sends signals with `kill` (only `down` does,
@@ -1391,8 +1407,8 @@ help, then tried:
   tells every client when one is answered, by whichever client answered it.
 - So a Codex session yo starts on a server of its own can be taken over
   live by a TUI on the same server (`codex --remote unix://PATH resume
-  ID`). That last part, with the real TUI, isn't tried yet: it needs a
-  terminal, and it's the first check of the step that builds it.
+  ID`). Step 3 tried that with the real TUI: see
+  [the background runner](#the-background-runner).
 
 ### What ACP offers now
 
@@ -1459,8 +1475,9 @@ both share a live session with their own TUI, which ACP doesn't. So:
 ### The background runner
 
 A background session is a record with a background id (`background`:
-Claude's job id), which takes it over and stops it. Its harness says how it
-runs in the background, through a new optional capability:
+Claude's job id, Codex's thread id), which takes it over and stops it. Its
+harness says how it runs in the background, through a new optional
+capability:
 
 ```rust
 pub trait Harness {
@@ -1470,20 +1487,27 @@ pub trait Harness {
 }
 
 pub trait Background {
-    fn start(&self, s: &SessionSpec) -> Argv;          // `claude --bg ...`: prints its background id
-    fn started(&self, out: &str) -> Option<String>;    // that id, from what start printed
-    fn wake(&self, command: &str, id: &str) -> Argv;   // a stopped one, again: `claude --bg --resume ID`
-    fn take_over(&self, command: &str, bg: &str) -> Argv; // the command a tab runs: `claude attach JOB`
-    fn stop(&self, command: &str, bg: &str) -> Argv;   // `claude stop JOB`
+    fn start(&self, s: &SessionSpec) -> BgCall;        // `claude --bg ...`, or a thread on Codex's server
+    fn started(&self, out: &str) -> Option<String>;    // a command's: the id, from what it printed
+    fn wake(&self, command: &str, id: &str) -> Option<BgCall>; // `claude --bg --resume ID`; Codex: None
+    fn take_over(&self, sys: &dyn Sys, command: &str, bg: &str) -> Argv; // `claude attach JOB`, `codex --remote … resume ID`
+    fn stop(&self, command: &str, bg: &str) -> BgCall; // `claude stop JOB`, or its turn interrupted
     fn taking_over(&self, line: &str, bg: &str) -> bool; // whether a process's command line takes `bg` over
+    fn call(&self, ctx: &Ctx, c: &ServerCall, notes: &mut Vec<String>) -> Result<Option<String>>; // a server's
+    fn ready(&self, ctx: &Ctx, program: &str, notes: &mut Vec<String>) -> Result<()>; // before a takeover
+    fn sends(&self) -> bool;                            // takes the person's message with no tab
+    fn send(&self, ctx: &Ctx, command: &str, bg: &str, text: &str, notes: &mut Vec<String>) -> Result<String>;
+    fn unloads_idle(&self) -> bool;                     // ends an idle session itself (an end hook isn't a quit)
 }
+
+pub enum BgCall { Command(Argv), Server(ServerCall) } // a command yo runs, or a call to the harness's server
 ```
 
-The plan had `send` too (in your voice without a tab: Codex's
-`turn/start`), and `start` and `stop` as plans. Claude has nothing to send
-through, so `send` comes with Codex (step 3), the first with a server; and
-each is a command yo runs (`sh -c`), since Claude's are. Codex's will be
-calls to its app-server, which may make them plans after all.
+In step 2 each was a command yo runs (`sh -c`), since Claude's are. Step 3
+made what starts, wakes and stops a session a `BgCall`: Claude's commands,
+or a call to the harness's server (`ServerCall`, which the plan shows and
+`Background::call` makes), and added `send`, which Claude has nothing to
+send through. Each defaults to what Claude's mode does, or doesn't.
 
 As built in step 2 (#165), checked against Claude Code 2.1.333:
 
@@ -1543,19 +1567,83 @@ As built in step 2 (#165), checked against Claude Code 2.1.333:
   itself, which yo's aren't, so yo uses `stop` only.
 - **Approvals** are answered in the harness's TUI, by taking over: see
   [open questions](#open-questions).
+
+As built in step 3 (#166, with #158's design), checked against Codex
+0.172.0 with the real TUI:
+
+- **The checks the plan asked for first:** `codex --remote unix://PATH
+  resume ID` joins a live thread, its history and a pending approval
+  showing, and answers it there. Codex's `PermissionRequest` hook runs
+  inside an app-server thread (the server says so, with `hook/started`),
+  so `needs you` and its notification need no daemon. Nothing asks about
+  trust or the sandbox: a thread gets what the TUI would in its directory
+  (`workspace-write` in a trusted project, `read-only` in another, both
+  asking before what they don't allow), so yo leaves both to Codex's
+  config, seeds trust as for a tab, and warns that an untrusted repo's
+  session runs read-only. Commands run in the thread's `cwd`, and get
+  `CODEX_THREAD_ID` and the server's environment, not the tab's or
+  session's yo ran in.
 - **Codex's server** is yo's own, not Codex's managed daemon (which yo keeps
-  out of with `--no-daemon`): one per machine, its socket in yo's state
-  directory, started on demand with a clean environment, so its commands
-  don't inherit a tab's `ITERM_SESSION_ID` or a session's `YO_SESSION_KEY`
-  (the shared daemon's problem, in [Harnesses](#harnesses)). It has to
-  match the `codex` the TUI runs, so yo restarts it, when no thread is
-  active, after the version changes.
-- **Codex's live sessions** need to tell yo's server from Codex's shared
-  daemon. Today a thread whose lock is held by an `app-server` process
-  with no terminal is taken to be in the shared daemon (`LiveSession::shared`)
-  and left alone. A thread on yo's server is held the same way, so yo
-  knows its own server by the pid it records when starting it, and a
-  thread there is a background session of its own, not a shared one.
+  out of with `--no-daemon`): one per machine, started on demand
+  (`codex app-server --listen unix://PATH`, detached, `env -i` with the
+  login's variables, `runner::login_env`, which tmux's server gets too)
+  and left running. Its files are in `$XDG_STATE_HOME/yo/codex/` (`0700`):
+  the socket's path, `server.json` (its pid and the command it runs), and
+  its log. It has to match the `codex` the TUI runs, so yo restarts it when
+  `codex --version` (or the configured program) differs from what its
+  `initialize` answer says, but only when no thread is loaded. Until then
+  an older or newer one is used as it is, and yo says so; one running
+  another program (another `CODEX_HOME`, say) is refused, since its
+  account, trust and sandbox config aren't this session's.
+- **The socket (#158):** Codex always makes `PATH` a link to a socket in
+  `/tmp/codex-daemon-UID/<hash>` (a `0600` socket in a `0700` directory),
+  however short `PATH` is, and removes both when it exits: a short path
+  doesn't avoid it. So before every connection yo checks the link leads to
+  a socket owned by the user who owns yo's state, with no access for anyone
+  else, in a directory likewise (`server::check_socket`), and refuses
+  anything else: another user's socket there would see every message yo
+  sends.
+- **The client (#158)** is in `yo-core` (`harness/codex/server.rs`):
+  synchronous JSON-RPC over `Sys::connect`'s WebSocket, which `ws.rs`
+  writes by hand rather than pulling in `tungstenite` and its crates, so
+  `yo-core` gains no dependency. Each yo command connects for as long as
+  it needs (`initialize`, then its calls), passes over notifications, and
+  leaves the server's own requests (approvals) to the TUI. Tests run it
+  against the fake `Sys`'s scripted app-server, with a real socket on disk
+  for the checks. `codex app-server proxy` was tried as a way round
+  WebSocket: it relays raw bytes, so it isn't one.
+- **Starting:** `thread/start` (its `cwd`, the codename as
+  `developerInstructions`, `--model`), then `turn/start` with the brief.
+  The thread's id is its session id, so the record has both at once. A
+  thread is a session only once it's had a turn (before it, there's no
+  rollout to resume), so `--bg` needs a brief for Codex. The configured
+  command's flags are the TUI's, not the server's: the server runs its
+  program only.
+- **Codex's live sessions:** a thread whose lock is held by the pid yo
+  recorded for its server is a background session of yo's
+  (`LiveSession::background`, its id), not a shared one. Every thread on
+  the server has that pid, so reaching one finds it by its id too
+  (`reach::plan_focus`).
+- **Sending** (`yo NAME 'text'`): `Background::send`, with no tab:
+  `thread/resume` (which loads an unloaded thread and gives its turns),
+  then `turn/steer` into a running turn, else `turn/start`, which on a
+  thread mid-turn joins that turn (it answers with its id). A session that
+  needs you gets it too, and yo says it still waits. `--no-focus` is the
+  same; `--via=tab` takes it over and types.
+- **Taking over** opens a tab running `codex --remote unix://PATH resume
+  ID`, the server started first if it isn't (`Background::ready`). It's
+  found again by that command line.
+- **Idle threads unload** about 60s after their last client leaves (a
+  running turn goes on with none), and their lock goes, so the session is
+  then stopped: `ready`, not `idle`. That fires Codex's `SessionEnd` hook,
+  which yo otherwise takes as `/quit`, so for a background session whose
+  harness does this (`Background::unloads_idle`) the end is ignored. There's
+  nothing to wake (`wake` is `None`): taking it over or sending to it loads
+  it again, and `yo resume` says so.
+- **Down** interrupts its running turn (`turn/interrupt`, after
+  `thread/read` finds it), and the server unloads it once it's idle. From
+  inside it, yo is one of its turn's commands, which an interrupt would cut
+  short, so the turn is left to end on its own.
 
 ## Messages
 
@@ -1650,9 +1738,11 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   between markers made from a fresh v4 UUID per run, which the text can't
   fake. The check after the run is still what decides: whatever the model
   did, only one exact call counts.
-- **`--via=tab|relay`** is built. `bg` comes with Codex's background
-  sessions (step 3), the first with a server to send through, and the
-  `messages` setting isn't built yet. `--via=relay` takes a NAME
+- **`--via=tab|relay`** is built. `--via=bg` isn't: step 3 sends to a
+  Codex background session through its server under `--via`'s default
+  (`Auto`, with or without `--no-focus`), the only way that reaches it
+  with no tab, so there's nothing yet for `bg` to choose; `--via=tab` takes
+  it over and types instead. The `messages` setting isn't built yet. `--via=relay` takes a NAME
   yo has no session for as a session's name, for the first harness with a
   relay (Claude), and the relay looks it up: a
   `claude --bg` session yo didn't start is reached this way (yo's live
@@ -1693,7 +1783,9 @@ So `yo NAME 'message'` delivers in your voice where it can:
    the relay (#164) that case printed "your message was not delivered". yo
    says when it used the relay.
 
-`--via=tab|bg|relay` picks one explicitly, and a `messages` setting can make
+`--via=tab|bg|relay` picks one explicitly (`tab` and `relay` are built; `bg`
+isn't: a Codex background session is sent to through its server by
+default), and a `messages` setting can make
 the relay the default. Typing keeps today's type, pause, then Enter sequence,
 with the tab brought forward or, with `--no-focus` (#125), left where it is.
 
@@ -1927,9 +2019,6 @@ app-server detached, and the relay is a `claude -p` per message. What does:
 
 - status pushed as it changes, for the TUI and the app, rather than looked
   at every 2 seconds;
-- a background Codex session's "needs you", if Codex's `PermissionRequest`
-  hook doesn't run inside an app-server thread (`thread/status/changed`
-  reaches only a client that's listening);
 - the relay's inbox (see [the relay](#the-relay));
 - the app (phase 6).
 
@@ -2234,6 +2323,11 @@ it.
   no TCP port at all, and when TCP is turned on it never binds all interfaces.
 - **The app:** it's granted only the Tauri commands the UI uses, and a test
   fails if that list grows without the test being updated.
+- **yo's Codex server:** its socket is refused unless it's a socket owned
+  by the user, with no access for others, in a directory likewise, reached
+  directly or through Codex's link; nothing is sent to one refused. Its
+  files' directory is made `0700` again if it was loosened, and the server
+  starts with the login's variables only.
 - **The relay:** a fake stream with a changed recipient or changed text is
   a failed delivery. A relayed message is never reported as your voice.
 - **The hook:** random and malformed payloads never make it fail or hang.
@@ -2325,13 +2419,13 @@ Answered by phase 5's research (#156; see
   app.
 - **The relay inside ACP:** moot. A plain `claude -p` has `ListAgents` and
   `SendMessage`, and the relay is one per message.
+- **A background Codex session's "needs you":** Codex's `PermissionRequest`
+  hook runs inside an app-server thread (step 3, #166), so it works as in a
+  tab, with no daemon.
 
 Still open:
 
 
-- **A background Codex session's "needs you":** whether Codex's
-  `PermissionRequest` hook runs inside an app-server thread. If not, it
-  comes from `thread/status/changed`, through the daemon.
 - **The relay's inbox:** what keeps an address for replies (a long-running
   `claude --bg` session yo keeps, say), and how yo reads what it receives
   without it acting on each message as a prompt.

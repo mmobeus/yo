@@ -1,6 +1,6 @@
 //! A fake [`Sys`] for tests: a settable clock, queued ids and picks, a
 //! private environment, canned command answers with every call recorded, and
-//! a process table. Built for yo-core's own tests, and for other crates'
+//! a process table, and a fake app-server to connect to. Built for yo-core's own tests, and for other crates'
 //! tests with the `fake` feature (as a dev-dependency only).
 //!
 //! It makes no outside call of its own. [`TempDir`] gives a test a
@@ -9,11 +9,13 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::sys::{CommandRunner, CommandSpec, Output, ProcessTable, Signal, Sys};
+use serde_json::{Value, json};
+
+use crate::sys::{CommandRunner, CommandSpec, Output, ProcessTable, Signal, Socket, Sys};
 
 /// The pid of the yo under test.
 pub const FAKE_PID: u32 = 4242;
@@ -32,6 +34,7 @@ pub struct FakeSys {
     slept: Mutex<Vec<Duration>>,
     interactive: Mutex<bool>,
     answers: Mutex<VecDeque<String>>,
+    server: Arc<FakeServer>,
 }
 
 impl FakeSys {
@@ -49,7 +52,44 @@ impl FakeSys {
             commands: FakeCommands::default(),
             procs: FakeProcs::default(),
             slept: Mutex::new(Vec::new()),
+            server: Arc::new(FakeServer::default()),
         }
+    }
+
+    /// A fake app-server (JSON-RPC, as Codex's) listening on `path`: each
+    /// request is answered with what [`FakeSys::reply`] set for its method
+    /// (else an error), after a notification a client must skip.
+    pub fn listen(&self, path: &Path) {
+        lock(&self.server.listening).push(path.to_path_buf());
+    }
+
+    /// Stops the fake app-server listening on `path`.
+    pub fn unlisten(&self, path: &Path) {
+        lock(&self.server.listening).retain(|p| p != path);
+    }
+
+    /// The result a request for `method` gets (each time, until set again).
+    pub fn reply(&self, method: &str, result: Value) {
+        lock(&self.server.replies).insert(method.to_string(), Ok(result));
+    }
+
+    /// The error a request for `method` gets.
+    pub fn reply_error(&self, method: &str, message: &str) {
+        lock(&self.server.replies).insert(method.to_string(), Err(message.to_string()));
+    }
+
+    /// Every message sent to a fake app-server so far, in order.
+    pub fn sent(&self) -> Vec<Value> {
+        lock(&self.server.sent).clone()
+    }
+
+    /// The methods of the requests sent so far, in order.
+    pub fn sent_methods(&self) -> Vec<String> {
+        self.sent()
+            .iter()
+            .filter(|m| m.get("id").is_some())
+            .filter_map(|m| m["method"].as_str().map(str::to_string))
+            .collect()
     }
 
     /// Puts yo at a terminal (it isn't by default).
@@ -243,6 +283,56 @@ impl Sys for FakeSys {
     fn sleep(&self, d: Duration) {
         lock(&self.slept).push(d);
     }
+
+    fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
+        if !lock(&self.server.listening).iter().any(|p| p == path) {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                format!("nothing listens on {}", path.display()),
+            ));
+        }
+        Ok(Box::new(FakeSocket {
+            server: Arc::clone(&self.server),
+            inbox: VecDeque::new(),
+        }))
+    }
+}
+
+#[derive(Default)]
+struct FakeServer {
+    listening: Mutex<Vec<PathBuf>>,
+    replies: Mutex<BTreeMap<String, Result<Value, String>>>,
+    sent: Mutex<Vec<Value>>,
+}
+
+struct FakeSocket {
+    server: Arc<FakeServer>,
+    inbox: VecDeque<String>,
+}
+
+impl Socket for FakeSocket {
+    fn send(&mut self, text: &str) -> io::Result<()> {
+        let m: Value = serde_json::from_str(text)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        lock(&self.server.sent).push(m.clone());
+        if let (Some(id), Some(method)) = (m.get("id"), m["method"].as_str()) {
+            self.inbox
+                .push_back(json!({"method": "fake/noticed", "params": {}}).to_string());
+            let reply = match lock(&self.server.replies).get(method) {
+                Some(Ok(r)) => json!({"id": id, "result": r}),
+                Some(Err(e)) => json!({"id": id, "error": {"code": -32600, "message": e}}),
+                None => {
+                    json!({"id": id, "error": {"code": -32601, "message": format!("no fake reply for {method}")}})
+                }
+            };
+            self.inbox.push_back(reply.to_string());
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self, _wait: Duration) -> io::Result<Option<String>> {
+        Ok(self.inbox.pop_front())
+    }
 }
 
 struct Answer {
@@ -387,6 +477,20 @@ impl FakeCodex<'_> {
         self.sys.add_process(pid, "codex", None);
         self.sys
             .set_command(pid, "codex app-server --listen unix:// --managed-daemon");
+    }
+
+    /// Turns running process `pid` into yo's own app-server
+    /// ([`crate::harness::codex::server`]): no terminal, listening on
+    /// yo's socket, and recorded as yo's.
+    pub fn yo_server(&self, pid: u32) {
+        let f = crate::harness::codex::server::Files::new(self.sys);
+        std::fs::create_dir_all(&f.dir).unwrap();
+        std::fs::write(&f.about, format!(r#"{{"pid":{pid},"program":"codex"}}"#)).unwrap();
+        self.sys.add_process(pid, "codex", None);
+        self.sys.set_command(
+            pid,
+            &format!("codex app-server --listen unix://{}", f.sock.display()),
+        );
     }
 
     /// Session `id`'s rollout, as the TUI (`source: "cli"`, or what's

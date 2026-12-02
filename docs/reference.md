@@ -20,12 +20,12 @@ as `--flag=value` or `--flag value`.
 | --- | --- |
 | `yo [flags] [INPUT] [message]` | start a session (see [flags](#flags-for-starting-a-session)) |
 | `yo NAME ['message'] [--no-focus] [--via=tab\|relay]` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
-| `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. A [background session](#background-sessions) is stopped with `claude stop` instead, wherever yo runs (from inside it, a moment after yo is done), and the tab taking it over is closed. Aliases `rm`, `teardown` |
-| `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. A [background session](#background-sessions) is stopped with `claude stop` (its conversation kept), never signalled, and the tab taking it over is closed if it still is. Refused for a worktree yo's own session runs in, whoever else runs there |
+| `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. A [background session](#background-sessions) is stopped through its harness instead, wherever yo runs (Claude's with `claude stop`, from inside it a moment after yo is done; Codex's turn interrupted, from inside it left to end), and the tab taking it over is closed. Aliases `rm`, `teardown` |
+| `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. A [background session](#background-sessions) is stopped through its harness (`claude stop`, or Codex's turn interrupted; its conversation kept), never signalled, and the tab taking it over is closed if it still is. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
 | `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
-| `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a [background session](#background-sessions) starts again in the background; bare, list them |
+| `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a Claude [background session](#background-sessions) starts again in the background (a Codex one needs nothing: it starts again when taken over or sent to); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
 | `yo adopt [--title=T] [--session-id=ID]` | record the session this runs in. In a worktree whose record holds another session that is still running, it refuses and names that session |
@@ -403,7 +403,7 @@ stopped one is refused, and so is a session whose Claude name another
 running Claude session has too (the relay addresses by name, so it could
 reach the other; without `--via`, such a session isn't relayed to either).
 A [background session](#background-sessions) is reached by taking it over
-in a tab instead: see there.
+in a tab, or (Codex) by its server, instead: see there.
 
 `--via=tab` never starts or resumes a session either: a NAME that names
 none, a home or agent's home with none running, and a stopped session are
@@ -414,27 +414,26 @@ name). `--via` with a flag that starts a session is refused.
 
 ### Background sessions
 
-`yo --bg NAME 'brief'` (or `--runner=bg`) starts a Claude session in the
-background with `claude --bg`: Claude Code's own supervisor runs it, with
-no tab, and it goes on when no terminal shows it. It gets everything a
-session in a tab gets (the worktree, the codename, the settings layer and
-yo's hooks, its name), and the ledger records Claude's job id beside its
-session id, which yo learns once it's running (`--bg` picks its own). yo
-runs `claude --bg` without the variables of the session or tab yo runs in,
-since a supervisor it starts would hand them on to every background
-session. Only Claude has a background mode; `--bg` with another harness is
-refused. The `runner` setting doesn't take `bg`: it's chosen per session.
+`yo --bg NAME 'brief'` (or `--runner=bg`) starts a session in the
+background, on its harness's own background mode: no tab, and it goes on
+when no terminal shows it. The `runner` setting doesn't take `bg`: it's
+chosen per session. `yo sessions` lists it as any other, with
+`(background)` after its state, `needs you` included. Its prompts are
+answered by taking it over (`yo NAME`), which opens a tab (through the
+runner it was last taken over in, else the one new sessions launch on)
+running the harness's TUI on the live session, or brings forward a tab
+that's still taking it over. Closing that tab leaves the session running.
 
-`yo sessions` lists it as any other, with `(background)` after its state,
-`needs you` included (Claude's session file says so at a permission
-prompt). Its prompts are answered by taking it over:
+**Claude** runs it with `claude --bg`: Claude Code's own supervisor runs
+it. It gets everything a session in a tab gets (the worktree, the codename,
+the settings layer and yo's hooks, its name), and the ledger records
+Claude's job id beside its session id, which yo learns once it's running
+(`--bg` picks its own). yo runs `claude --bg` without the variables of the
+session or tab yo runs in, since a supervisor it starts would hand them on
+to every background session.
 
-- **`yo NAME`** takes it over: a tab (through the runner it was last taken
-  over in, else the one new sessions launch on) running `claude attach
-  JOB`, Claude's TUI on the live session. If a tab is still taking it over,
-  that tab is brought forward instead. Closing or detaching the tab leaves
-  the session running. A stopped one is taken over the same way, which
-  starts it again.
+- **`yo NAME`** takes it over with `claude attach JOB`. A stopped one is
+  taken over the same way, which starts it again.
 - **`yo NAME 'text'`** takes it over, then types the text into it, once
   the takeover is running and has had a moment to draw (up to about 30
   seconds for a stopped one to start). If yo can't tell the new tab is
@@ -454,6 +453,43 @@ prompt). Its prompts are answered by taking it over:
 Claude's docs say an idle background session nobody has taken over is
 stopped after about an hour; `yo sessions` then says `ready`, and `yo NAME`
 starts it again.
+
+**Codex** runs it as a thread on yo's own Codex app-server: one per machine
+(`codex app-server --listen unix://...`), which yo starts when it's first
+needed and leaves running, with only your login's variables (so not the
+tab's or session's yo was run from). It isn't Codex's shared daemon, and
+`yo sessions` tells the two apart. The thread is told its codename as
+developer instructions, starts in its worktree with its brief as its first
+turn (so `--bg` needs a brief for Codex), and its id is its session id,
+recorded at once. Codex asks nothing in the background: in a repo it
+trusts, the thread can write in its worktree; in one it doesn't, it runs
+read-only, asking before every change, and yo says so when it starts it
+(offering to trust the repo, as for a tab). yo's `PermissionRequest` hook
+runs there too, so a prompt shows as `needs you`, with the notification.
+
+- **`yo NAME`** takes it over with `codex --remote unix://SOCKET resume
+  ID`, starting yo's server first if it isn't running.
+- **`yo NAME 'text'`** sends the text as your next prompt, with no tab: into
+  its running turn, or as a new turn when it's idle. A tab taking it over
+  shows it as yours. A session that needs you gets it too, and still needs
+  you; yo says so. `--no-focus` changes nothing, and `--via=tab` takes it
+  over and types it instead.
+- **`yo resume NAME`** and `resume-all` have nothing to do: a Codex thread
+  starts again when it's taken over or sent a message.
+- **`yo down`** interrupts its running turn, keeping its conversation, then
+  removes its worktree as for any session. Run from inside it, its turn is
+  left to end on its own.
+
+An idle thread nobody's connected to unloads from the server about a
+minute after it goes idle; `yo sessions` then says `ready`, and taking it
+over or sending to it loads it again. yo restarts its server when `codex`
+is upgraded (or the configured command changes), but only once no thread is
+loaded on it. Until then, after an upgrade it uses the old one and says so;
+for another command (another `CODEX_HOME`, say), whose account and config
+aren't the old one's, it refuses, saying why. Its files are in
+`~/.local/state/yo/codex/`, and its socket is checked before every
+connection: Codex makes it a link to a socket in `/tmp/codex-daemon-UID/`,
+and yo refuses one that anyone but you could reach.
 
 ### Reopening in the same tab
 
@@ -634,7 +670,7 @@ What each harness gets:
 | working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook |
 | usage | cost and context, from yo's status line | context, from its rollout; no cost |
 | messages | typed into its tab (with `--no-focus` and from `yo tui`, the tab left where it is), else through the relay (`SendMessage`); a stopped one is resumed with it | the same, typed too, not `codex queue`; resumed with `codex resume ID MESSAGE`; no relay |
-| in the background (`--bg`) | `claude --bg`, taken over with `claude attach`, stopped with `claude stop` (see [background sessions](#background-sessions)) | no, yet |
+| in the background (`--bg`) | `claude --bg`, taken over with `claude attach`, stopped with `claude stop` (see [background sessions](#background-sessions)) | a thread on yo's own app-server, taken over with `codex --remote`, messaged and stopped through the server; needs a brief |
 | status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden |
 | `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in |
 | inside a session | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` |
@@ -656,7 +692,7 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | `YO_*` in the `defaults` table | override that setting for one run |
 | `YO_DRY_LAUNCH=1` | print the tab title, directory and harness command instead of opening a tab (the ledger is still written) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | move yo's config and state |
-| `YO_SESSION_KEY` | set by yo on the harness it launches in a tab: the session's ledger record. Ignored inside a background session, whose environment is Claude's supervisor's |
+| `YO_SESSION_KEY` | set by yo on the harness it launches in a tab: the session's ledger record. Ignored inside a Claude background session, whose environment is Claude's supervisor's; a Codex one's has none (its server starts with your login's variables only) |
 | `YO_BIN` | set by yo's settings layer in a Claude session: the yo its status line hands usage to |
 
 ## Files and locations
@@ -665,8 +701,9 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | --- | --- |
 | config | `~/.config/yo/config.json` |
 | base settings layer, statusline | `~/.config/yo/claude-settings.json`, `~/.config/yo/statusline.sh` |
-| ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, `runner`: `iterm` (when absent) or `tmux`; and `tab`: the tab it was last opened in (iTerm: `<window id>/<tab id>`; tmux: its window, `@3`), recorded at launch and by `yo adopt`; `background`: a [background session](#background-sessions)'s job id; and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
+| ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, `runner`: `iterm` (when absent) or `tmux`; and `tab`: the tab it was last opened in (iTerm: `<window id>/<tab id>`; tmux: its window, `@3`), recorded at launch and by `yo adopt`; `background`: a [background session](#background-sessions)'s id (Claude's job id, Codex's thread id); and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
 | event log | `~/.local/state/yo/events/YYYY-MM-DD.jsonl` ([the event log](#the-event-log)) |
+| yo's Codex app-server | `~/.local/state/yo/codex/` (mode `0700`): `server.sock` (Codex's link to its socket), `server.json` (its pid and command), `server.log` ([background sessions](#background-sessions)) |
 | composed settings, per session label | `~/.local/state/yo/settings/<label>.json` |
 | shared memory | `~/.claude/memories/yo`, or `<memories>/<memory>` |
 | skills | `~/.claude/skills/yo-down`, `yo-adopt`, `yo-title`; for Codex, the same names in `$CODEX_HOME/skills` (`~/.codex/skills`) |

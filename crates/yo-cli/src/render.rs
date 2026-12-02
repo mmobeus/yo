@@ -545,25 +545,28 @@ fn action(a: &Action) -> String {
         Action::StartBackground {
             label,
             dir,
-            argv,
+            call,
             woke,
             ..
         } => format!(
             "{} [{label}] in the background in {}\n      {}",
             if *woke { "start again" } else { "start" },
             dir.display(),
-            argv.line()
+            call.line()
         ),
         Action::StopBackground {
             harness,
-            argv,
+            call,
             detached,
             ..
         } => format!(
             "stop its {harness} background session{}\n      {}",
             if *detached { ", once yo is done" } else { "" },
-            argv.line()
+            call.line()
         ),
+        Action::SendBackground {
+            harness, message, ..
+        } => format!("send to its {harness} background session, in your voice: {message}"),
         Action::TakeOver {
             tab,
             launch,
@@ -723,6 +726,7 @@ impl Report for Progress<'_> {
             Action::Launch(_)
             | Action::StartBackground { .. }
             | Action::StopBackground { .. }
+            | Action::SendBackground { .. }
             | Action::TakeOver { .. }
             | Action::Focus { .. }
             | Action::Relay { .. }

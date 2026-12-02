@@ -74,10 +74,12 @@ pub fn end_session(ctx: &Ctx, id: &str, pid: u32, wait: Duration) -> Ended {
 }
 
 fn is_running(ctx: &Ctx, id: &str, pid: u32) -> bool {
-    // Never a shared server's: signalling it would end every session there.
+    // Never a shared server's, nor a background session's (yo's Codex
+    // server, Claude's supervisor): signalling it would end every session
+    // there. Those are stopped through their harness.
     ctx.live()
         .iter()
-        .any(|l| l.id == id && l.pid == pid && l.shared.is_none())
+        .any(|l| l.id == id && l.pid == pid && l.shared.is_none() && l.background.is_none())
 }
 
 /// How long a session typed a quit into ([`crate::harness::QuitKeys`])
@@ -203,6 +205,20 @@ mod tests {
         let fake = crate::fake::FakeCodex { sys: &sys };
         fake.running(&[("c1", 40, t.path())]);
         fake.daemon(40);
+        let c = Ctx::load(sys.clone(), t.path()).unwrap();
+        assert_eq!(end_session(&c, "c1", 40, Duration::ZERO), Ended::NotRunning);
+        assert!(sys.signals().is_empty());
+    }
+
+    #[test]
+    fn yos_codex_server_is_never_signalled() {
+        // A background session's process is the server every one of them
+        // runs on: stopped through Codex, never signalled.
+        let t = TempDir::new().unwrap();
+        let (_, sys) = ctx(&t);
+        let fake = crate::fake::FakeCodex { sys: &sys };
+        fake.running(&[("c1", 40, t.path())]);
+        fake.yo_server(40);
         let c = Ctx::load(sys.clone(), t.path()).unwrap();
         assert_eq!(end_session(&c, "c1", 40, Duration::ZERO), Ended::NotRunning);
         assert!(sys.signals().is_empty());

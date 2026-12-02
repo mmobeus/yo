@@ -232,8 +232,9 @@ pub struct Up {
     /// Where it runs: iterm, tmux, or bg (in the background).
     #[arg(long, value_name = "R", value_parser = runner_arg)]
     pub runner: Option<RunnerArg>,
-    /// Run it in the background (Claude's `claude --bg`), with no tab:
-    /// `yo NAME` takes it over in one. Short for --runner=bg.
+    /// Run it in the background (Claude's `claude --bg`, a thread on yo's
+    /// Codex app-server), with no tab: `yo NAME` takes it over in one.
+    /// Short for --runner=bg.
     #[arg(long)]
     pub bg: bool,
     /// With a message for a running session: type it into its tab without

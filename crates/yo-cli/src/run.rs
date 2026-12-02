@@ -12,7 +12,8 @@ use yo_core::paths::Paths;
 use yo_core::place::{self, PlaceTo};
 use yo_core::plan::{Note, Plan, Report, execute};
 use yo_core::reach::{
-    ResumeOpts, Typing, Via, ensure_guest, plan_focus, plan_reach, plan_relay_to, where_live,
+    ResumeOpts, Running, Typing, Via, ensure_guest, plan_focus, plan_reach, plan_relay_to,
+    where_live,
 };
 use yo_core::registry::Mode;
 use yo_core::resolve::{Ambiguous, HomeTarget, Resolved, resolve};
@@ -349,7 +350,10 @@ fn up(
                 plan_focus(
                     &ctx,
                     &l.harness,
-                    l.pid,
+                    Running {
+                        pid: l.pid,
+                        id: Some(&l.id),
+                    },
                     where_live(&ctx, &entries, &l, || shown(&ctx, &live)),
                     name,
                     None,
@@ -386,7 +390,10 @@ fn up(
                     plan_focus(
                         &ctx,
                         &l.harness,
-                        l.pid,
+                        Running {
+                            pid: l.pid,
+                            id: Some(&l.id),
+                        },
                         where_live(&ctx, &entries, &l, || shown(&ctx, &live)),
                         &format!("{name}'s home"),
                         None,

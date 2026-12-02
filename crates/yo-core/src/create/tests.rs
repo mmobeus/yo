@@ -1048,6 +1048,44 @@ fn a_codex_worktree_of_an_untrusted_repo_is_only_warned_about() {
 }
 
 #[test]
+fn a_codex_background_session_of_an_untrusted_repo_is_said_to_run_read_only() {
+    // Nothing asks in the background: an untrusted project's thread just
+    // runs read-only, which the question and the warning say.
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.harness = Some("codex".into());
+            r.background = true;
+        })
+        .unwrap();
+    assert!(
+        matches!(asks(&p)[..], [Action::Ask { question, otherwise, .. }]
+        if question.contains("so the background session would run read-only.")
+            && otherwise.contains("so the background session runs read-only")),
+        "{:?}",
+        asks(&p)
+    );
+    let h = t.home.display();
+    fs::write(
+        t.home.join("config.json"),
+        format!(r#"{{"profiles": {{"u": {{"trust": false, "repos": {{"api": {{"path": "{h}/src/api"}}}}}}}}}}"#),
+    )
+    .unwrap();
+    t.sys.push_ids([ID]);
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat2", "do it"]);
+            r.harness = Some("codex".into());
+            r.background = true;
+        })
+        .unwrap();
+    assert!(p.notes.iter().any(|n| matches!(n,
+        Note::Warn(s) if s.starts_with(&format!("Codex hasn't trusted {h}/src/api, so the background session runs read-only")))),
+        "{:?}", p.notes);
+}
+
+#[test]
 fn a_codex_session_gets_yos_status_line_unless_it_has_its_own() {
     let codex = |r: &mut CreateRequest| {
         r.args = args(&["feat"]);
@@ -1119,7 +1157,11 @@ fn start_background(p: &Plan) -> (&Argv, &Key) {
     p.actions
         .iter()
         .find_map(|a| match a {
-            Action::StartBackground { argv, record, .. } => Some((argv, record)),
+            Action::StartBackground {
+                call: BgCall::Command(argv),
+                record,
+                ..
+            } => Some((argv, record)),
             _ => None,
         })
         .unwrap()
@@ -1154,15 +1196,58 @@ fn in_the_background() {
     assert_eq!(e.record.background, None);
     // Where it's taken over.
     assert_eq!(e.record.runner, Some(outside_tmux()));
+}
 
-    // A harness with no background mode.
-    t.sys.push_ids([ID]);
+#[test]
+fn codex_in_the_background_is_a_thread_on_yos_server() {
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.harness = Some("codex".into());
+            r.model = Some("gpt-x".into());
+            r.background = true;
+        })
+        .unwrap();
+    assert!(!p.actions.iter().any(|a| matches!(a, Action::Launch(_))));
+    let Some(Action::StartBackground {
+        call:
+            BgCall::Server(ServerCall::Start {
+                program,
+                dir,
+                instructions,
+                model,
+                brief,
+            }),
+        ..
+    }) = p
+        .actions
+        .iter()
+        .find(|a| matches!(a, Action::StartBackground { .. }))
+    else {
+        panic!("{p:?}");
+    };
+    assert_eq!(program, "codex");
+    assert!(dir.ends_with("feat"), "{}", dir.display());
+    assert!(
+        instructions.starts_with("Your codename for this session is"),
+        "{instructions}"
+    );
+    assert_eq!(model.as_deref(), Some("gpt-x"));
+    // The brief as it is: the codename is in the instructions.
+    assert_eq!(brief, "do it");
+
+    // Without a brief there's nothing to take over: no rollout until a
+    // first turn.
     let m = refused(t.plan(|r| {
         r.args = args(&["feat2"]);
         r.harness = Some("codex".into());
         r.background = true;
     }));
-    assert_eq!(m, "codex has no background mode (--bg runs: claude)");
+    assert!(
+        m.starts_with("a background codex session needs a brief"),
+        "{m}"
+    );
 }
 
 #[test]
@@ -1276,6 +1361,105 @@ fn a_background_start_that_says_no_id_fails() {
         ),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_codex_start_records_its_thread_as_both_ids() {
+    use crate::runner::Recorder;
+    use serde_json::json;
+    let t = T::new("");
+    let ctx = t.ctx();
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.harness = Some("codex".into());
+            r.background = true;
+        })
+        .unwrap();
+    t.git("api", &["fetch", "origin", "main"], "");
+    let wt = t.home.join("src/api-worktrees/feat");
+    t.git(
+        "api",
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat",
+            &wt.to_string_lossy(),
+            "origin/main",
+        ],
+        "",
+    );
+    let _l = crate::harness::codex::server::tests::running(&t.sys, &t.home, "0.172.0");
+    let thread = "01a23451-f5c0-70c3-9fa8-f40b2e9221b4";
+    t.sys
+        .reply("thread/start", json!({"thread": {"id": thread}}));
+    t.sys.reply("turn/start", json!({"turn": {"id": "t1"}}));
+    let runner = Recorder::default();
+    let mut rep = Rec::default();
+    execute(&ctx, &p, &Runners::only(&runner), &mut rep).unwrap();
+    let rec = &record(&p).key;
+    let e = ctx
+        .ledger()
+        .all()
+        .into_iter()
+        .find(|e| &e.key == rec)
+        .unwrap();
+    // Its thread id is its session id: known at once, nothing to learn.
+    assert_eq!(e.record.background.as_deref(), Some(thread));
+    assert_eq!(e.record.session_id.as_deref(), Some(thread));
+    assert_eq!(e.record.harness.as_deref(), Some("codex"));
+    // The thread in its worktree, then its brief.
+    let sent = t.sys.sent();
+    let start = sent.iter().find(|m| m["method"] == "thread/start").unwrap();
+    assert_eq!(start["params"]["cwd"], wt.to_string_lossy().as_ref());
+    assert_eq!(t.sys.sent_methods().last().unwrap(), "turn/start");
+    // No tab.
+    assert!(runner.calls().is_empty(), "{:?}", runner.calls());
+}
+
+#[test]
+fn a_codex_start_the_server_refuses_fails_and_records_no_ids() {
+    use crate::runner::Recorder;
+    let t = T::new("");
+    let ctx = t.ctx();
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.harness = Some("codex".into());
+            r.background = true;
+        })
+        .unwrap();
+    t.git("api", &["fetch", "origin", "main"], "");
+    let wt = t.home.join("src/api-worktrees/feat");
+    t.git(
+        "api",
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat",
+            &wt.to_string_lossy(),
+            "origin/main",
+        ],
+        "",
+    );
+    let _l = crate::harness::codex::server::tests::running(&t.sys, &t.home, "0.172.0");
+    t.sys.reply_error("thread/start", "no model");
+    let mut rep = Rec::default();
+    match execute(&ctx, &p, &Runners::only(Recorder::default()), &mut rep) {
+        Err(Error::Failed(m)) => assert_eq!(m, "yo's Codex server: thread/start: no model"),
+        other => panic!("{other:?}"),
+    }
+    let key = &record(&p).key;
+    let e = ctx
+        .ledger()
+        .all()
+        .into_iter()
+        .find(|e| &e.key == key)
+        .unwrap();
+    assert_eq!(e.record.background, None);
+    assert_eq!(e.record.session_id, None);
 }
 
 /// With dry runners (`YO_DRY_LAUNCH`), it only says what it would run.

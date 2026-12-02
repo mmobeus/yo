@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::github::{self, GhKind, GhRef};
-use crate::harness::{Harness, IdPolicy, PrepareAsk, SessionSpec};
+use crate::harness::{BgCall, Harness, IdPolicy, PrepareAsk, ServerCall, SessionSpec};
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, BranchSpec, Note, Plan};
 use crate::registry::{Mode, Repo};
@@ -380,6 +380,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
             mode,
             trusted_clone,
             command: &command,
+            background: req.background,
         },
     )?;
     plan.notes.extend(prepared.notes);
@@ -452,11 +453,20 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
         // No YO_SESSION_KEY: the session runs in its harness's background
         // server's environment, not this one, and its hooks find its record
         // by its directory.
+        let call = b.start(&spec);
+        if let BgCall::Server(ServerCall::Start { brief, .. }) = &call
+            && brief.trim().is_empty()
+        {
+            return Err(Error::Refused(format!(
+                "a background {} session needs a brief: it's a session only once it has had a first turn (yo --bg NAME 'brief')",
+                harness.name()
+            )));
+        }
         plan.actions.push(Action::StartBackground {
             harness: harness.name().to_string(),
             label: name,
             dir: wt,
-            argv: b.start(&spec),
+            call,
             record: key,
             woke: false,
         });

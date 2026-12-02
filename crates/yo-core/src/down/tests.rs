@@ -966,7 +966,7 @@ fn running_bg(t: &T) -> crate::runner::Recorder {
 
 fn stop(plan: &Plan) -> Option<(String, bool)> {
     plan.actions.iter().find_map(|a| match a {
-        Action::StopBackground { argv, detached, .. } => Some((argv.line(), *detached)),
+        Action::StopBackground { call, detached, .. } => Some((call.line(), *detached)),
         _ => None,
     })
 }
@@ -1042,4 +1042,42 @@ fn from_a_shell_a_background_session_is_stopped_then_the_tab_closed() {
             .iter()
             .any(|a| matches!(a, Action::EndSession { .. }))
     );
+}
+
+#[test]
+fn a_codex_background_session_stopped_from_inside_is_left_to_end_its_turn() {
+    // yo runs as one of its turn's commands: the plan says (and does) what
+    // happens, not an interrupt that would cut yo short.
+    let t = TempDir::new().unwrap();
+    let sys = Arc::new(FakeSys::new(t.path()));
+    let ctx = Ctx::load(sys, t.path()).unwrap();
+    let l = LiveSession {
+        harness: "codex".into(),
+        id: "01a23451-f5c0-70c3-9fa8-f40b2e9221b4".into(),
+        pid: 70,
+        cwd: t.path().to_path_buf(),
+        name: None,
+        updated_at: 0,
+        status: None,
+        status_since: None,
+        shared: None,
+        background: Some("01a23451-f5c0-70c3-9fa8-f40b2e9221b4".into()),
+        context_pct: None,
+        focus: crate::harness::LiveFocus::default(),
+    };
+    for (inside, how) in [
+        (true, "once its turn ends"),
+        (false, "its turn interrupted"),
+    ] {
+        let Some(Action::StopBackground { call, detached, .. }) =
+            stop_background(&ctx, None, &l, "feat", inside)
+        else {
+            panic!()
+        };
+        assert_eq!(detached, inside);
+        assert!(
+            matches!(&call, BgCall::Server(ServerCall::Stop { ending, .. }) if *ending == inside)
+        );
+        assert_eq!(call.how(), how);
+    }
 }

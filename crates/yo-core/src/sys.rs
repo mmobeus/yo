@@ -1,5 +1,6 @@
 //! `Sys`: the one place yo-core reaches outside itself (the clock, ids,
-//! randomness, the environment, the process table, running commands).
+//! randomness, the environment, the process table, running commands, and
+//! connecting to a server's socket).
 //! The real implementation lives here; tests use [`crate::fake`] (built for
 //! yo-core's own tests, and for other crates' tests with the `fake`
 //! feature). The fake lives outside this module, so it doesn't share the
@@ -13,7 +14,7 @@
 
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -52,6 +53,22 @@ pub trait Sys: Send + Sync {
     fn read_answer(&self) -> Option<String> {
         None
     }
+    /// A connection to the WebSocket server listening on Unix socket
+    /// `path` (Codex's app-server). Refused unless a `Sys` says otherwise.
+    fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
+        Err(io::Error::new(
+            io::ErrorKind::ConnectionRefused,
+            format!("nothing listens on {}", path.display()),
+        ))
+    }
+}
+
+/// A connection [`Sys::connect`] made: text messages each way.
+pub trait Socket: Send {
+    fn send(&mut self, text: &str) -> io::Result<()>;
+    /// The next message, waiting at most `wait`. `Ok(None)`: none came in
+    /// time. The server closing the connection is an error.
+    fn recv(&mut self, wait: Duration) -> io::Result<Option<String>>;
 }
 
 impl dyn Sys + '_ {
@@ -272,6 +289,14 @@ impl Sys for RealSys {
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
     }
 
+    fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
+        let stream = std::os::unix::net::UnixStream::connect(path)?;
+        stream.set_write_timeout(Some(SOCKET_WAIT))?;
+        stream.set_read_timeout(Some(SOCKET_WAIT))?;
+        let key = random_bytes();
+        Ok(Box::new(RealSocket(crate::ws::Conn::open(stream, key)?)))
+    }
+
     fn read_answer(&self) -> Option<String> {
         use std::io::BufRead;
         let mut ans = String::new();
@@ -279,6 +304,31 @@ impl Sys for RealSys {
             Ok(n) if n > 0 => Some(ans),
             _ => None,
         }
+    }
+}
+
+/// How long a socket's handshake, or a write, may take.
+const SOCKET_WAIT: Duration = Duration::from_secs(10);
+
+/// [`Sys::connect`]'s connection: WebSocket over a Unix socket, each frame
+/// masked with fresh random bytes, as a client's must be.
+struct RealSocket(crate::ws::Conn<std::os::unix::net::UnixStream>);
+
+fn mask() -> [u8; 4] {
+    let b = random_bytes();
+    [b[0], b[1], b[2], b[3]]
+}
+
+impl Socket for RealSocket {
+    fn send(&mut self, text: &str) -> io::Result<()> {
+        self.0.send(text, mask())
+    }
+
+    fn recv(&mut self, wait: Duration) -> io::Result<Option<String>> {
+        // A zero timeout is "block forever" to the socket.
+        let wait = wait.max(Duration::from_millis(1));
+        self.0.stream().set_read_timeout(Some(wait))?;
+        self.0.recv(mask())
     }
 }
 

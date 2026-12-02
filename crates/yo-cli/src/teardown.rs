@@ -72,8 +72,11 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
     // A background session, stopped through its harness rather than ended.
     let stopping = plan.actions.iter().find_map(|a| match a {
         Action::StopBackground {
-            harness, detached, ..
-        } => Some((harness.clone(), *detached)),
+            harness,
+            call,
+            detached,
+            ..
+        } => Some((harness.clone(), call.how(), *detached)),
         _ => None,
     });
     let takeover = plan.actions.iter().find_map(|a| match a {
@@ -81,8 +84,8 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
         _ => None,
     });
     let tab = match (&stopping, &ending, in_tab) {
-        (Some((h, detached)), _, _) => format!(
-            "  stop its {h} background session (claude stop){}{}{}.",
+        (Some((h, how, detached)), _, _) => format!(
+            "  stop its {h} background session ({how}){}{}{}.",
             if *detached { ", once yo is done" } else { "" },
             takeover
                 .map(|t| format!(", and close the tab taking it over ({t})"))

@@ -34,7 +34,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::harness::{LiveSession, LiveStatus};
+use crate::harness::{BgCall, LiveSession, LiveStatus, ServerCall};
 use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Mode;
@@ -558,10 +558,16 @@ fn stop_background(
     let picked = rec
         .and_then(|r| r.profile.as_deref())
         .filter(|p| ctx.registry.profile(p).is_some());
+    let mut call = b.stop(&h.command(&ctx.registry, repo, picked), bg);
+    // From inside it, yo is one of its turn's commands: a server's stop
+    // leaves the turn to end, rather than cut yo short.
+    if let BgCall::Server(ServerCall::Stop { ending, .. }) = &mut call {
+        *ending = detached;
+    }
     Some(Action::StopBackground {
         harness: l.harness.clone(),
         label: label.to_string(),
-        argv: b.stop(&h.command(&ctx.registry, repo, picked), bg),
+        call,
         detached,
     })
 }
