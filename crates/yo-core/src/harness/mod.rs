@@ -165,26 +165,149 @@ pub trait Relay: Send + Sync {
 }
 
 /// A harness's own background mode ([`Harness::background`]): see
-/// "Background sessions" in the design. Each command is the harness's
-/// command as configured (`command`, shell words); one that addresses a
-/// session takes its background id (`bg`, Claude's job id), as
-/// [`Background::started`] read it.
+/// "Background sessions" in the design. Each takes the harness's command
+/// as configured (`command`, shell words); one that addresses a session
+/// takes its background id (`bg`: Claude's job id, Codex's thread id).
 pub trait Background: Send + Sync {
-    /// The command that starts `s` in the background and returns at once,
-    /// printing its background id.
-    fn start(&self, s: &SessionSpec) -> Argv;
-    /// The background id in what [`Background::start`] printed.
-    fn started(&self, out: &str) -> Option<String>;
-    /// The command that starts stopped session `id` (its session id)
-    /// again in the background, as it was.
-    fn wake(&self, command: &str, id: &str) -> Argv;
+    /// What starts `s` in the background, returning at once with its
+    /// background id.
+    fn start(&self, s: &SessionSpec) -> BgCall;
+    /// For a start that's a [`BgCall::Command`]: the background id in what
+    /// it printed.
+    fn started(&self, _out: &str) -> Option<String> {
+        None
+    }
+    /// What starts stopped session `id` (its session id) again in the
+    /// background, as it was. `None`: nothing needs to, since it starts
+    /// again when it's taken over or sent a message (Codex's).
+    fn wake(&self, command: &str, id: &str) -> Option<BgCall>;
     /// The command a tab runs to take over session `bg`: its TUI, on the
     /// live session.
-    fn take_over(&self, command: &str, bg: &str) -> Argv;
-    /// The command that stops session `bg`, keeping its conversation.
-    fn stop(&self, command: &str, bg: &str) -> Argv;
+    fn take_over(&self, sys: &dyn Sys, command: &str, bg: &str) -> Argv;
+    /// What stops session `bg`, keeping its conversation.
+    fn stop(&self, command: &str, bg: &str) -> BgCall;
     /// Whether a process running command line `line` is taking over `bg`.
     fn taking_over(&self, line: &str, bg: &str) -> bool;
+    /// Makes a [`BgCall::Server`] call: for a start, the background id.
+    fn call(
+        &self,
+        _ctx: &Ctx,
+        _call: &ServerCall,
+        _notes: &mut Vec<String>,
+    ) -> Result<Option<String>> {
+        Err(crate::Error::Refused(
+            "this harness's background mode has no server".to_string(),
+        ))
+    }
+    /// Whether its harness ends a session of its own accord when it's idle
+    /// with no one attached (Codex's server unloads the thread, and its
+    /// `SessionEnd` hook fires): an end its hook reports is then no one's
+    /// choice, and the session stays resumable.
+    fn unloads_idle(&self) -> bool {
+        false
+    }
+    /// Gets what a takeover joins ready, before a tab opens running
+    /// [`Background::take_over`]'s command (`program`): Codex's server,
+    /// started if it isn't running. Nothing, by default.
+    fn ready(&self, _ctx: &Ctx, _program: &str, _notes: &mut Vec<String>) -> Result<()> {
+        Ok(())
+    }
+    /// Whether it takes a message in the person's voice with no tab
+    /// ([`Background::send`]). Without (Claude's), a message is typed into
+    /// the tab taking it over.
+    fn sends(&self) -> bool {
+        false
+    }
+    /// Sends `text` to session `bg` as the person's next prompt, with no
+    /// tab, starting it again if it had stopped: how it went, as it follows
+    /// "sent to NAME " (Codex: "as a new turn").
+    fn send(
+        &self,
+        _ctx: &Ctx,
+        _command: &str,
+        _bg: &str,
+        _text: &str,
+        _notes: &mut Vec<String>,
+    ) -> Result<String> {
+        Err(crate::Error::Refused(
+            "this harness's background sessions take messages only in their TUI".to_string(),
+        ))
+    }
+}
+
+/// What a background mode does to start, wake or stop a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BgCall {
+    /// A command yo runs with `sh`, in the session's directory (Claude's).
+    /// A start's prints the background id ([`Background::started`]).
+    Command(Argv),
+    /// A call to the harness's server ([`Background::call`]).
+    Server(ServerCall),
+}
+
+impl BgCall {
+    /// What a plan says it does.
+    pub fn line(&self) -> String {
+        match self {
+            BgCall::Command(a) => a.line(),
+            BgCall::Server(c) => c.line(),
+        }
+    }
+}
+
+/// A call to the server a harness runs its background sessions on (Codex's
+/// app-server, yo's own). `program`: the harness's command, flags left out,
+/// which the server runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerCall {
+    /// A new session in `dir`, told `instructions` (its codename), on
+    /// `model`, with `brief` as its first prompt.
+    Start {
+        program: String,
+        dir: PathBuf,
+        instructions: String,
+        model: Option<String>,
+        brief: String,
+    },
+    /// Session `id`'s running turn interrupted. `ending`: yo runs inside
+    /// it, as one of its turn's commands, which the interrupt would cut
+    /// short; its turn is left to end on its own.
+    Stop {
+        program: String,
+        id: String,
+        ending: bool,
+    },
+}
+
+impl ServerCall {
+    pub fn line(&self) -> String {
+        match self {
+            ServerCall::Start {
+                program,
+                dir,
+                model,
+                ..
+            } => format!(
+                "{program} app-server (yo's): a new thread in {}{}, with its brief as the first turn",
+                dir.display(),
+                model
+                    .as_ref()
+                    .map(|m| format!(" on {m}"))
+                    .unwrap_or_default()
+            ),
+            ServerCall::Stop {
+                program,
+                id,
+                ending,
+            } => {
+                if *ending {
+                    format!("{program} app-server (yo's): thread {id} left to end its turn")
+                } else {
+                    format!("{program} app-server (yo's): thread {id}'s turn interrupted")
+                }
+            }
+        }
+    }
 }
 
 /// A harness's hooks file, and yo's hooks in it (one command, for each
@@ -341,6 +464,9 @@ pub struct PrepareAsk<'a> {
     pub trusted_clone: Option<&'a Path>,
     /// The harness's command, as configured (with `harnesses.<name>.args`).
     pub command: &'a str,
+    /// It starts in the background ([`Harness::background`]), with no tab
+    /// to ask the person anything in.
+    pub background: bool,
 }
 
 /// A harness's setup: steps to run, what to say, and a settings layer and
@@ -531,6 +657,22 @@ pub fn can_ask(sys: &dyn Sys) -> bool {
 /// Every harness yo has.
 pub fn all() -> Vec<Box<dyn Harness>> {
     vec![Box::new(claude::Claude), Box::new(codex::Codex)]
+}
+
+/// A configured command's program, with any variables it sets before it
+/// (`CODEX_HOME=... codex`), and none of its flags.
+pub fn program_words(command: &str) -> String {
+    let mut words: Vec<&str> = Vec::new();
+    for w in command.split_whitespace() {
+        let assigns = w.split_once('=').is_some_and(|(k, _)| {
+            !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        words.push(w);
+        if !assigns {
+            break;
+        }
+    }
+    words.join(" ")
 }
 
 /// What refuses a background session for a harness with no background

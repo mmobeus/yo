@@ -19,7 +19,8 @@
 //!   the supervisor.
 
 use super::Claude;
-use crate::harness::{Argv, Background, Harness, SessionSpec, valid_background_id};
+use crate::harness::{Argv, Background, BgCall, Harness, SessionSpec, valid_background_id};
+use crate::sys::Sys;
 
 /// Variables that tie a process to the session or tab yo runs in. A
 /// supervisor started with them would hand them to every background
@@ -44,17 +45,7 @@ pub struct ClaudeBackground;
 /// `stop` and a resume that keeps its id take no others. Run without
 /// [`UNSET`].
 fn program(command: &str) -> String {
-    let mut words: Vec<&str> = Vec::new();
-    for w in command.split_whitespace() {
-        let assigns = w.split_once('=').is_some_and(|(k, _)| {
-            !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        });
-        words.push(w);
-        if !assigns {
-            break;
-        }
-    }
-    clean(&words.join(" "))
+    clean(&crate::harness::program_words(command))
 }
 
 /// `command`, run without [`UNSET`].
@@ -72,13 +63,13 @@ fn clean(command: &str) -> String {
 impl Background for ClaudeBackground {
     /// The TUI's command with `--bg` first, and no `--session-id`, which
     /// `--bg` ignores.
-    fn start(&self, s: &SessionSpec) -> Argv {
+    fn start(&self, s: &SessionSpec) -> BgCall {
         let mut s = s.clone();
         s.id = None;
         let mut argv = Claude.tui_command(&s);
         argv.command = clean(&argv.command);
         argv.args.insert(0, "--bg".into());
-        argv
+        BgCall::Command(argv)
     }
 
     fn started(&self, out: &str) -> Option<String> {
@@ -89,15 +80,15 @@ impl Background for ClaudeBackground {
         })
     }
 
-    fn wake(&self, command: &str, id: &str) -> Argv {
-        Argv {
+    fn wake(&self, command: &str, id: &str) -> Option<BgCall> {
+        Some(BgCall::Command(Argv {
             env: Vec::new(),
             command: program(command),
             args: vec!["--bg".into(), "--resume".into(), id.into()],
-        }
+        }))
     }
 
-    fn take_over(&self, command: &str, bg: &str) -> Argv {
+    fn take_over(&self, _sys: &dyn Sys, command: &str, bg: &str) -> Argv {
         Argv {
             env: Vec::new(),
             command: program(command),
@@ -105,12 +96,12 @@ impl Background for ClaudeBackground {
         }
     }
 
-    fn stop(&self, command: &str, bg: &str) -> Argv {
-        Argv {
+    fn stop(&self, command: &str, bg: &str) -> BgCall {
+        BgCall::Command(Argv {
             env: Vec::new(),
             command: program(command),
             args: vec!["stop".into(), bg.into()],
-        }
+        })
     }
 
     fn taking_over(&self, line: &str, bg: &str) -> bool {
@@ -173,11 +164,12 @@ mod tests {
         // start a copy.
         let cmd = "CLAUDE_CONFIG_DIR=/c claude --permission-mode auto";
         assert_eq!(
-            b.wake(cmd, "s-1").line(),
+            b.wake(cmd, "s-1").unwrap().line(),
             format!("{ENV} CLAUDE_CONFIG_DIR=/c claude --bg --resume s-1")
         );
         assert_eq!(
-            b.take_over(cmd, "8c7538c7").line(),
+            b.take_over(&crate::fake::FakeSys::new("/h"), cmd, "8c7538c7")
+                .line(),
             format!("{ENV} CLAUDE_CONFIG_DIR=/c claude attach 8c7538c7")
         );
         assert_eq!(

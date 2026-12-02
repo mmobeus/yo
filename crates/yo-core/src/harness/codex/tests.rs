@@ -500,3 +500,38 @@ fn a_tui_is_not_shared_whatever_its_command_line_says() {
     sys.set_command(10, "codex --no-daemon look at the app-server");
     assert_eq!(Codex.live(&sys)[0].shared, None);
 }
+
+#[test]
+fn a_thread_on_yos_server_is_a_background_session_not_a_shared_one() {
+    let t = TempDir::new().unwrap();
+    let sys = FakeSys::new(t.path());
+    let fake = FakeCodex { sys: &sys };
+    fake.running(&[
+        ("aaa", 10, Path::new("/w/server-started-here")),
+        ("bbb", 20, Path::new("/w/daemon-started-here")),
+    ]);
+    fake.yo_server(10);
+    fake.daemon(20);
+    fake.rollout(
+        "2026/11/26",
+        "aaa",
+        Path::new("/w/r"),
+        "2026-11-27T03:53:30.908Z",
+        "vscode",
+        "Plucky Gary",
+    );
+    let live = Codex.live(&sys);
+    let (ours, shared) = (&live[0], &live[1]);
+    assert_eq!(ours.background.as_deref(), Some("aaa"));
+    assert_eq!(ours.shared, None);
+    // Where its rollout says, not where the server was started.
+    assert_eq!(ours.cwd, PathBuf::from("/w/r"));
+    assert_eq!(shared.background, None);
+    assert!(shared.shared.is_some());
+
+    // Once yo's server has gone, a process with its pid isn't it.
+    sys.set_command(10, "codex app-server --listen unix:// --managed-daemon");
+    let live = Codex.live(&sys);
+    assert_eq!(live[0].background, None);
+    assert!(live[0].shared.is_some());
+}

@@ -966,7 +966,7 @@ fn running_bg(t: &T) -> crate::runner::Recorder {
 
 fn stop(plan: &Plan) -> Option<(String, bool)> {
     plan.actions.iter().find_map(|a| match a {
-        Action::StopBackground { argv, detached, .. } => Some((argv.line(), *detached)),
+        Action::StopBackground { call, detached, .. } => Some((call.line(), *detached)),
         _ => None,
     })
 }

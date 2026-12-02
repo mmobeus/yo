@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::end::{Ended, QUIT_WAIT, end_session, exits_within};
-use crate::harness::{Argv, Prep, QuitKeys};
+use crate::harness::{BgCall, Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
 use crate::runner::{Focused, LaunchSpec, Launched, OwnPane, RunnerKind, Runners, Typed, tty_of};
 use crate::sys::CommandSpec;
@@ -175,8 +175,8 @@ pub enum Action {
         relay: Option<RelayTo>,
     },
     /// Starts a session in the background through its harness
-    /// ([`crate::harness::Harness::background`]): runs `argv` in `dir`,
-    /// which prints the session's background id, then records that id in
+    /// ([`crate::harness::Harness::background`]) with `call` (run in `dir`),
+    /// which gives the session's background id, then records that id in
     /// `record`, with its session id once the harness has it. `woke`: a
     /// stopped one started again, as it was.
     StartBackground {
@@ -184,18 +184,29 @@ pub enum Action {
         /// yo's name for it, for the progress.
         label: String,
         dir: PathBuf,
-        argv: Argv,
+        call: BgCall,
         record: Key,
         woke: bool,
     },
-    /// Stops `harness`'s background session (`argv` stops it), keeping
+    /// Stops `harness`'s background session (`call` stops it), keeping
     /// its conversation. `detached`: yo runs inside it, so the stop is
-    /// left to run once yo has finished.
+    /// left to happen once yo has finished.
     StopBackground {
         harness: String,
         label: String,
-        argv: Argv,
+        call: BgCall,
         detached: bool,
+    },
+    /// `message` sent to `harness`'s background session `bg` as the
+    /// person's next prompt, with no tab
+    /// ([`crate::harness::Background::send`]); `command`: its harness's
+    /// command, as configured for it.
+    SendBackground {
+        harness: String,
+        label: String,
+        bg: String,
+        command: String,
+        message: String,
     },
     /// Takes over `harness`'s background session `bg`: brings forward the
     /// tab it was taken over in (`launch.record`'s, if a tab there is
@@ -688,7 +699,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 harness,
                 label,
                 dir,
-                argv,
+                call,
                 record,
                 woke,
             } => crate::background::start(
@@ -698,7 +709,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     harness,
                     label,
                     dir,
-                    argv,
+                    call,
                     record,
                     woke: *woke,
                 },
@@ -707,9 +718,27 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
             Action::StopBackground {
                 harness,
                 label,
-                argv,
+                call,
                 detached,
-            } => crate::background::stop(ctx, runners, harness, label, argv, *detached, out)?,
+            } => crate::background::stop(ctx, runners, harness, label, call, *detached, out)?,
+            Action::SendBackground {
+                harness,
+                label,
+                bg,
+                command,
+                message,
+            } => crate::background::send(
+                ctx,
+                runners,
+                &crate::background::Send {
+                    harness,
+                    label,
+                    bg,
+                    command,
+                    message,
+                },
+                out,
+            )?,
             Action::TakeOver {
                 harness,
                 bg,

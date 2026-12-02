@@ -1119,7 +1119,11 @@ fn start_background(p: &Plan) -> (&Argv, &Key) {
     p.actions
         .iter()
         .find_map(|a| match a {
-            Action::StartBackground { argv, record, .. } => Some((argv, record)),
+            Action::StartBackground {
+                call: BgCall::Command(argv),
+                record,
+                ..
+            } => Some((argv, record)),
             _ => None,
         })
         .unwrap()
@@ -1154,15 +1158,58 @@ fn in_the_background() {
     assert_eq!(e.record.background, None);
     // Where it's taken over.
     assert_eq!(e.record.runner, Some(outside_tmux()));
+}
 
-    // A harness with no background mode.
-    t.sys.push_ids([ID]);
+#[test]
+fn codex_in_the_background_is_a_thread_on_yos_server() {
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.harness = Some("codex".into());
+            r.model = Some("gpt-x".into());
+            r.background = true;
+        })
+        .unwrap();
+    assert!(!p.actions.iter().any(|a| matches!(a, Action::Launch(_))));
+    let Some(Action::StartBackground {
+        call:
+            BgCall::Server(ServerCall::Start {
+                program,
+                dir,
+                instructions,
+                model,
+                brief,
+            }),
+        ..
+    }) = p
+        .actions
+        .iter()
+        .find(|a| matches!(a, Action::StartBackground { .. }))
+    else {
+        panic!("{p:?}");
+    };
+    assert_eq!(program, "codex");
+    assert!(dir.ends_with("feat"), "{}", dir.display());
+    assert!(
+        instructions.starts_with("Your codename for this session is"),
+        "{instructions}"
+    );
+    assert_eq!(model.as_deref(), Some("gpt-x"));
+    // The brief as it is: the codename is in the instructions.
+    assert_eq!(brief, "do it");
+
+    // Without a brief there's nothing to take over: no rollout until a
+    // first turn.
     let m = refused(t.plan(|r| {
         r.args = args(&["feat2"]);
         r.harness = Some("codex".into());
         r.background = true;
     }));
-    assert_eq!(m, "codex has no background mode (--bg runs: claude)");
+    assert!(
+        m.starts_with("a background codex session needs a brief"),
+        "{m}"
+    );
 }
 
 #[test]

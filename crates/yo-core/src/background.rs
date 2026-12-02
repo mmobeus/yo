@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::harness::{Argv, Background, LiveSession};
+use crate::harness::{Argv, Background, BgCall, LiveSession, ServerCall};
 use crate::ledger::Key;
 use crate::plan::{Note, Report};
 use crate::runner::{Focused, LaunchSpec, Launched, Runner, Runners, Tabs, Typed};
@@ -73,7 +73,7 @@ pub struct Start<'a> {
     pub harness: &'a str,
     pub label: &'a str,
     pub dir: &'a Path,
-    pub argv: &'a Argv,
+    pub call: &'a BgCall,
     pub record: &'a Key,
     pub woke: bool,
 }
@@ -83,37 +83,37 @@ pub struct Start<'a> {
 /// id. With dry runners (`YO_DRY_LAUNCH`), only says what it would run.
 pub fn start(ctx: &Ctx, runners: &Runners<'_>, s: &Start<'_>, out: &mut dyn Report) -> Result<()> {
     let b = background_of(ctx, s.harness)?;
-    let line = s.argv.line();
     if !runners.ends_sessions() {
         out.note(&Note::Info(format!(
             "dry start in the background: [{}] in {}",
             s.label,
             s.dir.display()
         )));
-        out.note(&Note::Detail(line));
+        out.note(&Note::Detail(s.call.line()));
         return Ok(());
     }
-    let o =
-        ctx.sys.cmd().run(&sh(s.argv, s.dir)).map_err(|e| {
-            Error::Failed(format!("couldn't start {} in the background: {e}", s.label))
-        })?;
-    let said = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    );
-    let Some(bg) = b.started(&said) else {
-        let why = [first_line(&o.stderr), first_line(&o.stdout)]
-            .into_iter()
-            .find(|l| !l.is_empty())
-            .map(|l| format!(": {l}"))
-            .unwrap_or_default();
-        return Err(Error::Failed(format!(
-            "{} didn't start {} in the background{why}",
-            s.harness, s.label
-        )));
+    let (bg, id) = match s.call {
+        BgCall::Command(argv) => {
+            let bg = run_start(ctx, b, s, argv)?;
+            let id = wait_for(ctx, ID_WAIT, || live_bg(ctx, s.harness, &bg).map(|l| l.id));
+            (bg, id)
+        }
+        BgCall::Server(call) => {
+            let mut notes = Vec::new();
+            let got = b.call(ctx, call, &mut notes);
+            for n in notes {
+                out.note(&Note::Warn(n));
+            }
+            let bg = got?.ok_or_else(|| {
+                Error::Failed(format!(
+                    "{} didn't start {} in the background",
+                    s.harness, s.label
+                ))
+            })?;
+            // Its background id is its session id.
+            (bg.clone(), Some(bg))
+        }
     };
-    let id = wait_for(ctx, ID_WAIT, || live_bg(ctx, s.harness, &bg).map(|l| l.id));
     if let Err(e) = ctx.ledger().set_background(s.record, &bg, id.as_deref()) {
         out.note(&Note::Warn(format!(
             "couldn't record its background id {bg} ({e}); yo won't be able to take it over"
@@ -128,18 +128,47 @@ pub fn start(ctx: &Ctx, runners: &Runners<'_>, s: &Start<'_>, out: &mut dyn Repo
     Ok(())
 }
 
+/// Runs a start that's a command, and reads its background id from what
+/// it printed.
+fn run_start(ctx: &Ctx, b: &dyn Background, s: &Start<'_>, argv: &Argv) -> Result<String> {
+    let o =
+        ctx.sys.cmd().run(&sh(argv, s.dir)).map_err(|e| {
+            Error::Failed(format!("couldn't start {} in the background: {e}", s.label))
+        })?;
+    let said = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    b.started(&said).ok_or_else(|| {
+        let why = [first_line(&o.stderr), first_line(&o.stdout)]
+            .into_iter()
+            .find(|l| !l.is_empty())
+            .map(|l| format!(": {l}"))
+            .unwrap_or_default();
+        Error::Failed(format!(
+            "{} didn't start {} in the background{why}",
+            s.harness, s.label
+        ))
+    })
+}
+
 /// Stops a background session, keeping its conversation. `detached`: yo
-/// runs inside it, which the stop ends, so it's left to run a moment
-/// after yo is done.
+/// runs inside it, which the stop ends, so it's left to happen once yo is
+/// done.
 pub fn stop(
     ctx: &Ctx,
     runners: &Runners<'_>,
     harness: &str,
     label: &str,
-    argv: &Argv,
+    call: &BgCall,
     detached: bool,
     out: &mut dyn Report,
 ) -> Result<()> {
+    let argv = match call {
+        BgCall::Command(argv) => argv,
+        BgCall::Server(c) => return stop_on_server(ctx, runners, harness, label, c, detached, out),
+    };
     let line = argv.line();
     if !runners.ends_sessions() {
         out.note(&Note::Info(format!("dry stop: {line}")));
@@ -176,6 +205,96 @@ pub fn stop(
             "couldn't stop {label}'s {harness} background session ({e}); stop it with: {line}"
         ))),
     }
+    Ok(())
+}
+
+/// [`stop`] for a session on its harness's server: its turn interrupted,
+/// unless yo runs inside that turn (`detached`), which then ends on its
+/// own. Either way the server lets it go once it's idle.
+fn stop_on_server(
+    ctx: &Ctx,
+    runners: &Runners<'_>,
+    harness: &str,
+    label: &str,
+    call: &ServerCall,
+    detached: bool,
+    out: &mut dyn Report,
+) -> Result<()> {
+    let call = match (call, detached) {
+        (ServerCall::Stop { program, id, .. }, true) => ServerCall::Stop {
+            program: program.clone(),
+            id: id.clone(),
+            ending: true,
+        },
+        (c, _) => c.clone(),
+    };
+    if !runners.ends_sessions() {
+        out.note(&Note::Info(format!("dry stop: {}", call.line())));
+        return Ok(());
+    }
+    if detached {
+        out.note(&Note::Info(format!(
+            "{label}'s {harness} background session stops once this turn of its ends"
+        )));
+        return Ok(());
+    }
+    let b = background_of(ctx, harness)?;
+    let mut notes = Vec::new();
+    let got = b.call(ctx, &call, &mut notes);
+    for n in notes {
+        out.note(&Note::Warn(n));
+    }
+    match got {
+        Ok(_) => out.note(&Note::Info(format!(
+            "stopped {label}'s {harness} background session"
+        ))),
+        Err(e) => out.note(&Note::Warn(format!(
+            "couldn't stop {label}'s {harness} background session: {e}"
+        ))),
+    }
+    Ok(())
+}
+
+/// [`crate::plan::Action::SendBackground`].
+pub struct Send<'a> {
+    pub harness: &'a str,
+    pub label: &'a str,
+    pub bg: &'a str,
+    pub command: &'a str,
+    pub message: &'a str,
+}
+
+/// Sends a message to a background session in the person's voice; with
+/// dry runners, only says what it would send.
+pub fn send(ctx: &Ctx, runners: &Runners<'_>, s: &Send<'_>, out: &mut dyn Report) -> Result<()> {
+    let Send {
+        harness,
+        label,
+        bg,
+        command,
+        message,
+    } = *s;
+    if !runners.ends_sessions() {
+        out.note(&Note::Info(format!(
+            "dry send to {label} ({harness} {bg}), in your voice: {message}"
+        )));
+        return Ok(());
+    }
+    let b = background_of(ctx, harness)?;
+    let mut notes = Vec::new();
+    let got = b.send(ctx, command, bg, message, &mut notes);
+    for n in notes {
+        out.note(&Note::Warn(n));
+    }
+    let how = got.map_err(|e| match e {
+        Error::Failed(why) => {
+            Error::Failed(format!("your message was not delivered to {label}: {why}"))
+        }
+        e => e,
+    })?;
+    out.note(&Note::Info(format!(
+        "{label} runs in the background: sent your message {how}"
+    )));
     Ok(())
 }
 
@@ -322,6 +441,14 @@ pub fn take_over(
     }
     if t.background {
         return Ok(Took::NoTab);
+    }
+    if runners.ends_sessions() {
+        let mut notes = Vec::new();
+        let got = b.ready(ctx, &t.launch.argv.command, &mut notes);
+        for n in notes {
+            out.note(&Note::Warn(n));
+        }
+        got?;
     }
     let l = runner.launch(sys, t.launch)?;
     let tab = match &l {

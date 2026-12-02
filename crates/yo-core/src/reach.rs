@@ -45,6 +45,14 @@ pub enum Via {
     Relay,
 }
 
+/// A running session `yo NAME` reaches: its process, and its id where it's
+/// known, as one process may hold several (an app-server's threads).
+#[derive(Clone, Copy, Debug)]
+pub struct Running<'a> {
+    pub pid: u32,
+    pub id: Option<&'a str>,
+}
+
 /// What reaching a running session types into it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Typing<'a> {
@@ -67,7 +75,7 @@ pub struct Typing<'a> {
 pub fn plan_focus(
     ctx: &Ctx,
     harness: &str,
-    pid: u32,
+    running: Running<'_>,
     at: Where<'_>,
     label: &str,
     rc: Option<&str>,
@@ -75,12 +83,14 @@ pub fn plan_focus(
 ) -> Result<Plan> {
     let message = typing.message.filter(|m| !m.is_empty());
     let live = ctx.live();
+    let Running { pid, id } = running;
+    let me = |l: &&LiveSession| l.pid == pid && id.is_none_or(|i| l.id == i);
     let takes_relay = ctx.harness(harness).is_ok_and(|h| h.relay().is_some());
     // Its name to the relay: what its harness calls it, which for a session
     // yo started is the name yo gave it.
     let own_name = live
         .iter()
-        .find(|l| l.pid == pid)
+        .find(me)
         .and_then(|l| l.name.clone())
         .filter(|n| !n.is_empty() && takes_relay);
     // A name another live session of its harness has too could reach
@@ -106,7 +116,7 @@ pub fn plan_focus(
         })
     };
     let relay_to = relay_name.clone().map(|name| {
-        let e = live.iter().find(|l| l.pid == pid).and_then(entry_of);
+        let e = live.iter().find(me).and_then(entry_of);
         RelayTo {
             name,
             command: command_for(ctx, harness, e),
@@ -136,7 +146,7 @@ pub fn plan_focus(
         return plan_relay(harness, label, to, m);
     }
     // One its harness runs in the background is taken over in a tab.
-    if let Some(l) = live.iter().find(|l| l.pid == pid && l.background.is_some()) {
+    if let Some(l) = live.iter().find(|l| me(l) && l.background.is_some()) {
         let e = entry_of(l);
         return plan_take_over(
             ctx,
@@ -156,7 +166,7 @@ pub fn plan_focus(
     // A session in a shared server has no tab of its own to find.
     if let Some(how) = live
         .iter()
-        .find(|l| l.pid == pid && l.shared.is_some())
+        .find(|l| me(l) && l.shared.is_some())
         .and_then(|l| l.shared.clone())
     {
         let lost = if message.is_some() {
@@ -177,7 +187,7 @@ pub fn plan_focus(
     let mut notes = Vec::new();
     let background = typing.background
         && message.is_some()
-        && match unseen(ctx, harness, live.iter().find(|l| l.pid == pid), label)? {
+        && match unseen(ctx, harness, live.iter().find(me), label)? {
             None => true,
             Some(n) => {
                 notes.push(n);
@@ -280,16 +290,28 @@ pub fn plan_relay_to(
         } => Err(Error::Refused(format!(
             "no session is running in {name}'s home for the relay to reach"
         ))),
-        Resolved::Live(l) => {
-            plan_focus(ctx, &l.harness, l.pid, Where::default(), name, None, typing)
-        }
+        Resolved::Live(l) => plan_focus(
+            ctx,
+            &l.harness,
+            Running {
+                pid: l.pid,
+                id: Some(&l.id),
+            },
+            Where::default(),
+            name,
+            None,
+            typing,
+        ),
         Resolved::Home {
             target: HomeTarget::Live(l),
             ..
         } => plan_focus(
             ctx,
             &l.harness,
-            l.pid,
+            Running {
+                pid: l.pid,
+                id: Some(&l.id),
+            },
             Where::default(),
             &format!("{name}'s home"),
             None,
@@ -488,6 +510,43 @@ fn plan_take_over(
     let command = h.command(reg, repo, picked);
     let message = typing.message.filter(|m| !m.is_empty());
     let mut notes = Vec::new();
+    // A harness that takes a message in the person's voice with no tab
+    // (Codex's server) gets it that way, running or not: sending starts a
+    // stopped one again. Nothing is typed, so no Enter can answer a prompt;
+    // one waiting on the person is said to be, as it still will be.
+    if let Some(m) = message
+        && b.sends()
+        && typing.via == Via::Auto
+    {
+        if t.running {
+            let live = ctx.live();
+            let l = live
+                .iter()
+                .find(|l| l.harness == t.harness && l.background.as_deref() == Some(t.bg));
+            if let Waits::Yes(why) = waits(ctx, t.harness, l) {
+                let on = why.map_or_else(String::new, |w| format!(" ({w})"));
+                notes.push(Note::Warn(format!(
+                    "{} is waiting on you{on}: your message goes in, and it still waits; yo {} takes it over to answer",
+                    t.label, t.label
+                )));
+            }
+        } else {
+            notes.push(Note::Info(format!(
+                "{} is stopped: sending to it starts it again",
+                t.label
+            )));
+        }
+        return Ok(Plan {
+            notes,
+            actions: vec![Action::SendBackground {
+                harness: t.harness.to_string(),
+                label: t.label.to_string(),
+                bg: t.bg.to_string(),
+                command,
+                message: m.to_string(),
+            }],
+        });
+    }
     if !t.running {
         notes.push(Note::Info(format!(
             "{} is stopped: taking it over starts it again",
@@ -519,7 +578,7 @@ fn plan_take_over(
                 title: rec
                     .and_then(|r| r.title.clone())
                     .unwrap_or_else(|| t.label.to_string()),
-                argv: b.take_over(&command, t.bg),
+                argv: b.take_over(&*ctx.sys, &command, t.bg),
                 window: t.window,
                 // The runner it was taken over in before; else where new
                 // sessions launch.
@@ -573,7 +632,10 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
                 .harness
                 .as_deref()
                 .unwrap_or(crate::harness::DEFAULT),
-            pid,
+            Running {
+                pid,
+                id: e.record.id(),
+            },
             Where::of(&e.record),
             label,
             e.record.remote_control.as_deref(),
@@ -758,26 +820,39 @@ pub fn plan_resume(ctx: &Ctx, e: &Entry, o: &ResumeOpts) -> Result<Plan> {
     crate::create::check_flags(harness, o.model.is_some(), None)?;
     let repo = repo_of(ctx, e);
     // A background session starts again in the background, as it was; with
-    // a message, it's taken over, and the message typed in.
-    if let (Some(_), Some(b)) = (r.background(), harness.background()) {
+    // a message, it's reached as `yo NAME 'text'` reaches it.
+    if let (Some(bg), Some(b)) = (r.background(), harness.background()) {
         if o.message.as_deref().is_some_and(|m| !m.is_empty()) {
             return plan_reach(ctx, e, State::Ready, &name, o);
         }
-        let id = r
-            .id()
-            .ok_or_else(|| Error::Refused(format!("{name} has no session id to resume (yo {name} takes it over, which starts it again)")))?;
+        let picked = r.profile.as_deref().filter(|p| reg.profile(p).is_some());
+        let command = harness.command(reg, repo, picked);
+        // Nothing to start: it starts again when it's needed. (Without
+        // its session id, there's nothing to resume: refused below.)
+        let Some(call) = b.wake(&command, r.id().unwrap_or(bg)) else {
+            return Ok(Plan {
+                notes: vec![Note::Info(format!(
+                    "{name} runs in the background, and starts again when it's taken over (yo {name}) or sent a message (yo {name} 'text')"
+                ))],
+                actions: Vec::new(),
+            });
+        };
+        if r.id().is_none() {
+            return Err(Error::Refused(format!(
+                "{name} has no session id to resume (yo {name} takes it over, which starts it again)"
+            )));
+        }
         let mut plan = Plan::default();
         if o.model.is_some() {
             plan.notes.push(Note::Warn(format!(
                 "{name} runs in the background, and starts again with the model it had; --model is left out"
             )));
         }
-        let picked = r.profile.as_deref().filter(|p| reg.profile(p).is_some());
         plan.actions.push(Action::StartBackground {
             harness: harness.name().to_string(),
             label: name,
             dir: r.worktree.clone(),
-            argv: b.wake(&harness.command(reg, repo, picked), id),
+            call,
             record: e.key.clone(),
             woke: true,
         });
@@ -826,6 +901,7 @@ pub fn plan_resume(ctx: &Ctx, e: &Entry, o: &ResumeOpts) -> Result<Plan> {
             mode: r.mode_or_default(),
             trusted_clone: None,
             command: &command,
+            background: false,
         },
     )?;
     plan.notes.extend(prepared.notes);

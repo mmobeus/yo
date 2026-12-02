@@ -368,7 +368,9 @@ impl Ledger {
     /// (a session in place only by its own id). A start records the session
     /// id and clears `endedAt`; a deliberate end sets `endedAt` (and the
     /// id, on the record `YO_SESSION_KEY` names when it has none yet). Any
-    /// other end (a closed tab, a crash) leaves it resumable.
+    /// other end (a closed tab, a crash) leaves it resumable, as does any
+    /// end of a background session whose harness ends it when it's idle
+    /// (Codex's server unloading it), which nobody chose.
     pub fn hook(&self, ev: &HookEvent) {
         let (id, cwd) = match ev {
             HookEvent::Start { id, cwd } | HookEvent::End { id, cwd, .. } => (id.as_str(), cwd),
@@ -395,7 +397,10 @@ impl Ledger {
                     // has learned the id: the record YO_SESSION_KEY names
                     // is this session's, so it learns it here.
                     let learns = key.is_some() && e.record.id().is_none();
-                    if *deliberate && (learns || e.record.id() == Some(id)) {
+                    if *deliberate
+                        && !unloaded_idle(&e.record)
+                        && (learns || e.record.id() == Some(id))
+                    {
                         e.record.session_id = Some(id.to_string());
                         e.record.ended_at = Some(self.sys.unix_now());
                         let _ = self.write(&mut e);
@@ -643,6 +648,20 @@ impl Ledger {
 fn running_other<'a>(rec: &Record, id: &str, live: &'a [LiveSession]) -> Option<&'a LiveSession> {
     let held = rec.id().filter(|h| *h != id)?;
     live.iter().find(|l| l.id == held)
+}
+
+/// Whether `r` is a background session whose harness ends it of its own
+/// accord when it's idle ([`crate::harness::Background::unloads_idle`]).
+fn unloaded_idle(r: &Record) -> bool {
+    let Some(_) = r.background() else {
+        return false;
+    };
+    let name = r.harness.as_deref().unwrap_or(crate::harness::DEFAULT);
+    crate::harness::all()
+        .iter()
+        .find(|h| h.name() == name)
+        .and_then(|h| h.background())
+        .is_some_and(|b| b.unloads_idle())
 }
 
 /// Whether `cwd` is `wt` or inside it.
@@ -959,6 +978,32 @@ mod tests {
         assert_eq!(t.get("k").session_id.as_deref(), Some("cx"));
         assert!(t.get("k").ended_at.is_some());
         assert_eq!(t.get("same-dir").session_id, None, "only the keyed record");
+    }
+
+    #[test]
+    fn a_codex_background_session_unloading_isnt_an_end() {
+        // Codex's server unloads an idle thread no one holds, and its
+        // SessionEnd hook fires as for /quit: nobody chose that.
+        let t = setup();
+        let wt = t.worktree("w");
+        let bg = |harness: &str, background: Option<&str>| Record {
+            worktree: wt.clone(),
+            session_id: Some("cx".into()),
+            harness: Some(harness.into()),
+            background: background.map(str::to_string),
+            ..Record::default()
+        };
+        t.put("k", bg("codex", Some("cx")));
+        t.ledger.hook(&end("cx", &wt, true));
+        assert_eq!(t.get("k").ended_at, None);
+        // A Codex session in a tab still ends.
+        t.put("k", bg("codex", None));
+        t.ledger.hook(&end("cx", &wt, true));
+        assert!(t.get("k").ended_at.is_some());
+        // And so does a Claude background one, whose supervisor doesn't.
+        t.put("k", bg("claude", Some("8c7538c7")));
+        t.ledger.hook(&end("cx", &wt, true));
+        assert!(t.get("k").ended_at.is_some());
     }
 
     #[test]

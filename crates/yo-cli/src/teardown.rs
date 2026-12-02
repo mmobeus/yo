@@ -8,6 +8,7 @@ use yo_core::down::{
     Children, DownOpts, Found, children_lines, describe, note_lines, plan_down, plan_down_children,
     plan_down_named, worktree_lines,
 };
+use yo_core::harness::BgCall;
 use yo_core::plan::{Action, Note, Plan, Report, execute};
 use yo_core::runner::{LaunchSpec, Launched};
 use yo_core::sweep::{SweepOpts, plan_sweep};
@@ -72,8 +73,18 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
     // A background session, stopped through its harness rather than ended.
     let stopping = plan.actions.iter().find_map(|a| match a {
         Action::StopBackground {
-            harness, detached, ..
-        } => Some((harness.clone(), *detached)),
+            harness,
+            call,
+            detached,
+            ..
+        } => Some((
+            harness.clone(),
+            match call {
+                BgCall::Command(_) => format!("{harness} stop"),
+                BgCall::Server(_) => "its turn interrupted".to_string(),
+            },
+            *detached,
+        )),
         _ => None,
     });
     let takeover = plan.actions.iter().find_map(|a| match a {
@@ -81,8 +92,8 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
         _ => None,
     });
     let tab = match (&stopping, &ending, in_tab) {
-        (Some((h, detached)), _, _) => format!(
-            "  stop its {h} background session (claude stop){}{}{}.",
+        (Some((h, how, detached)), _, _) => format!(
+            "  stop its {h} background session ({how}){}{}{}.",
             if *detached { ", once yo is done" } else { "" },
             takeover
                 .map(|t| format!(", and close the tab taking it over ({t})"))

@@ -256,7 +256,9 @@ fn resuming_wakes_it_in_the_background_as_it_was() {
     let p = plan_resume(&c, &t.entry(), &ResumeOpts::default()).unwrap();
     let [
         Action::StartBackground {
-            argv, woke: true, ..
+            call: argv,
+            woke: true,
+            ..
         },
     ] = &p.actions[..]
     else {
@@ -311,7 +313,7 @@ fn down_stops_it_through_its_harness() {
         crate::down::plan_down_named(&c, &runners, &t.entry(), crate::down::DownOpts::default())
             .unwrap();
     let stop = p.actions.iter().find_map(|a| match a {
-        Action::StopBackground { argv, detached, .. } => Some((argv.line(), *detached)),
+        Action::StopBackground { call, detached, .. } => Some((call.line(), *detached)),
         _ => None,
     });
     let (line, detached) = stop.unwrap();
@@ -346,31 +348,22 @@ fn down_stops_it_through_its_harness() {
 }
 
 #[test]
-fn a_harness_without_a_background_mode_is_refused() {
+fn a_codex_one_has_nothing_to_wake() {
     let t = T::new(false);
     let c = t.ctx();
     let mut e = t.entry();
     e.record.harness = Some("codex".into());
+    e.record.background = Some(ID.into());
     c.ledger().write(&mut e).unwrap();
-    // Codex has none, so its record is resumed as any other.
+    // It starts again when it's taken over or sent a message.
     let p = plan_resume(&c, &t.entry(), &ResumeOpts::default()).unwrap();
-    assert!(matches!(p.actions.last(), Some(Action::Launch(_))), "{p:?}");
-    match crate::background::start(
-        &c,
-        &Runners::dry(),
-        &crate::background::Start {
-            harness: "codex",
-            label: "feat",
-            dir: t.t.path(),
-            argv: &crate::harness::Argv::default(),
-            record: &Key(KEY.into()),
-            woke: false,
-        },
-        &mut Said::default(),
-    ) {
-        Err(Error::Refused(m)) => assert!(m.starts_with("codex has no background mode"), "{m}"),
-        other => panic!("{other:?}"),
-    }
+    assert!(p.actions.is_empty(), "{p:?}");
+    assert_eq!(
+        p.notes,
+        [Note::Info(
+            "feat runs in the background, and starts again when it's taken over (yo feat) or sent a message (yo feat 'text')".into()
+        )]
+    );
 }
 
 #[test]
@@ -461,5 +454,194 @@ fn no_focus_with_no_takeover_and_no_relay_is_not_delivered() {
     match execute(&t.ctx(), &p, &Runners::dry(), &mut Said::default()) {
         Err(Error::Refused(m)) => assert!(m.contains("your message was not delivered"), "{m}"),
         other => panic!("{other:?}"),
+    }
+}
+
+/// Codex's background sessions: a thread on yo's own app-server.
+mod codex {
+    use super::*;
+    use crate::fake::FakeCodex;
+    use crate::harness::{BgCall, ServerCall};
+    use crate::reach::Via;
+    use serde_json::json;
+
+    const CID: &str = "01a23451-f5c0-70c3-9fa8-f40b2e9221b4";
+
+    /// The record as a Codex background session's, and (`running`) its
+    /// thread loaded on yo's server (pid 70).
+    fn codex(running: bool) -> T {
+        let t = T::new(false);
+        let c = t.ctx();
+        let mut e = t.entry();
+        e.record.harness = Some("codex".into());
+        e.record.session_id = Some(CID.into());
+        e.record.background = Some(CID.into());
+        c.ledger().write(&mut e).unwrap();
+        if running {
+            let fake = FakeCodex { sys: &t.sys };
+            fake.running(&[(CID, 70, &e.record.worktree)]);
+            fake.yo_server(70);
+        }
+        t
+    }
+
+    #[test]
+    fn a_message_is_sent_in_your_voice_with_no_tab() {
+        let t = codex(true);
+        let p = reach(&t, &message("hi"));
+        let [
+            Action::SendBackground {
+                harness,
+                bg,
+                command,
+                message: m,
+                ..
+            },
+        ] = &p.actions[..]
+        else {
+            panic!("{p:?}");
+        };
+        assert_eq!(
+            (harness.as_str(), bg.as_str(), command.as_str(), m.as_str()),
+            ("codex", CID, "codex", "hi")
+        );
+        assert!(p.notes.is_empty(), "{:?}", p.notes);
+        // --no-focus changes nothing: no tab either way.
+        let p2 = reach(
+            &t,
+            &ResumeOpts {
+                background: true,
+                ..message("hi")
+            },
+        );
+        assert_eq!(p.actions, p2.actions);
+        let mut said = Said::default();
+        execute(&t.ctx(), &p, &Runners::dry(), &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            [format!("dry send to feat (codex {CID}), in your voice: hi")]
+        );
+    }
+
+    #[test]
+    fn its_found_by_its_id_among_the_servers_threads() {
+        // Another background session on yo's server: the same process,
+        // and listed first.
+        let t = codex(false);
+        let wt = t.entry().record.worktree;
+        let other = "00000000-0000-4000-8000-000000000001";
+        let fake = FakeCodex { sys: &t.sys };
+        fake.running(&[(other, 70, &wt), (CID, 70, &wt)]);
+        fake.yo_server(70);
+        let p = reach(&t, &message("hi"));
+        assert!(
+            matches!(&p.actions[..], [Action::SendBackground { bg, .. }] if bg == CID),
+            "{p:?}"
+        );
+        let p = reach(&t, &ResumeOpts::default());
+        assert!(
+            matches!(&p.actions[..], [Action::TakeOver { bg, .. }] if bg == CID),
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn a_stopped_one_is_sent_to_as_well() {
+        let t = codex(false);
+        let p = reach(&t, &message("hi"));
+        assert!(
+            matches!(&p.actions[..], [Action::SendBackground { .. }]),
+            "{p:?}"
+        );
+        assert_eq!(
+            p.notes,
+            [Note::Info(
+                "feat is stopped: sending to it starts it again".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn with_no_message_or_via_tab_its_taken_over() {
+        let t = codex(true);
+        let sock = crate::harness::codex::server::Files::new(&*t.sys).sock;
+        for o in [
+            ResumeOpts::default(),
+            ResumeOpts {
+                via: Via::Tab,
+                ..message("hi")
+            },
+        ] {
+            let p = reach(&t, &o);
+            let [Action::TakeOver { launch, .. }] = &p.actions[..] else {
+                panic!("{p:?}");
+            };
+            assert_eq!(
+                launch.argv.line(),
+                format!("codex --remote unix://{} resume {CID}", sock.display())
+            );
+        }
+    }
+
+    #[test]
+    fn down_interrupts_its_turn_on_yos_server() {
+        let t = codex(true);
+        let c = t.ctx();
+        let r = runner();
+        let runners = Runners::only(&r);
+        let (_, p) = crate::down::plan_down_named(
+            &c,
+            &runners,
+            &t.entry(),
+            crate::down::DownOpts::default(),
+        )
+        .unwrap();
+        let stop = p.actions.iter().find_map(|a| match a {
+            Action::StopBackground { call, detached, .. } => Some((call.clone(), *detached)),
+            _ => None,
+        });
+        assert_eq!(
+            stop,
+            Some((
+                BgCall::Server(ServerCall::Stop {
+                    program: "codex".into(),
+                    id: CID.into(),
+                    ending: false,
+                }),
+                false
+            ))
+        );
+        // Never a signal: the server is shared by every background session.
+        assert!(
+            !p.actions
+                .iter()
+                .any(|a| matches!(a, Action::EndSession { .. }))
+        );
+    }
+
+    #[test]
+    fn sending_for_real_says_how_it_went() {
+        let t = codex(true);
+        let _l = crate::harness::codex::server::tests::running(&t.sys, t.t.path(), "0.172.0");
+        t.sys
+            .reply("thread/resume", json!({"thread": {"id": CID, "turns": []}}));
+        t.sys.reply("turn/start", json!({"turn": {"id": "x"}}));
+        let p = reach(&t, &message("hi"));
+        let r = runner();
+        let mut said = Said::default();
+        execute(&t.ctx(), &p, &Runners::only(&r), &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            ["feat runs in the background: sent your message as a new turn"]
+        );
+        assert!(r.calls().is_empty(), "no tab: {:?}", r.calls());
+
+        // The server failing is a failed delivery.
+        t.sys.reply_error("turn/start", "boom");
+        let e = execute(&t.ctx(), &p, &Runners::only(&r), &mut Said::default()).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "your message was not delivered to feat: yo's Codex server: turn/start: boom"
+        );
     }
 }

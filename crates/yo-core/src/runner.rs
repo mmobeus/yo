@@ -880,6 +880,45 @@ pub fn terminal_rows(sys: &dyn Sys) -> Option<usize> {
         .filter(|n| *n > 0)
 }
 
+/// The variables a server yo starts keeps (a tmux server, Codex's app-server),
+/// as a login would have them, so it doesn't hand the identity of the session
+/// or tab it was started from (`CLAUDE_CODE_*`, `CODEX_THREAD_ID`,
+/// `YO_SESSION_KEY`, `ITERM_SESSION_ID`) to everything it runs; and every `LC_*`, `XDG_*` and `YO_*` but
+/// `YO_SESSION_KEY`, so yo's own settings reach the sessions; and where each
+/// harness's config is ([`crate::harness::config_vars`]).
+const KEEP: &[&str] = &[
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "PATH",
+    "TMPDIR",
+    "TMUX_TMPDIR",
+    "LANG",
+    "TERM",
+    "SSH_AUTH_SOCK",
+    "DISPLAY",
+    "__CF_USER_TEXT_ENCODING",
+];
+
+/// The environment a server yo starts gets ([`KEEP`]), sorted by name.
+pub fn login_env(sys: &dyn Sys) -> Vec<(String, String)> {
+    let mut names = sys.env_names();
+    names.sort();
+    let harnesses = crate::harness::config_vars();
+    names
+        .into_iter()
+        .filter(|k| {
+            KEEP.contains(&k.as_str())
+                || harnesses.contains(k)
+                || k.starts_with("LC_")
+                || k.starts_with("XDG_")
+                || (k.starts_with("YO_") && k != "YO_SESSION_KEY")
+        })
+        .filter_map(|k| sys.env(&k).map(|v| (k, v)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

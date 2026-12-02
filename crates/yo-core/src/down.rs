@@ -561,7 +561,7 @@ fn stop_background(
     Some(Action::StopBackground {
         harness: l.harness.clone(),
         label: label.to_string(),
-        argv: b.stop(&h.command(&ctx.registry, repo, picked), bg),
+        call: b.stop(&h.command(&ctx.registry, repo, picked), bg),
         detached,
     })
 }

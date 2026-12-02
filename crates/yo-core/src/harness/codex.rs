@@ -20,6 +20,9 @@
 //!   what yo can't make out leaves it `running`. A permission prompt isn't
 //!   written there: yo's `PermissionRequest` hook logs it, as needing the
 //!   person, and [`crate::status`] shows that until the rollout moves on.
+//! - **Background sessions** are threads on yo's own app-server
+//!   ([`server`], [`background`]), which yo tells from the shared daemon
+//!   by the pid it recorded starting it.
 //! - **The shared daemon:** a plain `codex` runs its turns in a background
 //!   `codex app-server` that every such TUI shares. That process holds their
 //!   locks, `/quit` only disconnects (the turn goes on), and its commands get
@@ -45,9 +48,11 @@
 //!   adds two, when asked, both running `yo _session-hook codex`, which
 //!   acts only on sessions in yo's ledger: `SessionEnd`, which Codex fires
 //!   on `/quit` and ctrl-d, not on a closed tab or a crash, so any
-//!   `SessionEnd` is a deliberate end; and `PermissionRequest`, for "needs
-//!   you" and the notification. They fire only in a TUI that runs its own
-//!   threads, as yo's do (`--no-daemon`).
+//!   `SessionEnd` is a deliberate end (but for a background session's,
+//!   which its server fires when it unloads the idle thread); and
+//!   `PermissionRequest`, for "needs you" and the notification. They fire
+//!   in a TUI that runs its own threads, as yo's do (`--no-daemon`), and in
+//!   threads on yo's own app-server ([`server`]).
 //! - **Skills:** Codex finds a person's own in `$CODEX_HOME/skills/<name>`
 //!   (`SKILL.md`, the same frontmatter as Claude's), run as `$name`.
 //!   `yo setup` installs yo's there, rewritten for Codex: its commands run
@@ -76,9 +81,11 @@ use crate::registry::Mode;
 use crate::sys::{CommandSpec, Sys};
 use crate::{Ctx, Error, Result};
 
+mod background;
 mod config;
 mod hooks;
 mod rollout;
+pub mod server;
 
 /// Its name, in config and the ledger.
 pub const NAME: &str = "codex";
@@ -155,9 +162,17 @@ impl Harness for Codex {
         })
     }
 
+    /// A thread on yo's own app-server ([`server`]), taken over with
+    /// `codex --remote`.
+    fn background(&self) -> Option<&dyn super::Background> {
+        Some(&background::CodexBackground)
+    }
+
     /// Every thread lock a `codex` process holds, with that process's
-    /// directory (else its rollout's `cwd`). One held by a daemon is marked
-    /// shared, and only its rollout says where it is.
+    /// directory (else its rollout's `cwd`). One held by yo's own
+    /// app-server is a background session of yo's; one held by another
+    /// app-server (Codex's shared daemon) is marked shared. Either way only
+    /// its rollout says where it is.
     fn live(&self, sys: &dyn Sys) -> Vec<LiveSession> {
         let dir = codex_home(sys).join("thread-writer-locks");
         let Ok(rd) = fs::read_dir(&dir) else {
@@ -181,6 +196,7 @@ impl Harness for Codex {
                 .args(["-F", "pn", "--"])
                 .args(locks.iter().map(|(_, p)| p.to_string_lossy().into_owned())),
         );
+        let ours = server::server_pid(sys);
         let mut out: Vec<LiveSession> = Vec::new();
         for (id, path) in &locks {
             let Some((pid, _)) = held.iter().find(|(_, n)| Path::new(n) == path) else {
@@ -199,8 +215,8 @@ impl Harness for Codex {
                 updated_at: 0,
                 status: None,
                 status_since: None,
-                shared: is_daemon(sys, *pid).then(|| IN_DAEMON.to_string()),
-                background: None,
+                shared: (ours != Some(*pid) && is_daemon(sys, *pid)).then(|| IN_DAEMON.to_string()),
+                background: (ours == Some(*pid)).then(|| id.clone()),
                 context_pct: None,
                 focus: LiveFocus::default(),
             });
@@ -221,7 +237,7 @@ impl Harness for Codex {
             // A daemon's directory is wherever it was started.
             l.cwd = cwds
                 .iter()
-                .find(|(p, _)| *p == l.pid && l.shared.is_none())
+                .find(|(p, _)| *p == l.pid && l.shared.is_none() && l.background.is_none())
                 .map(|(_, c)| PathBuf::from(c))
                 .or_else(|| {
                     let r = rollout.as_deref()?;
@@ -276,14 +292,28 @@ impl Harness for Codex {
         if let Some(root) = root {
             let real = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
             if cfg.trust(&root).is_none() && cfg.trust(&real).is_none() {
-                let otherwise = format!(
-                    "Codex will ask to trust {} in the new tab: accept it there once, and its worktrees inherit that",
-                    root.display()
-                );
+                // In the background nothing asks: an untrusted project's
+                // thread just runs read-only.
+                let otherwise = if p.background {
+                    format!(
+                        "Codex hasn't trusted {}, so the background session runs read-only, asking before every change: take it over to answer, or trust it in a tab once (its worktrees inherit that)",
+                        root.display()
+                    )
+                } else {
+                    format!(
+                        "Codex will ask to trust {} in the new tab: accept it there once, and its worktrees inherit that",
+                        root.display()
+                    )
+                };
+                let stop = if p.background {
+                    "the background session would run read-only"
+                } else {
+                    "the new tab would stop at its trust prompt"
+                };
                 if p.trusted_clone.is_some() {
                     out.actions.push(Action::Ask {
                         question: format!(
-                            "Codex hasn't trusted {} yet, so the new tab would stop at its trust prompt. \
+                            "Codex hasn't trusted {} yet, so {stop}. \
                              Trust it for Codex now (one entry in {}; its worktrees inherit it)?",
                             root.display(),
                             home.join("config.toml").display()
@@ -306,11 +336,15 @@ impl Harness for Codex {
             && h.installed.is_some()
             && !h.approved
         {
-            out.notes.push(Note::Warn(
+            out.notes.push(Note::Warn(if p.background {
+                "yo's Codex hooks aren't approved yet, so yo won't see when the background session needs you: \
+                 approve them in Codex's /hooks once (or run yo setup)"
+                    .into()
+            } else {
                 "yo's Codex hooks aren't approved yet, so the new tab stops at Codex's hook review \
                  first: approve them there once (or run yo setup)"
-                    .into(),
-            ));
+                    .into()
+            }));
         }
         Ok(out)
     }
@@ -566,6 +600,14 @@ fn told(codename: &str) -> String {
     format!("Your codename for this session is \"{codename}\".")
 }
 
+/// The developer instructions a session is started with: its codename.
+fn instructions(codename: &str) -> String {
+    format!(
+        "{} Introduce yourself with it, and use it whenever you identify this session, e.g. in notes, PR comments you're asked to post, or messages.",
+        told(codename)
+    )
+}
+
 /// Whether the rollout at `path` says `text` in its opening lines, where
 /// Codex writes the developer instructions (JSON-escaped, as there).
 fn mentions(path: &Path, text: &str) -> bool {
@@ -609,10 +651,7 @@ fn flags(s: &SessionSpec) -> Vec<String> {
         args.push("-c".into());
         args.push(format!(
             "developer_instructions={}",
-            toml_string(&format!(
-                "{} Introduce yourself with it, and use it whenever you identify this session, e.g. in notes, PR comments you're asked to post, or messages.",
-                told(&s.codename)
-            ))
+            toml_string(&instructions(&s.codename))
         ));
     }
     args.extend(s.args.iter().cloned());

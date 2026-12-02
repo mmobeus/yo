@@ -170,6 +170,7 @@ pub fn plan_home(ctx: &Ctx, name: &str, o: &ResumeOpts) -> Result<Plan> {
             mode: Mode::Worktree,
             trusted_clone: trusted.then_some(repo.path.as_path()),
             command: &command,
+            background: false,
         },
     )?;
     plan.notes.extend(prepared.notes);

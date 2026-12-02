@@ -196,26 +196,34 @@ yo --model=sonnet my-fix
 
 ### In the background
 
-A session doesn't need a tab. `--bg` starts one with Claude Code's own
-background mode (`claude --bg`), and gets on with its brief with no tab
-open:
+A session doesn't need a tab. `--bg` starts one with its harness's own
+background mode, and gets on with its brief with no tab open:
 
 ```sh
 yo --bg flaky-retry 'find out why the retry test is flaky'
 yo sessions                      # working (background), needs you (background), ...
-yo flaky-retry                   # take it over: a tab running claude attach
-yo flaky-retry 'and the other one?'   # take it over and type that in
-yo down flaky-retry              # stop it (claude stop) and remove its worktree
+yo flaky-retry                   # take it over in a tab
+yo flaky-retry 'and the other one?'   # Claude: take it over and type that in; Codex: send it, no tab
+yo down flaky-retry              # stop it and remove its worktree
 ```
 
-Taking it over opens Claude's own TUI on the live session, and closing that
-tab leaves it running; `yo flaky-retry` again brings back a tab that's still
-taking it over. A permission prompt shows as `needs you` in `yo sessions`,
-and is answered by taking it over. `--no-focus` types into a tab that's
-taking it over, and with none, sends through the relay, as another session's
-message. `yo resume` starts a stopped one again in the background. Only
-Claude sessions can run in the background for now; the
-[reference](reference.md#background-sessions) has the details.
+Taking it over opens the harness's own TUI on the live session, and closing
+that tab leaves it running; `yo flaky-retry` again brings back a tab that's
+still taking it over. A permission prompt shows as `needs you` in `yo
+sessions`, and is answered by taking it over.
+
+A Claude session runs with `claude --bg`, and is taken over with `claude
+attach`. `--no-focus` types into a tab that's taking it over, and with
+none, sends through the relay, as another session's message. `yo resume`
+starts a stopped one again in the background.
+
+A Codex session runs on an app-server yo starts for its background
+sessions, and is taken over with `codex --remote`. It needs a brief. A
+message goes to it through that server, as your next prompt, tab or no tab.
+An idle one unloads after about a minute, and sending to it or taking it
+over starts it again. In a repo Codex hasn't trusted, it runs read-only,
+asking before each change. The [reference](reference.md#background-sessions)
+has the details.
 
 ### Codex
 
