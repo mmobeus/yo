@@ -1,0 +1,25 @@
+{
+  "session_id": "89e2e591-5697-4dea-8041-0744901bd533",
+  "transcript_path": "/w/t.jsonl",
+  "cwd": "/w",
+  "prompt_id": "59416f8c-26a6-40f4-afc9-74231fd954d5",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "SendMessage",
+  "tool_input": {
+    "to": "a9ba10bd4b633c19f",
+    "summary": "Second round message to helper subagent",
+    "message": "second round, reply ok again"
+  },
+  "tool_response": {
+    "success": true,
+    "message": "Resuming agent a9ba10b",
+    "resumedAgentId": "a9ba10bd4b633c19f",
+    "revivedAgentId": "a9ba10bd4b633c19f"
+  },
+  "tool_use_id": "toolu_019TrvmVHVMGnGcLhDd58zi9",
+  "duration_ms": 23
+}

@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::events::Via;
 use crate::harness::{Argv, Background, BgCall, LiveSession, ServerCall};
 use crate::ledger::Key;
 use crate::plan::{Note, Report};
@@ -284,6 +285,8 @@ pub fn send(ctx: &Ctx, runners: &Runners<'_>, s: &Send<'_>, out: &mut dyn Report
         }
         e => e,
     })?;
+    let to = crate::plan::recipient(ctx, label, |r| r.background.as_deref() == Some(bg));
+    crate::events::delivered(ctx, &to, Via::Background, message);
     out.note(&Note::Info(format!(
         "{label} runs in the background: sent your message {how}"
     )));
@@ -358,6 +361,10 @@ pub fn take_over(
     let kind = t.launch.runner;
     let runner = runners.get(kind);
     let label = t.label;
+    let delivered = |m: &str| {
+        let to = crate::plan::recipient(ctx, label, |r| r.background.as_deref() == Some(t.bg));
+        crate::events::delivered(ctx, &to, Via::Typed, m);
+    };
     let typed = if t.message.is_some() {
         " and typed your message"
     } else {
@@ -381,9 +388,12 @@ pub fn take_over(
         }
         if let Some(m) = quiet {
             match runner.type_line(sys, &tty, "", m) {
-                Typed::Yes => out.note(&Note::Info(format!(
-                    "{label} runs in the background: typed your message into the tab taking it over, without bringing it forward"
-                ))),
+                Typed::Yes => {
+                    delivered(m);
+                    out.note(&Note::Info(format!(
+                        "{label} runs in the background: typed your message into the tab taking it over, without bringing it forward"
+                    )));
+                }
                 Typed::Dry => out.note(&Note::Info(format!(
                     "dry type: {tty}, without bringing it forward: {m}"
                 ))),
@@ -391,7 +401,13 @@ pub fn take_over(
             }
             return Ok(Took::Done);
         }
-        match runner.focus(sys, &tty, Some(tab), t.message)? {
+        let focused = runner.focus(sys, &tty, Some(tab), t.message)?;
+        if let Some(m) = t.message
+            && matches!(focused, Focused::Yes | Focused::NoClient { .. })
+        {
+            delivered(m);
+        }
+        match focused {
             Focused::Yes => {
                 out.note(&Note::Info(format!(
                     "{label} runs in the background: brought forward the tab taking it over{typed}"
@@ -488,7 +504,10 @@ pub fn take_over(
         return Ok(Took::Done);
     }
     match runner.type_line(sys, &tty, "", m) {
-        Typed::Yes => out.note(&Note::Detail("typed your message into it".into())),
+        Typed::Yes => {
+            delivered(m);
+            out.note(&Note::Detail("typed your message into it".into()));
+        }
         Typed::Dry => out.note(&Note::Detail(format!("dry type: {tty}: {m}"))),
         Typed::NotFound => out.note(&lost(&format!("yo couldn't find its terminal ({tty})"))),
     }

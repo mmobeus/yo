@@ -84,6 +84,61 @@ pub enum EventKind {
         cost_usd: Option<f64>,
         context_pct: Option<f32>,
     },
+    /// A message between sessions, as one end saw it: the session that
+    /// logged it sent it (`dir: sent`) or received it. A received one's
+    /// `from` is only what its text claims ([`crate::messages`] says when
+    /// it's confirmed). A name yo doesn't know is empty: the hook knows
+    /// its own session's name only from the ledger, or from what Claude
+    /// tells it; yo's own sends from a shell are from nobody's session.
+    Message {
+        dir: Dir,
+        from: String,
+        to: String,
+        /// Empty when event text is off.
+        text: String,
+        via: Via,
+        /// Whether it went: a received one did.
+        #[serde(default = "yes")]
+        ok: bool,
+    },
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Which end of a message logged it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dir {
+    Sent,
+    Received,
+}
+
+/// How a message went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    /// A session's own message to another (Claude's `SendMessage`).
+    Peer,
+    /// yo typed it into the session's terminal.
+    Typed,
+    /// yo sent it through a background session's own way in (Codex's
+    /// app-server).
+    Background,
+    /// yo sent it through the relay ([`crate::harness::Harness::relay`]).
+    Relay,
+}
+
+impl Via {
+    pub fn name(self) -> &'static str {
+        match self {
+            Via::Peer => "peer",
+            Via::Typed => "typed",
+            Via::Background => "background",
+            Via::Relay => "relay",
+        }
+    }
 }
 
 impl EventKind {
@@ -115,6 +170,21 @@ impl EventKind {
             },
             EventKind::Idle => EventKind::Idle,
             usage @ EventKind::Usage { .. } => usage,
+            EventKind::Message {
+                dir,
+                from,
+                to,
+                text: t,
+                via,
+                ok,
+            } => EventKind::Message {
+                dir,
+                from: clean(&from, WORD),
+                to: clean(&to, WORD),
+                text: text(t),
+                via,
+                ok,
+            },
         }
     }
 }
@@ -222,9 +292,19 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         // A harness whose hooks run for every one of its sessions (Codex's)
         // logs only yo's: a session's own events, and a notification, are
         // yo's business only when yo runs it.
-        if let Some((session, kind)) = logged
+        if let Some((session, mut kind)) = logged
             && (rec.is_some() || !h.hooks_every_session())
         {
+            // A message's own end, where the harness didn't name it: the
+            // session's yo name.
+            if let EventKind::Message { dir, from, to, .. } = &mut kind {
+                let own = if *dir == Dir::Sent { from } else { to };
+                if own.is_empty()
+                    && let Some(name) = rec.as_ref().and_then(|r| r.name.clone())
+                {
+                    *own = name;
+                }
+            }
             let settings = Settings::load(&*sys, &paths);
             if let (EventKind::NeedsInput { why }, true) = (&kind, settings.notify) {
                 notify(&*sys, rec.as_ref(), why);
@@ -354,12 +434,66 @@ fn notify(sys: &dyn Sys, rec: Option<&crate::ledger::Record>, why: &str) {
     let _ = sys.cmd().run(&spec);
 }
 
-/// Adds one event to the log. Best effort.
+/// yo's own delivery of `text` to the session `to` (its yo name), `via`
+/// how it went, logged as a message sent from the session yo runs in, by
+/// its yo name, or from nobody's (a shell). Only a delivery that happened:
+/// a dry run's or a failed one isn't. Best effort, as the hook is.
+pub fn delivered(ctx: &crate::Ctx, to: &str, via: Via, text: &str) {
+    let sys = &*ctx.sys;
+    let own = ctx
+        .own_session_of()
+        .map(|(h, id)| (h.name().to_string(), id));
+    let key = harness::session_key(sys);
+    let all = ctx.ledger().all();
+    let by_id = own
+        .as_ref()
+        .and_then(|(_, id)| all.iter().find(|e| e.record.id() == Some(id.as_str())));
+    let by_key = || {
+        all.iter()
+            .find(|e| key.as_deref() == Some(e.key.0.as_str()))
+    };
+    let from = by_id
+        .or_else(by_key)
+        .and_then(|e| e.record.name.clone())
+        .unwrap_or_default();
+    let (harness, session) = own.unzip();
+    let kind = EventKind::Message {
+        dir: Dir::Sent,
+        from,
+        to: to.to_string(),
+        text: text.to_string(),
+        via,
+        ok: true,
+    };
+    let settings = Settings::load(sys, &ctx.paths);
+    write(sys, &ctx.paths, harness, session, kind, &settings);
+}
+
+/// Adds one event to the log, from a harness's session. Best effort.
 fn record(
     sys: &dyn Sys,
     paths: &Paths,
     harness: &str,
     session: String,
+    kind: EventKind,
+    settings: &Settings,
+) {
+    write(
+        sys,
+        paths,
+        Some(harness.to_string()),
+        Some(session),
+        kind,
+        settings,
+    );
+}
+
+/// Adds one event to the log. Best effort.
+fn write(
+    sys: &dyn Sys,
+    paths: &Paths,
+    harness: Option<String>,
+    session: Option<String>,
     kind: EventKind,
     settings: &Settings,
 ) {
@@ -369,8 +503,8 @@ fn record(
             v: VERSION,
             ts: log.now_ms(),
             machine,
-            harness: Some(harness.to_string()),
-            session: Some(session),
+            harness,
+            session,
             key: harness::session_key(sys),
             kind: kind.tidied(settings.text),
         })

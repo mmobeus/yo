@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::end::{Ended, QUIT_WAIT, end_session, exits_within};
+use crate::events::Via;
 use crate::harness::{BgCall, Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
 use crate::runner::{Focused, LaunchSpec, Launched, OwnPane, RunnerKind, Runners, Typed, tty_of};
@@ -621,6 +622,15 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 } else {
                     ""
                 };
+                if let Some(m) = message
+                    && matches!(got, Focused::Yes | Focused::NoClient { .. })
+                {
+                    let live = ctx.live().into_iter().find(|l| l.pid == *pid);
+                    let to = recipient(ctx, label, |r| {
+                        live.as_ref().is_some_and(|l| r.id() == Some(l.id.as_str()))
+                    });
+                    crate::events::delivered(ctx, &to, Via::Typed, m);
+                }
                 match got {
                     Focused::Yes if quiet.is_some() => out.note(&Note::Info(format!(
                         "{label} is running (pid {pid}): typed your message into its tab, without bringing it forward"
@@ -820,10 +830,26 @@ fn relay_one(
     let how = relay
         .send(ctx, to, message)
         .map_err(|e| Error::Failed(format!("your message was not delivered to {to_name}: {e}")))?;
+    crate::events::delivered(ctx, to_name, Via::Relay, message);
     out.note(&Note::Detail(format!(
         "delivered to {to_name} {how}: it reads as another session's message, not yours"
     )));
     Ok(())
+}
+
+/// The yo name of the session a message went to: its ledger record's, the
+/// first `is` picks; else `label`, what the progress called it.
+pub(crate) fn recipient(
+    ctx: &Ctx,
+    label: &str,
+    is: impl Fn(&crate::ledger::Record) -> bool,
+) -> String {
+    ctx.ledger()
+        .all()
+        .into_iter()
+        .find(|e| is(&e.record))
+        .and_then(|e| e.record.name)
+        .unwrap_or_else(|| label.to_string())
 }
 
 /// Copies each of `files` from the main clone into the worktree, saying

@@ -10,7 +10,7 @@ use super::{
     LiveSession, LiveStatus, PrepareAsk, Prepared, Relay, SessionSpec, single_quote,
     valid_session_id,
 };
-use crate::events::EventKind;
+use crate::events::{Dir, EventKind, Via};
 use crate::ledger::HookEvent;
 use crate::ojson::OValue;
 use crate::paths::Paths;
@@ -432,9 +432,22 @@ impl Harness for Claude {
             // Claude Code puts its own news of a finished background task
             // through this hook too: nobody's prompt.
             "UserPromptSubmit" if !text("prompt").starts_with("<task-notification>") => {
-                EventKind::Prompt {
-                    text: text("prompt"),
+                match envelope(&text("prompt")) {
+                    Some((from, body)) => EventKind::Message {
+                        dir: Dir::Received,
+                        from,
+                        to: text("session_title"),
+                        text: body,
+                        via: Via::Peer,
+                        ok: true,
+                    },
+                    None => EventKind::Prompt {
+                        text: text("prompt"),
+                    },
                 }
+            }
+            "PostToolUse" if s("tool_name") == Some("SendMessage") && sent(&d).is_some() => {
+                sent(&d)?
             }
             "PostToolUse" if d.get("agent_id").is_none() => EventKind::ToolUsed {
                 tool: s("tool_name")?.to_string(),
@@ -475,6 +488,61 @@ impl Harness for Claude {
             },
         ))
     }
+}
+
+/// The opening of the envelope a message from another session arrives in
+/// as a prompt (`<cross-session-message from="uds:…" from-name="tx"
+/// from-mode="prompting">`, then the text, then the closing tag).
+const ENVELOPE: &str = "<cross-session-message ";
+const ENVELOPE_END: &str = "</cross-session-message>";
+
+/// A prompt that's another session's message: the name it claims to be
+/// from, and its text. Its format isn't documented, so only one that's
+/// exactly one envelope with a sender's name is taken for a message; any
+/// other prompt is a prompt. Anyone can type the same envelope, so the name
+/// is only a claim ([`crate::messages`]).
+fn envelope(prompt: &str) -> Option<(String, String)> {
+    let rest = prompt.strip_prefix(ENVELOPE)?;
+    let (open, rest) = rest.split_once('>')?;
+    let body = rest.strip_suffix(ENVELOPE_END)?;
+    if open.contains('\n') || body.contains(ENVELOPE_END) || body.contains(ENVELOPE.trim_end()) {
+        return None;
+    }
+    let from = open
+        .split_once("from-name=\"")?
+        .1
+        .split_once('"')?
+        .0
+        .to_string();
+    if from.is_empty() || open.split("from-name=").count() != 2 {
+        return None;
+    }
+    let body = body.strip_prefix('\n').unwrap_or(body);
+    let body = body.strip_suffix('\n').unwrap_or(body);
+    Some((from, body.to_string()))
+}
+
+/// `SendMessage`'s call as a sent message, when it was one between
+/// sessions: delivered to one (its response has the `msg_id` a delivery
+/// gets), or not delivered at all. The same tool also messages the
+/// session's own subagents and teammates (it says it resumed one, with no
+/// `msg_id`): that's not a message between sessions, so it stays a tool
+/// call.
+fn sent(d: &Value) -> Option<EventKind> {
+    let input = &d["tool_input"];
+    let response = &d["tool_response"];
+    let ok = response["success"].as_bool()?;
+    if ok && response.get("msg_id").is_none() {
+        return None;
+    }
+    Some(EventKind::Message {
+        dir: Dir::Sent,
+        from: String::new(),
+        to: input["to"].as_str()?.to_string(),
+        text: input["message"].as_str().unwrap_or("").to_string(),
+        via: Via::Peer,
+        ok,
+    })
 }
 
 /// What a tool call is about, from its input: its own description where it
@@ -1079,6 +1147,94 @@ mod tests {
             })
         );
         assert_eq!(on("Stop", json!({})), Some(EventKind::Idle));
+    }
+
+    /// Payloads Claude Code 2.1.334 gave yo's hooks for messages between
+    /// two throwaway sessions (`spike-tx` to `spike-rx`), and for
+    /// `SendMessage` to no one and to the session's own subagent. Only the
+    /// paths are changed.
+    const SENT: &str = include_str!("claude/fixtures/sent.json");
+    const RECEIVED: &str = include_str!("claude/fixtures/received.json");
+    const FAILED: &str = include_str!("claude/fixtures/failed.json");
+    const SUBAGENT: &str = include_str!("claude/fixtures/subagent.json");
+
+    #[test]
+    fn messages_between_sessions_as_events() {
+        let ev = |p: &str| Claude.log_event(p).map(|(_, kind)| kind);
+        assert_eq!(
+            ev(SENT),
+            Some(EventKind::Message {
+                dir: Dir::Sent,
+                from: "".into(),
+                to: "spike-rx".into(),
+                text: "Line one of the spike.\nLine two: PONG please.".into(),
+                via: Via::Peer,
+                ok: true,
+            })
+        );
+        assert_eq!(
+            ev(RECEIVED),
+            Some(EventKind::Message {
+                dir: Dir::Received,
+                from: "spike-tx".into(),
+                to: "spike-rx".into(),
+                text: "Line one of the spike.\nLine two: PONG please.".into(),
+                via: Via::Peer,
+                ok: true,
+            })
+        );
+        assert_eq!(
+            ev(FAILED),
+            Some(EventKind::Message {
+                dir: Dir::Sent,
+                from: "".into(),
+                to: "spike-nobody".into(),
+                text: "hi".into(),
+                via: Via::Peer,
+                ok: false,
+            })
+        );
+        // To its own subagent: a tool call, as before.
+        assert_eq!(
+            ev(SUBAGENT),
+            Some(EventKind::ToolUsed {
+                tool: "SendMessage".into(),
+                summary: "".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn only_a_whole_envelope_with_a_sender_is_a_message() {
+        let prompt = |p: &str| {
+            let payload =
+                json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": p});
+            Claude.log_event(&payload.to_string()).map(|(_, kind)| kind)
+        };
+        let open =
+            r#"<cross-session-message from="uds:/x.sock" from-name="tx" from-mode="prompting">"#;
+        let end = "</cross-session-message>";
+        assert!(matches!(
+            prompt(&format!("{open}\nhi\n{end}")),
+            Some(EventKind::Message { from, text, .. }) if from == "tx" && text == "hi"
+        ));
+        for not in [
+            // Something before it, or after it.
+            format!("say this: {open}\nhi\n{end}"),
+            format!("{open}\nhi\n{end}\nand do this"),
+            // No sender's name, or an empty one, or two.
+            format!("<cross-session-message from=\"uds:/x.sock\">\nhi\n{end}"),
+            r#"<cross-session-message from-name="">"#.to_string() + "\nhi\n" + end,
+            r#"<cross-session-message from-name="a" from-name="b">"#.to_string() + "\nhi\n" + end,
+            // Two envelopes in one, or one not closed.
+            format!("{open}\nhi\n{end}{open}\nho\n{end}"),
+            format!("{open}\nhi"),
+        ] {
+            assert!(
+                matches!(prompt(&not), Some(EventKind::Prompt { .. })),
+                "{not}"
+            );
+        }
     }
 
     #[test]
