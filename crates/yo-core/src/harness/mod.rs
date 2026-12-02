@@ -162,6 +162,10 @@ pub trait Relay: Send + Sync {
     /// (Claude: "with SendMessage, from yo-relay"). `Error::Failed`: it
     /// wasn't delivered, and why.
     fn send(&self, ctx: &Ctx, to: &crate::plan::RelayTo, text: &str) -> Result<String>;
+    /// The name the session hears a relayed message from (Claude:
+    /// `yo-relay`), which [`crate::messages`] pairs with yo's own log of
+    /// the send.
+    fn sender(&self) -> &str;
 }
 
 /// A harness's own background mode ([`Harness::background`]): see

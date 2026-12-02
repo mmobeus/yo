@@ -22,7 +22,7 @@ use yo_core::runner::{Retype, RunnerKind, Runners, Shown, WindowChoice};
 use yo_core::status::Lister;
 use yo_core::sys::Sys;
 
-use crate::cli::{Cli, Command, ConfigCmd, Output, Sessions, Up, Window};
+use crate::cli::{Cli, Command, ConfigCmd, Messages, Output, Sessions, Up, Window};
 use crate::{ledger_cmds, render, teardown};
 
 /// Runs `cli`, writing to `out` and `err`, and returns the exit status.
@@ -131,6 +131,7 @@ fn go(
             )))?;
             return Ok(0);
         }
+        Some(Command::Messages(m)) => return messages(&loaded(sys, cwd, false)?, m, out),
         Some(Command::Sessions(s)) if s.watch => {
             // Each look learns the ids itself.
             return watch(&Ctx::load(sys, cwd)?, s, out);
@@ -198,6 +199,45 @@ fn watch(
         let listing = lister.look(ctx, &runners, &want);
         let text = render::sessions(ctx, &listing, args)?;
         let frame = render::frame(&text, terminal_rows(&*ctx.sys));
+        if out
+            .write_all(frame.as_bytes())
+            .and_then(|()| out.flush())
+            .is_err()
+        {
+            break;
+        }
+        ctx.sys.sleep(EVERY);
+    }
+    Ok(0)
+}
+
+/// `yo messages`: the timeline, or with `--watch`, its newest lines redrawn
+/// in place until ctrl-c (or until it can't be written).
+fn messages(
+    ctx: &Ctx,
+    args: &Messages,
+    out: &mut dyn Write,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    let sel = yo_core::messages::Select {
+        session: args.session.clone(),
+        from: args.from.clone(),
+    };
+    if !args.watch {
+        let list = yo_core::messages::list(ctx, &sel);
+        out.write_all(render::messages(&list, args, ctx.sys.unix_now(), None)?.as_bytes())?;
+        return Ok(0);
+    }
+    if !ctx.sys.interactive() {
+        return Err("--watch needs a terminal".into());
+    }
+    out.write_all(render::CLEAR.as_bytes())?;
+    loop {
+        let list = yo_core::messages::list(ctx, &sel);
+        let rows = terminal_rows(&*ctx.sys);
+        // The newest that fit, under the header, above the cursor's row.
+        let last = rows.map_or(usize::MAX, |r| r.saturating_sub(2).max(1));
+        let text = render::messages(&list, args, ctx.sys.unix_now(), Some(last))?;
+        let frame = render::frame(&text, rows);
         if out
             .write_all(frame.as_bytes())
             .and_then(|()| out.flush())

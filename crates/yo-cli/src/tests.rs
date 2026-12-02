@@ -1925,6 +1925,10 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
         out.out
     );
 
+    // A dry run delivers nothing, so logs no message.
+    let none = yo(&sys, t.path(), &["messages"]);
+    assert_eq!(none.out, "no messages in the event log\n", "{}", none.err);
+
     sys.answer_ok("osascript", &["-", "/dev/ttys009", "", "hi"], "typed\n");
     let out = yo(&sys, t.path(), &["--no-focus", "feat", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
@@ -1934,6 +1938,13 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
         ),
         "{}",
         out.out
+    );
+    // Typed from a shell: from you, and nothing logged it received.
+    let out = yo(&sys, t.path(), &["messages"]);
+    assert_eq!(
+        out.out,
+        "WHEN  FROM  TO    VIA    STATE  TEXT\n\
+         0s    you   feat  typed  sent   hi\n"
     );
     // Only the typing script ran: nothing was brought forward.
     let osa: Vec<_> = sys
@@ -2078,6 +2089,13 @@ fn via_relay_sends_as_another_session() {
         out.out,
         "==> feat: sending your message through the relay;\n        \
          delivered to feat with SendMessage, from yo-relay: it reads as another session's message, not yours\n"
+    );
+    let json = yo(&sys, t.path(), &["messages", "feat", "-o", "json"]);
+    let got: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(
+        got,
+        serde_json::json!([{"ts": got[0]["ts"], "from": null, "from_session": null,
+            "to": "feat", "to_session": null, "via": "relay", "state": "sent", "text": "hi"}])
     );
 
     // By default, a session whose tab yo can't find gets it relayed.
