@@ -1736,9 +1736,11 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   between markers made from a fresh v4 UUID per run, which the text can't
   fake. The check after the run is still what decides: whatever the model
   did, only one exact call counts.
-- **`--via=tab|relay`** is built. `bg` comes with Codex's background
-  sessions (step 3), the first with a server to send through, and the
-  `messages` setting isn't built yet. `--via=relay` takes a NAME
+- **`--via=tab|relay`** is built. `--via=bg` isn't: step 3 sends to a
+  Codex background session through its server under `--via`'s default
+  (`Auto`, with or without `--no-focus`), the only way that reaches it
+  with no tab, so there's nothing yet for `bg` to choose; `--via=tab` takes
+  it over and types instead. The `messages` setting isn't built yet. `--via=relay` takes a NAME
   yo has no session for as a session's name, for the first harness with a
   relay (Claude), and the relay looks it up: a
   `claude --bg` session yo didn't start is reached this way (yo's live
@@ -1779,7 +1781,9 @@ So `yo NAME 'message'` delivers in your voice where it can:
    the relay (#164) that case printed "your message was not delivered". yo
    says when it used the relay.
 
-`--via=tab|bg|relay` picks one explicitly, and a `messages` setting can make
+`--via=tab|bg|relay` picks one explicitly (`tab` and `relay` are built; `bg`
+isn't: a Codex background session is sent to through its server by
+default), and a `messages` setting can make
 the relay the default. Typing keeps today's type, pause, then Enter sequence,
 with the tab brought forward or, with `--no-focus` (#125), left where it is.
 

@@ -8,7 +8,6 @@ use yo_core::down::{
     Children, DownOpts, Found, children_lines, describe, note_lines, plan_down, plan_down_children,
     plan_down_named, worktree_lines,
 };
-use yo_core::harness::BgCall;
 use yo_core::plan::{Action, Note, Plan, Report, execute};
 use yo_core::runner::{LaunchSpec, Launched};
 use yo_core::sweep::{SweepOpts, plan_sweep};
@@ -77,14 +76,7 @@ pub fn down(ctx: &Ctx, d: &Down, cwd: &Path, out: &mut dyn Write) -> Res {
             call,
             detached,
             ..
-        } => Some((
-            harness.clone(),
-            match call {
-                BgCall::Command(_) => format!("{harness} stop"),
-                BgCall::Server(_) => "its turn interrupted".to_string(),
-            },
-            *detached,
-        )),
+        } => Some((harness.clone(), call.how(), *detached)),
         _ => None,
     });
     let takeover = plan.actions.iter().find_map(|a| match a {

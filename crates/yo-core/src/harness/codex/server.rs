@@ -300,6 +300,15 @@ pub fn connect(sys: &dyn Sys, program: &str, notes: &mut Vec<String>) -> Result<
             return Ok(c);
         };
         if !c.loaded()?.is_empty() {
+            // Another program is another Codex (another CODEX_HOME, say):
+            // its account, trust and sandbox aren't this session's to use.
+            if a.program != program {
+                return Err(Error::Refused(format!(
+                    "yo's Codex server runs {}, not {program}, and has sessions loaded, so it can't restart for this one yet: \
+                     try again once they've gone idle (yo sessions), or down them",
+                    a.program
+                )));
+            }
             notes.push(format!(
                 "yo's Codex server needs a restart ({why}), but it has sessions loaded: it restarts once they've gone idle"
             ));

@@ -253,6 +253,25 @@ impl BgCall {
             BgCall::Server(c) => c.line(),
         }
     }
+
+    /// How it does it, in a few words, for a confirmation (`claude stop`,
+    /// `its turn interrupted`).
+    pub fn how(&self) -> String {
+        match self {
+            BgCall::Command(a) => {
+                let program = a.command.split_whitespace().last().unwrap_or_default();
+                match a.args.first() {
+                    Some(verb) => format!("{program} {verb}"),
+                    None => program.to_string(),
+                }
+            }
+            BgCall::Server(ServerCall::Start { .. }) => "a new thread on its server".to_string(),
+            BgCall::Server(ServerCall::Stop { ending: true, .. }) => {
+                "once its turn ends".to_string()
+            }
+            BgCall::Server(ServerCall::Stop { .. }) => "its turn interrupted".to_string(),
+        }
+    }
 }
 
 /// A call to the server a harness runs its background sessions on (Codex's
@@ -769,6 +788,57 @@ mod tests {
         assert_eq!(
             a.line(),
             "K='a b' claude --permission-mode auto --session-id x 'it'\\''s'"
+        );
+    }
+
+    /// A background mode with only what every one must have: no server,
+    /// and no way to send.
+    struct Bare;
+
+    impl Background for Bare {
+        fn start(&self, _s: &SessionSpec) -> BgCall {
+            BgCall::Command(Argv::default())
+        }
+        fn wake(&self, _command: &str, _id: &str) -> Option<BgCall> {
+            None
+        }
+        fn take_over(&self, _sys: &dyn Sys, _command: &str, _bg: &str) -> Argv {
+            Argv::default()
+        }
+        fn stop(&self, _command: &str, _bg: &str) -> BgCall {
+            BgCall::Command(Argv::default())
+        }
+        fn taking_over(&self, _line: &str, _bg: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_background_mode_without_a_server_or_sends_refuses_them() {
+        let t = crate::fake::TempDir::new().unwrap();
+        let sys = std::sync::Arc::new(crate::fake::FakeSys::new(t.path()));
+        let ctx = Ctx::load(sys, t.path()).unwrap();
+        let stop = ServerCall::Stop {
+            program: "x".into(),
+            id: "i".into(),
+            ending: false,
+        };
+        assert!(matches!(
+            Bare.call(&ctx, &stop, &mut Vec::new()),
+            Err(crate::Error::Refused(_))
+        ));
+        assert!(!Bare.sends());
+        assert!(!Bare.unloads_idle());
+        assert!(matches!(
+            Bare.send(&ctx, "x", "i", "hi", &mut Vec::new()),
+            Err(crate::Error::Refused(_))
+        ));
+        assert!(Bare.ready(&ctx, "x", &mut Vec::new()).is_ok());
+        // And a harness with no background mode at all is refused, naming
+        // those that have one.
+        assert_eq!(
+            no_background("x").to_string(),
+            "x has no background mode (--bg runs: claude, codex)"
         );
     }
 }

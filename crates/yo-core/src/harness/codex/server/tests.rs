@@ -175,6 +175,21 @@ fn another_command_is_restarted_too() {
         &["-c", "CODEX_HOME=/c codex --version"],
         "codex-cli 0.172.0\n",
     );
+    // While it has a thread loaded, it's refused: another Codex home's
+    // account and config aren't this session's to use.
+    sys.reply("thread/loaded/list", json!({"data": ["t"]}));
+    let e = connect(&sys, "CODEX_HOME=/c codex", &mut Vec::new())
+        .err()
+        .unwrap();
+    assert!(
+        e.to_string().starts_with(
+            "yo's Codex server runs codex, not CODEX_HOME=/c codex, and has sessions loaded"
+        ),
+        "{e}"
+    );
+    assert!(sys.signals().is_empty());
+    // Idle: restarted with it.
+    sys.reply("thread/loaded/list", json!({"data": []}));
     let e = connect(&sys, "CODEX_HOME=/c codex", &mut Vec::new())
         .err()
         .unwrap();

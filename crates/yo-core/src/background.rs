@@ -220,19 +220,11 @@ fn stop_on_server(
     detached: bool,
     out: &mut dyn Report,
 ) -> Result<()> {
-    let call = match (call, detached) {
-        (ServerCall::Stop { program, id, .. }, true) => ServerCall::Stop {
-            program: program.clone(),
-            id: id.clone(),
-            ending: true,
-        },
-        (c, _) => c.clone(),
-    };
     if !runners.ends_sessions() {
         out.note(&Note::Info(format!("dry stop: {}", call.line())));
         return Ok(());
     }
-    if detached {
+    if detached || matches!(call, ServerCall::Stop { ending: true, .. }) {
         out.note(&Note::Info(format!(
             "{label}'s {harness} background session stops once this turn of its ends"
         )));
@@ -240,7 +232,7 @@ fn stop_on_server(
     }
     let b = background_of(ctx, harness)?;
     let mut notes = Vec::new();
-    let got = b.call(ctx, &call, &mut notes);
+    let got = b.call(ctx, call, &mut notes);
     for n in notes {
         out.note(&Note::Warn(n));
     }

@@ -3174,6 +3174,75 @@ fn a_background_start_dry_run() {
     assert_eq!(snapshot(t.path()), before);
 }
 
+/// `with_session`'s session as a Codex background one: a thread on yo's
+/// app-server (pid 70).
+fn with_codex_background() -> (TempDir, Arc<FakeSys>, std::path::PathBuf) {
+    let (t, sys, api, wt) = with_session();
+    let (a, w) = (api.display().to_string(), wt.display().to_string());
+    sys.answer_ok("git", &["-C", &w, "rev-parse", "--show-toplevel"], &w);
+    sys.answer_ok(
+        "git",
+        &["-C", &w, "rev-parse", "--git-common-dir"],
+        &format!("{a}/.git"),
+    );
+    sys.answer_ok("git", &["-C", &w, "status", "--porcelain"], "");
+    let id = "abcdef12-0000-4000-8000-000000000000";
+    let rec = t
+        .path()
+        .join(".local/state/yo/sessions/src__api-worktrees__feat.json");
+    let text = fs::read_to_string(&rec).unwrap();
+    fs::write(
+        &rec,
+        text.replacen(
+            '{',
+            &format!(r#"{{"harness": "codex", "background": "{id}", "#),
+            1,
+        ),
+    )
+    .unwrap();
+    let fake = yo_core::fake::FakeCodex { sys: &sys };
+    fake.running(&[(id, 70, &wt)]);
+    fake.yo_server(70);
+    (t, sys, wt)
+}
+
+#[test]
+fn down_says_it_interrupts_a_codex_background_sessions_turn() {
+    let (_t, sys, wt) = with_codex_background();
+    let out = yo(&sys, &wt, &["down", "--dry-run"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains("\n  stop its codex background session (its turn interrupted).\n"),
+        "{}",
+        out.out
+    );
+    assert!(sys.signals().is_empty());
+}
+
+#[test]
+fn a_message_to_a_codex_background_session_is_sent_not_typed() {
+    let (_t, sys, wt) = with_codex_background();
+    let out = yo(&sys, &wt, &["feat", "--dry-run", "hi there"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains("send to its codex background session, in your voice: hi there"),
+        "{}",
+        out.out
+    );
+    // With dry runners, it says what it would send.
+    let out = yo(&sys, &wt, &["feat", "hi there"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "dry send to feat (codex abcdef12-0000-4000-8000-000000000000), in your voice: hi there"
+        ),
+        "{}",
+        out.out
+    );
+}
+
 #[test]
 fn down_says_it_stops_a_background_session() {
     let (t, sys, api, wt) = with_session();

@@ -617,6 +617,137 @@ mod codex {
                 .iter()
                 .any(|a| matches!(a, Action::EndSession { .. }))
         );
+
+        // Running it interrupts its running turn on the server.
+        let _l = crate::harness::codex::server::tests::running(&t.sys, t.t.path(), "0.172.0");
+        t.sys.reply("thread/loaded/list", json!({"data": [CID]}));
+        t.sys.reply(
+            "thread/read",
+            json!({"thread": {"id": CID, "turns": [{"id": "t1", "status": "inProgress"}]}}),
+        );
+        t.sys.reply("turn/interrupt", json!({}));
+        let mut said = Said::default();
+        execute(&c, &p, &runners, &mut said).unwrap();
+        let interrupt = t
+            .sys
+            .sent()
+            .into_iter()
+            .find(|m| m["method"] == "turn/interrupt")
+            .unwrap();
+        assert_eq!(
+            interrupt["params"],
+            json!({"threadId": CID, "turnId": "t1"})
+        );
+        assert!(
+            said.0
+                .contains(&"stopped feat's codex background session".to_string()),
+            "{:?}",
+            said.0
+        );
+    }
+
+    /// Its stop as `down` plans it: from inside the session or not.
+    fn stop_plan(ending: bool) -> Plan {
+        Plan {
+            notes: Vec::new(),
+            actions: vec![Action::StopBackground {
+                harness: "codex".into(),
+                label: "feat".into(),
+                call: BgCall::Server(ServerCall::Stop {
+                    program: "codex".into(),
+                    id: CID.into(),
+                    ending,
+                }),
+                detached: ending,
+            }],
+        }
+    }
+
+    #[test]
+    fn from_inside_its_turn_is_left_to_end() {
+        let t = codex(true);
+        let _l = crate::harness::codex::server::tests::running(&t.sys, t.t.path(), "0.172.0");
+        let r = runner();
+        let mut said = Said::default();
+        execute(&t.ctx(), &stop_plan(true), &Runners::only(&r), &mut said).unwrap();
+        // yo is one of that turn's commands: nothing that would cut it short.
+        assert!(t.sys.sent().is_empty(), "{:?}", t.sys.sent());
+        assert_eq!(
+            said.0,
+            ["feat's codex background session stops once this turn of its ends"]
+        );
+    }
+
+    #[test]
+    fn a_server_that_cant_stop_it_is_a_warning() {
+        let t = codex(true);
+        let _l = crate::harness::codex::server::tests::running(&t.sys, t.t.path(), "0.172.0");
+        t.sys.reply("thread/loaded/list", json!({"data": [CID]}));
+        t.sys.reply_error("thread/read", "boom");
+        let r = runner();
+        let mut said = Said::default();
+        // The teardown goes on: the session is the server's to stop.
+        execute(&t.ctx(), &stop_plan(false), &Runners::only(&r), &mut said).unwrap();
+        assert_eq!(
+            said.0,
+            ["couldn't stop feat's codex background session: yo's Codex server: thread/read: boom"]
+        );
+    }
+
+    #[test]
+    fn a_takeover_whose_server_wont_start_opens_no_tab() {
+        let t = codex(false);
+        let p = reach(&t, &ResumeOpts::default());
+        let r = runner();
+        // No server, and the one yo starts never listens (the fake).
+        let e = execute(&t.ctx(), &p, &Runners::only(&r), &mut Said::default()).unwrap_err();
+        assert!(
+            e.to_string().starts_with("yo's Codex server didn't start"),
+            "{e}"
+        );
+        assert!(r.calls().is_empty(), "{:?}", r.calls());
+    }
+
+    #[test]
+    fn a_send_to_one_that_needs_you_says_it_still_will() {
+        let t = codex(true);
+        let wt = t.entry().record.worktree;
+        // Working, by its rollout, with a prompt its hook logged since.
+        FakeCodex { sys: &t.sys }.rollout(
+            "2026/11/26",
+            CID,
+            &wt,
+            "2026-11-26T08:00:00.000Z",
+            "vscode",
+            "Plucky Gary",
+        );
+        let c = t.ctx();
+        let live = c.live();
+        let l = live.iter().find(|l| l.id == CID).unwrap();
+        crate::events::EventLog::new(&*t.sys, &c.paths)
+            .append(&crate::events::Event {
+                v: 1,
+                ts: l.updated_at + 1,
+                machine: crate::machine::MachineId("m".into()),
+                harness: Some("codex".into()),
+                session: Some(CID.into()),
+                key: None,
+                kind: crate::events::EventKind::NeedsInput {
+                    why: "permission_prompt".into(),
+                },
+            })
+            .unwrap();
+        let p = reach(&t, &message("hi"));
+        assert!(
+            matches!(&p.actions[..], [Action::SendBackground { .. }]),
+            "{p:?}"
+        );
+        assert_eq!(
+            p.notes,
+            [Note::Warn(
+                "feat is waiting on you (permission prompt): your message goes in, and it still waits; yo feat takes it over to answer".into()
+            )]
+        );
     }
 
     #[test]
