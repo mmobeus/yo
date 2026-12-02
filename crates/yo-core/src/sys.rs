@@ -85,6 +85,10 @@ pub struct CommandSpec {
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, String)>,
     pub stdin: Option<Vec<u8>>,
+    /// How long [`CommandRunner::run`] waits for it. Past that it's
+    /// killed, with its children, and its [`Output`] is what it wrote
+    /// until then, `timed_out`. `None`: as long as it takes.
+    pub timeout: Option<Duration>,
 }
 
 impl CommandSpec {
@@ -113,6 +117,11 @@ impl CommandSpec {
         self.cwd = Some(dir.into());
         self
     }
+
+    pub fn timeout(mut self, limit: Duration) -> Self {
+        self.timeout = Some(limit);
+        self
+    }
 }
 
 /// How a command ended.
@@ -122,6 +131,9 @@ pub struct Output {
     pub status: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    /// It ran past its [`CommandSpec::timeout`] and was killed: `stdout`
+    /// and `stderr` are what it wrote until then.
+    pub timed_out: bool,
 }
 
 impl Output {
@@ -291,6 +303,9 @@ impl CommandRunner for RealSys {
         });
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn()?;
+        if let Some(limit) = spec.timeout {
+            return run_until(child, spec.stdin.clone(), limit);
+        }
         if let (Some(input), Some(mut pipe)) = (&spec.stdin, child.stdin.take()) {
             pipe.write_all(input)?;
         }
@@ -299,6 +314,7 @@ impl CommandRunner for RealSys {
             status: out.status.code(),
             stdout: out.stdout,
             stderr: out.stderr,
+            timed_out: false,
         })
     }
 
@@ -369,6 +385,95 @@ impl ProcessTable for RealSys {
     }
 }
 
+/// Waits for `child` until `limit`, then kills it and its children
+/// (`pkill -P`, so a `sh -c`'s command goes too). Its input is written,
+/// and its output read, on threads of their own, so a child that stops
+/// reading or writing can't hold yo past the deadline; what it wrote until
+/// it ended (or was killed) is kept.
+fn run_until(
+    mut child: std::process::Child,
+    stdin: Option<Vec<u8>>,
+    limit: Duration,
+) -> io::Result<Output> {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Instant;
+
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        // A failed write (it exited first) shows in its output and status.
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&input);
+        });
+    }
+    let (done, finished) = mpsc::channel::<()>();
+    let mut bufs = Vec::new();
+    let mut readers = 0;
+    for pipe in [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ] {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        if let Some(mut pipe) = pipe {
+            let (buf, done) = (Arc::clone(&buf), done.clone());
+            readers += 1;
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while let Ok(n) = pipe.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    if let Ok(mut b) = buf.lock() {
+                        b.extend_from_slice(&chunk[..n]);
+                    }
+                }
+                let _ = done.send(());
+            });
+        }
+        bufs.push(buf);
+    }
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if start.elapsed() >= limit {
+            timed_out = true;
+            let pid = child.id().to_string();
+            let _ = Command::new("pkill")
+                .args(["-KILL", "-P", &pid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // Its output ends when it does, unless something it started still
+    // holds it: a short grace, then what's been read.
+    let grace = Instant::now() + Duration::from_secs(1);
+    for _ in 0..readers {
+        let left = grace.saturating_duration_since(Instant::now());
+        if finished.recv_timeout(left).is_err() {
+            break;
+        }
+    }
+    let take = |b: &Arc<Mutex<Vec<u8>>>| b.lock().map(|b| b.clone()).unwrap_or_default();
+    Ok(Output {
+        status: status.code(),
+        stdout: take(&bufs[0]),
+        stderr: take(&bufs[1]),
+        timed_out,
+    })
+}
+
 /// One `ps` column for one pid; `None` when there's no such process.
 fn ps_field(pid: u32, field: &str) -> Option<String> {
     let out = Command::new("ps")
@@ -436,6 +541,30 @@ mod tests {
         // The leader has gone (a pipeline's first command), or nothing.
         assert_eq!(foreground_leader("  101   102\n  103   102\n"), None);
         assert_eq!(foreground_leader(""), None);
+    }
+
+    #[test]
+    fn a_run_past_its_deadline_is_killed_keeping_what_it_wrote() {
+        let started = std::time::Instant::now();
+        let spec = CommandSpec::new("sh")
+            .args(["-c", "echo started; sleep 30"])
+            .timeout(Duration::from_millis(300));
+        let out = RealSys.run(&spec).unwrap();
+        assert!(out.timed_out && !out.success(), "{out:?}");
+        assert_eq!(out.text(), "started");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // One that ends in time is as it would be without a deadline.
+        let mut spec = CommandSpec::new("sh")
+            .args(["-c", "cat; echo done >&2"])
+            .timeout(Duration::from_secs(30));
+        spec.stdin = Some(b"in".to_vec());
+        let out = RealSys.run(&spec).unwrap();
+        assert!(!out.timed_out && out.success(), "{out:?}");
+        assert_eq!(
+            (out.stdout, out.stderr),
+            (b"in".to_vec(), b"done\n".to_vec())
+        );
     }
 
     #[test]

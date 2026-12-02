@@ -519,7 +519,7 @@ fn action(a: &Action) -> String {
         } => format!(
             "type into the tab of pid {pid} ({}), without bringing it forward: {m}{}",
             tty.as_deref().unwrap_or("no terminal"),
-            relayed(relay.as_deref()),
+            relayed(relay.as_ref().map(|r| r.name.as_str())),
         ),
         Action::Focus {
             pid,
@@ -534,10 +534,13 @@ fn action(a: &Action) -> String {
                 .as_deref()
                 .map(|m| format!(", then type: {m}"))
                 .unwrap_or_default(),
-            relayed(relay.as_deref()),
+            relayed(relay.as_ref().map(|r| r.name.as_str())),
         ),
         Action::Relay { to, message, .. } => {
-            format!("relay to {to}, as another session's message: {message}")
+            format!(
+                "relay to {}, as another session's message: {message}",
+                to.name
+            )
         }
         Action::StartBackground {
             label,
@@ -582,8 +585,8 @@ fn action(a: &Action) -> String {
                     "type into the tab taking it over{at}, if one still is, without bringing it forward: {}\n      (if none is: relay it{})",
                     message.as_deref().unwrap_or_default(),
                     relay
-                        .as_deref()
-                        .map(|t| format!(" to {t}"))
+                        .as_ref()
+                        .map(|t| format!(" to {}", t.name))
                         .unwrap_or_else(|| ", which can't reach it: not delivered".into()),
                 );
             }

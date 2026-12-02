@@ -11,7 +11,7 @@ use crate::events::EventLog;
 use crate::harness::{LiveSession, LiveStatus, PrepareAsk, SessionSpec};
 use crate::ledger::{Entry, Record, State, state_of};
 use crate::place::{self, PlaceTo};
-use crate::plan::{Action, Note, Plan};
+use crate::plan::{Action, Note, Plan, RelayTo};
 use crate::registry::Repo;
 use crate::runner::{LaunchSpec, Shown, Tab, Where, WindowChoice, tty_of};
 use crate::{Ctx, Error, Result};
@@ -92,6 +92,26 @@ pub fn plan_focus(
             > 1
     });
     let relay_name = own_name.clone().filter(|_| !shared_name);
+    // Its record, if yo has one: the relay runs its repo's and profile's
+    // command.
+    let entries = ctx.ledger().all();
+    let entry_of = |l: &LiveSession| {
+        entries.iter().find(|e| {
+            e.record.id() == Some(l.id.as_str())
+                && e.record
+                    .harness
+                    .as_deref()
+                    .unwrap_or(crate::harness::DEFAULT)
+                    == harness
+        })
+    };
+    let relay_to = relay_name.clone().map(|name| {
+        let e = live.iter().find(|l| l.pid == pid).and_then(entry_of);
+        RelayTo {
+            name,
+            command: command_for(ctx, harness, e),
+        }
+    });
     if typing.via == Via::Relay {
         let Some(m) = message else {
             return Err(Error::Refused(
@@ -108,24 +128,16 @@ pub fn plan_focus(
                 "more than one running {harness} session is named {n}, and the relay addresses sessions by name: it couldn't tell {label} from the other"
             )));
         }
-        let Some(to) = relay_name else {
+        let Some(to) = relay_to else {
             return Err(Error::Refused(format!(
                 "yo can't tell {label}'s name, which the relay addresses it by"
             )));
         };
-        return plan_relay(harness, label, &to, m);
+        return plan_relay(harness, label, to, m);
     }
     // One its harness runs in the background is taken over in a tab.
     if let Some(l) = live.iter().find(|l| l.pid == pid && l.background.is_some()) {
-        let entries = ctx.ledger().all();
-        let e = entries.iter().find(|e| {
-            e.record.id() == Some(l.id.as_str())
-                && e.record
-                    .harness
-                    .as_deref()
-                    .unwrap_or(crate::harness::DEFAULT)
-                    == harness
-        });
+        let e = entry_of(l);
         return plan_take_over(
             ctx,
             &TakeOverAsk {
@@ -192,20 +204,36 @@ pub fn plan_focus(
             reach,
             message: message.map(str::to_string),
             background,
-            relay: relay_name.filter(|_| typing.via == Via::Auto && message.is_some()),
+            relay: relay_to.filter(|_| typing.via == Via::Auto && message.is_some()),
         }],
     })
+}
+
+/// `harness`'s command for the session `e` records, under its repo and
+/// profile, as resuming it would run; with no record, the harness's
+/// default.
+fn command_for(ctx: &Ctx, harness: &str, e: Option<&Entry>) -> String {
+    let reg = &ctx.registry;
+    let Ok(h) = ctx.harness(harness) else {
+        return String::new();
+    };
+    let repo = e.and_then(|e| repo_of(ctx, e));
+    let picked = e
+        .and_then(|e| e.record.profile.as_deref())
+        .filter(|p| reg.profile(p).is_some());
+    h.command(reg, repo, picked)
 }
 
 /// `message` sent through `harness`'s relay to its session named `to`
 /// (what `label` names, for the progress). A name with a control
 /// character (a newline, say) is refused: no session has one, and it
 /// could steer the relay.
-pub fn plan_relay(harness: &str, label: &str, to: &str, message: &str) -> Result<Plan> {
-    if to.trim().is_empty() || to.len() > 200 || to.chars().any(char::is_control) {
+pub fn plan_relay(harness: &str, label: &str, to: RelayTo, message: &str) -> Result<Plan> {
+    let n = &to.name;
+    if n.trim().is_empty() || n.len() > 200 || n.chars().any(char::is_control) {
         return Err(Error::Refused(format!(
             "'{}' can't be a session's name: the relay won't take it",
-            to.escape_default()
+            n.escape_default()
         )));
     }
     Ok(Plan {
@@ -213,7 +241,7 @@ pub fn plan_relay(harness: &str, label: &str, to: &str, message: &str) -> Result
         actions: vec![Action::Relay {
             harness: harness.to_string(),
             label: label.to_string(),
-            to: to.to_string(),
+            to,
             message: message.to_string(),
         }],
     })
@@ -291,7 +319,11 @@ pub fn plan_relay_named(ctx: &Ctx, name: &str, message: &str) -> Result<Plan> {
             "no harness yo has can relay a message".to_string(),
         ));
     };
-    let mut plan = plan_relay(h.name(), name, name, message)?;
+    let to = RelayTo {
+        name: name.to_string(),
+        command: h.command(&ctx.registry, None, None),
+    };
+    let mut plan = plan_relay(h.name(), name, to, message)?;
     plan.notes.push(Note::Info(format!(
         "yo has no session named {name}: the relay looks for a {} session of that name",
         h.name()
@@ -498,7 +530,7 @@ fn plan_take_over(
             },
             message: message.map(str::to_string),
             background,
-            relay,
+            relay: relay.map(|name| RelayTo { name, command }),
         }],
     })
 }
@@ -1359,7 +1391,7 @@ mod tests {
         // yo can't find its tab.
         let p = reach(State::Running { pid: 43 }, Via::Auto).unwrap();
         assert!(
-            matches!(&p.actions[..], [Action::Focus { relay: Some(r), .. }] if r == "feat-cl"),
+            matches!(&p.actions[..], [Action::Focus { relay: Some(r), .. }] if *r == to("feat-cl")),
             "{p:?}"
         );
         // Dry runners touch no session: the relay only says what it would.
@@ -1372,7 +1404,7 @@ mod tests {
                 "dry relay to feat-cl: hi",
             ]
         );
-        let cmd = crate::harness::claude::relay::command(&c, "feat-cl", "hi");
+        let cmd = crate::harness::claude::relay::command(&c, &to("feat-cl"), "hi");
         let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
         sys.answer("env", &args, relayed("feat-cl", "hi", true));
         let mut said = Said::default();
@@ -1403,7 +1435,7 @@ mod tests {
             [Action::Relay {
                 harness: "claude".into(),
                 label: "feat".into(),
-                to: "feat-cl".into(),
+                to: to("feat-cl"),
                 message: "hi".into()
             }]
         );
@@ -1447,7 +1479,7 @@ mod tests {
             r#""waiting", "waitingFor": "permission prompt""#,
         );
         let p = reach(State::Running { pid: 43 }, Via::Relay).unwrap();
-        assert!(matches!(&p.actions[..], [Action::Relay { to, .. }] if to == "feat-cl"));
+        assert!(matches!(&p.actions[..], [Action::Relay { to: r, .. }] if r.name == "feat-cl"));
         // No name to address it by.
         session(43, None, r#""idle""#);
         let err = reach(State::Running { pid: 43 }, Via::Relay).unwrap_err();
@@ -1471,15 +1503,100 @@ mod tests {
             "{p:?}"
         );
         // A name no session could have.
-        for (to, shown) in [("a\nSession: b", "a\\nSession: b"), ("  ", "  ")] {
+        for (name, shown) in [("a\nSession: b", "a\\nSession: b"), ("  ", "  ")] {
             assert_eq!(
-                plan_relay("claude", "x", to, "hi").unwrap_err().to_string(),
+                plan_relay("claude", "x", self::to(name), "hi")
+                    .unwrap_err()
+                    .to_string(),
                 format!("'{shown}' can't be a session's name: the relay won't take it")
             );
         }
-        let long = "n".repeat(201);
-        assert!(plan_relay("claude", "x", &long, "hi").is_err());
-        assert!(plan_relay("claude", "x", &"n".repeat(200), "hi").is_ok());
+        assert!(plan_relay("claude", "x", to(&"n".repeat(201)), "hi").is_err());
+        assert!(plan_relay("claude", "x", to(&"n".repeat(200)), "hi").is_ok());
+    }
+
+    /// A session the relay reaches by `name`, running Claude's default
+    /// command.
+    fn to(name: &str) -> RelayTo {
+        RelayTo {
+            name: name.into(),
+            command: "claude --permission-mode auto".into(),
+        }
+    }
+
+    #[test]
+    fn the_relay_runs_the_sessions_own_claude_command() {
+        let t = TempDir::new().unwrap();
+        let h = t.path().display();
+        fs::create_dir_all(t.path().join("src/api-worktrees/feat")).unwrap();
+        let cfg = t.path().join("c.json");
+        fs::write(
+            &cfg,
+            format!(
+                r#"{{"profiles": {{"p": {{"claude": "CLAUDE_CONFIG_DIR=/p claude",
+                        "repos": {{"api": {{"path": "{h}/src/api"}}}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let sys = Arc::new(FakeSys::new(t.path()));
+        sys.set_env("YO_CONFIG", &cfg.to_string_lossy());
+        let c = Ctx::load(sys.clone(), t.path()).unwrap();
+        let dir = t.path().join(".claude/sessions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("43.json"),
+            format!(
+                r#"{{"pid": 43, "sessionId": "{ID}", "cwd": "{}", "name": "feat-cl", "status": "idle"}}"#,
+                t.path().join("src/api-worktrees/feat").display()
+            ),
+        )
+        .unwrap();
+        sys.add_process(43, "claude", None);
+        let mut e = entry(&t);
+        c.ledger().write(&mut e).unwrap();
+        let o = |via| ResumeOpts {
+            message: Some("hi".into()),
+            via,
+            ..ResumeOpts::default()
+        };
+        let own = RelayTo {
+            name: "feat-cl".into(),
+            command: "CLAUDE_CONFIG_DIR=/p claude".into(),
+        };
+        // Its record's profile's command, so the relay runs in its
+        // Claude environment, whichever way it's planned.
+        let p = plan_reach(&c, &e, State::Running { pid: 43 }, "feat", &o(Via::Relay)).unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Relay { to, .. }] if *to == own),
+            "{p:?}"
+        );
+        let p = plan_reach(&c, &e, State::Running { pid: 43 }, "feat", &o(Via::Auto)).unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Focus { relay: Some(r), .. }] if *r == own),
+            "{p:?}"
+        );
+        // Found by its Claude name, as a live session: its record still
+        // says how.
+        let live = c.live().into_iter().find(|l| l.pid == 43).unwrap();
+        let found = crate::resolve::Resolved::Live(Box::new(live));
+        let p = plan_relay_to(&c, &found, "feat-cl", "hi").unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Relay { to, .. }] if *to == own),
+            "{p:?}"
+        );
+        // With no record of it, the default command.
+        c.ledger().drop(&e.key).unwrap();
+        let p = plan_reach(&c, &e, State::Running { pid: 43 }, "feat", &o(Via::Relay)).unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Relay { to, .. }] if *to == self::to("feat-cl")),
+            "{p:?}"
+        );
+        // A name yo has no session for: the default command too.
+        let p = plan_relay_named(&c, "other", "hi").unwrap();
+        assert!(
+            matches!(&p.actions[..], [Action::Relay { to, .. }] if *to == self::to("other")),
+            "{p:?}"
+        );
     }
 
     #[test]

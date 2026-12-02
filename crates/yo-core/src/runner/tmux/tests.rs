@@ -49,6 +49,7 @@ fn no_server() -> Output {
         status: Some(1),
         stdout: Vec::new(),
         stderr: b"no server running on /tmp/tmux-501/default\n".to_vec(),
+        timed_out: false,
     }
 }
 

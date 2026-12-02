@@ -169,10 +169,10 @@ pub enum Action {
         message: Option<String>,
         /// Typed without bringing its tab forward (only with a message).
         background: bool,
-        /// Its name to its harness's relay, if it has one
+        /// It as its harness's relay reaches it, if it has one
         /// ([`crate::harness::Harness::relay`]): where `message` goes when
         /// yo can't find its tab.
-        relay: Option<String>,
+        relay: Option<RelayTo>,
     },
     /// Starts a session in the background through its harness
     /// ([`crate::harness::Harness::background`]): runs `argv` in `dir`,
@@ -212,18 +212,30 @@ pub enum Action {
         launch: LaunchSpec,
         message: Option<String>,
         background: bool,
-        relay: Option<String>,
+        relay: Option<RelayTo>,
     },
     /// `message` sent through `harness`'s relay
-    /// ([`crate::harness::Harness::relay`]) to its session named `to`,
-    /// which gets it as another session's, not its person's.
+    /// ([`crate::harness::Harness::relay`]) to its session `to`, which
+    /// gets it as another session's, not its person's.
     Relay {
         harness: String,
         /// What the progress calls it.
         label: String,
-        to: String,
+        to: RelayTo,
         message: String,
     },
+}
+
+/// A running session as its harness's relay reaches it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayTo {
+    /// Its name, which the relay addresses it by.
+    pub name: String,
+    /// The harness's command the relay runs (shell words), as configured
+    /// for the session's repo and profile when yo has its record, so the
+    /// relay runs in the session's own environment (Claude's
+    /// `CLAUDE_CONFIG_DIR`); else the harness's default.
+    pub command: String,
 }
 
 /// The branch a new worktree checks out.
@@ -762,24 +774,25 @@ fn relay_one(
     ctx: &Ctx,
     runners: &Runners<'_>,
     harness: &str,
-    to: &str,
+    to: &RelayTo,
     message: &str,
     out: &mut dyn Report,
 ) -> Result<()> {
+    let RelayTo { name: to_name, .. } = to;
     let Some(relay) = ctx.harness(harness)?.relay() else {
         return Err(Error::Refused(format!(
-            "{harness} has no relay; your message was not delivered to {to}"
+            "{harness} has no relay; your message was not delivered to {to_name}"
         )));
     };
     if !runners.ends_sessions() {
-        out.note(&Note::Detail(format!("dry relay to {to}: {message}")));
+        out.note(&Note::Detail(format!("dry relay to {to_name}: {message}")));
         return Ok(());
     }
     let how = relay
         .send(ctx, to, message)
-        .map_err(|e| Error::Failed(format!("your message was not delivered to {to}: {e}")))?;
+        .map_err(|e| Error::Failed(format!("your message was not delivered to {to_name}: {e}")))?;
     out.note(&Note::Detail(format!(
-        "delivered to {to} {how}: it reads as another session's message, not yours"
+        "delivered to {to_name} {how}: it reads as another session's message, not yours"
     )));
     Ok(())
 }
