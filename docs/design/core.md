@@ -1591,8 +1591,10 @@ As built in step 3 (#166, with #158's design), checked against Codex
   the socket's path, `server.json` (its pid and the command it runs), and
   its log. It has to match the `codex` the TUI runs, so yo restarts it when
   `codex --version` (or the configured program) differs from what its
-  `initialize` answer says, but only when no thread is loaded; until then
-  it's used as it is, and yo says so.
+  `initialize` answer says, but only when no thread is loaded. Until then
+  an older or newer one is used as it is, and yo says so; one running
+  another program (another `CODEX_HOME`, say) is refused, since its
+  account, trust and sandbox config aren't this session's.
 - **The socket (#158):** Codex always makes `PATH` a link to a socket in
   `/tmp/codex-daemon-UID/<hash>` (a `0600` socket in a `0700` directory),
   however short `PATH` is, and removes both when it exits: a short path

@@ -484,7 +484,9 @@ An idle thread nobody's connected to unloads from the server about a
 minute after it goes idle; `yo sessions` then says `ready`, and taking it
 over or sending to it loads it again. yo restarts its server when `codex`
 is upgraded (or the configured command changes), but only once no thread is
-loaded on it: until then, it uses the old one and says so. Its files are in
+loaded on it. Until then, after an upgrade it uses the old one and says so;
+for another command (another `CODEX_HOME`, say), whose account and config
+aren't the old one's, it refuses, saying why. Its files are in
 `~/.local/state/yo/codex/`, and its socket is checked before every
 connection: Codex makes it a link to a socket in `/tmp/codex-daemon-UID/`,
 and yo refuses one that anyone but you could reach.
