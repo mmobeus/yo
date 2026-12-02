@@ -24,6 +24,7 @@ as `--flag=value` or `--flag value`.
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. A [background session](#background-sessions) is stopped through its harness (`claude stop`, or Codex's turn interrupted; its conversation kept), never signalled, and the tab taking it over is closed if it still is. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
+| `yo messages [SESSION] [--from=SESSION] [-o json] [--watch]` | the messages between sessions, oldest first: who sent each to whom, how, and whether yo could confirm who sent it ([`yo messages`](#yo-messages)) |
 | `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a Claude [background session](#background-sessions) starts again in the background (a Codex one needs nothing: it starts again when taken over or sent to); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
@@ -134,6 +135,58 @@ changes, so `(no tab)` can lag by that much. Like `yo sessions`, it records
 running sessions it finds in a registered clone's worktrees, without saying
 so.
 
+### `yo messages`
+
+The messages sessions sent each other, and those yo delivered, from the
+[event log](#the-event-log), oldest first:
+
+```
+WHEN  FROM       TO         VIA    STATE      TEXT
+12m   me-home    retry-fix  peer   confirmed  Also check the timeout path
+3m    retry-fix  me-home    peer   confirmed  Done: PR #212, tests pass
+1m    you        cx-review  typed  sent       Rebase on main first
+```
+
+| flag | what it does |
+| --- | --- |
+| `SESSION` | only those to or from that session (its yo name, its harness's name, or its id) |
+| `--from=SESSION` | only those to or from that session or one it started (recorded with `--from` naming it), as `yo sessions --from` lists them |
+| `-o json` | every field: `ts` (unix ms), `from` (`null`: yo, from a shell), `from_session` and `to_session` (the harness's ids, where yo knows them), `to`, `via`, `state` and `text` |
+| `--watch` | the newest that fit the terminal, redrawn every 2 seconds until ctrl-c; it needs a terminal |
+
+- **`FROM`, `TO`:** each session's yo name, else the name its harness
+  knows it by (Claude's, which a `/rename` changes), else its id. A
+  message yo delivered from a shell is from `you`.
+- **`VIA`:** `peer` is a session's own message (Claude's `SendMessage`);
+  `typed`, `background` and `relay` are yo's deliveries: typed into its tab
+  (`yo NAME 'text'`, for Claude and Codex alike), through a background
+  session's server (Codex's), or through [the relay](#yo-name).
+- **`STATE`:** a message from another session arrives as text naming its
+  sender, which a prompt could also carry. So yo calls the sender
+  `confirmed` only when the log also has that session sending it: to this
+  session, with the same text, within 90 seconds (a relayed message: yo's
+  own send through the relay). Otherwise it's `claimed`: only the message
+  says who sent it. A message logged only as sent is `sent`, or `not sent`
+  when it didn't go (Claude's `SendMessage` found no one).
+- **`TEXT`:** the start of it, as the log keeps it (200 characters, on one
+  line); none when `eventText` is off. With no text there's nothing to
+  compare, so nothing is `confirmed`.
+
+What's logged, and so what shows:
+
+- A message between two Claude sessions yo launched is logged at both
+  ends, and shows once. With one end outside yo, only yo's end shows.
+- A Claude session's message names it by its Claude name, which yo
+  launched it with as its yo name. Renamed in Claude since, it sends under
+  the new name, which yo knows for it only once it has logged that session
+  receiving a message under it; until then, its messages show as
+  `claimed`.
+- A message to a Claude session's own subagents isn't one between
+  sessions, and stays a tool call.
+- yo logs a delivery only once it has made it: not on a dry run, and not
+  when it fails. A message to a stopped session, which yo resumes with it
+  as its first prompt, isn't logged.
+
 ### `yo tui`
 
 The same rows as `yo sessions`, in the same order, looked at again every 2
@@ -182,13 +235,22 @@ request for you (a permission prompt or a question) or a turn done. Tool
 calls by subagents, and Claude Code's own background-task notices, are left
 out.
 
+A message is a line of its own (`message`, with `dir`: `sent` or
+`received`, `from`, `to`, `text`, `via` and `ok`), which
+[`yo messages`](#yo-messages) reads: a prompt that's another session's
+message (it arrives in a `<cross-session-message …>` envelope naming its
+sender) rather than a prompt, so it isn't the session's last prompt, and
+`SendMessage` to another session rather than a tool used. yo also logs the
+messages it delivers itself (`yo NAME 'text'`, and the relay), from any
+session or shell, Codex's included.
+
 yo's status line (`statusline.sh`) also hands its input to `yo _usage`, which
 adds the session's cost and context use: a line each time Claude Code runs the
 status line, about one or two per response. It finds yo through `YO_BIN`,
 which the settings layer sets, so a Claude session yo didn't launch logs
 nothing.
 
-**What it holds.** Prompt text and a summary of each tool call (its
+**What it holds.** Prompt and message text and a summary of each tool call (its
 description, else its command, file, pattern or address), each cut to 200
 characters. A command or prompt can carry a secret, so the directory and
 files are readable only by you (`0700`, `0600`), and days older than 14 are
@@ -196,7 +258,7 @@ deleted.
 
 **Turning the text off.** `defaults.eventText: false` (or
 `YO_EVENT_TEXT=false` in the session's environment) keeps the events and tool
-names without any prompt or summary text, from the next event on. What's
+names without any prompt, message or summary text, from the next event on. What's
 already written stays until it's pruned, or you delete it. If the hook can't
 read the config, it keeps no text.
 

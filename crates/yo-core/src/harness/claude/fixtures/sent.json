@@ -1,0 +1,25 @@
+{
+  "session_id": "22e1ea3b-69ef-4a70-bd22-e3f66662d8e0",
+  "transcript_path": "/w/t.jsonl",
+  "cwd": "/w",
+  "prompt_id": "a8d9d97b-24bc-443f-b77a-bdfe4161e03c",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "SendMessage",
+  "tool_input": {
+    "to": "spike-rx",
+    "summary": "Send two-line PONG message to spike-rx",
+    "message": "Line one of the spike.\nLine two: PONG please."
+  },
+  "tool_response": {
+    "success": true,
+    "message": "“Send two-line PONG message to spike-rx” → spike-rx (another Claude session on this machine; in that session's inbox, not yet read by its Claude — a [Cross-session delivery notice] follows if that session holds it (usually a different permission mode) or refuses it)",
+    "display": "“Send two-line PONG message to spike-rx” → sent to spike-rx — another Claude session on this machine",
+    "msg_id": "65e5f9fa-2162-4c9f-926e-10d9180a9b35"
+  },
+  "tool_use_id": "toolu_01VcTLmpWfoeLsS1CKKAR4Xv",
+  "duration_ms": 170
+}

@@ -26,6 +26,7 @@ pub mod github;
 pub mod harness;
 pub mod ledger;
 pub mod machine;
+pub mod messages;
 pub mod naming;
 pub mod ojson;
 pub mod paths;

@@ -565,6 +565,55 @@ fn watch_fits_the_terminal_and_needs_one() {
 }
 
 #[test]
+fn messages_say_what_claimed_means_and_when_none_match() {
+    let (t, sys) = sandbox(None);
+    let got = serde_json::json!({"hook_event_name": "UserPromptSubmit", "session_id": "s",
+        "session_title": "rx",
+        "prompt": "<cross-session-message from-name=\"tx\">\nping\n</cross-session-message>"});
+    yo_core::events::hook(sys.clone(), None, &got.to_string());
+    let out = yo(&sys, t.path(), &["messages"]);
+    assert_eq!(
+        out.out,
+        "WHEN  FROM  TO  VIA   STATE    TEXT\n\
+         0s    tx    rx  peer  claimed  ping\n\
+         \n\
+         claimed = only the message says who sent it; confirmed = its sender logged sending it too\n",
+        "{}",
+        out.err
+    );
+    let none = yo(&sys, t.path(), &["messages", "nobody"]);
+    assert_eq!(none.out, "no messages match\n");
+}
+
+#[test]
+fn messages_watch_shows_the_newest_that_fit() {
+    let (t, sys) = sandbox(None);
+    let (code, _, err) = watch(&sys, t.path(), &["messages", "--watch"], 1);
+    assert_eq!((code, err.as_str()), (1, "yo: --watch needs a terminal\n"));
+    sys.set_interactive();
+    for (i, text) in ["one", "two", "three", "four"].iter().enumerate() {
+        sys.set_now(1_795_953_600 + i as u64);
+        let sent = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "s",
+            "tool_name": "SendMessage", "tool_input": {"to": "rx", "message": text},
+            "tool_response": {"success": false}});
+        yo_core::events::hook(sys.clone(), None, &sent.to_string());
+    }
+    // A header and the two newest on a four-row terminal (the last row is
+    // the cursor's), with no legend.
+    sys.answer_ok("stty", &["-f", "/dev/tty", "size"], "4 80\n");
+    let (code, seen, err) = watch(&sys, t.path(), &["messages", "--watch"], 1);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        seen,
+        "\x1b[H\x1b[2J\x1b[H\x1b[?7l\
+         WHEN  FROM  TO  VIA   STATE     TEXT\x1b[K\n\
+         1s    s     rx  peer  not sent  three\x1b[K\n\
+         0s    s     rx  peer  not sent  four\x1b[K\n\
+         \x1b[J\x1b[?7h"
+    );
+}
+
+#[test]
 fn tui_needs_a_terminal() {
     let (t, sys) = sandbox(None);
     let got = yo(&sys, t.path(), &["tui"]);
@@ -1925,6 +1974,10 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
         out.out
     );
 
+    // A dry run delivers nothing, so logs no message.
+    let none = yo(&sys, t.path(), &["messages"]);
+    assert_eq!(none.out, "no messages in the event log\n", "{}", none.err);
+
     sys.answer_ok("osascript", &["-", "/dev/ttys009", "", "hi"], "typed\n");
     let out = yo(&sys, t.path(), &["--no-focus", "feat", "hi"]);
     assert_eq!(out.code, 0, "{}", out.err);
@@ -1934,6 +1987,13 @@ fn no_focus_types_the_message_and_leaves_the_tab_where_it_is() {
         ),
         "{}",
         out.out
+    );
+    // Typed from a shell: from you, and nothing logged it received.
+    let out = yo(&sys, t.path(), &["messages"]);
+    assert_eq!(
+        out.out,
+        "WHEN  FROM  TO    VIA    STATE  TEXT\n\
+         0s    you   feat  typed  sent   hi\n"
     );
     // Only the typing script ran: nothing was brought forward.
     let osa: Vec<_> = sys
@@ -2078,6 +2138,13 @@ fn via_relay_sends_as_another_session() {
         out.out,
         "==> feat: sending your message through the relay;\n        \
          delivered to feat with SendMessage, from yo-relay: it reads as another session's message, not yours\n"
+    );
+    let json = yo(&sys, t.path(), &["messages", "feat", "-o", "json"]);
+    let got: serde_json::Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(
+        got,
+        serde_json::json!([{"ts": got[0]["ts"], "from": null, "from_session": null,
+            "to": "feat", "to_session": null, "via": "relay", "state": "sent", "text": "hi"}])
     );
 
     // By default, a session whose tab yo can't find gets it relayed.

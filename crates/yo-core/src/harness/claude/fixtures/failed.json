@@ -1,0 +1,24 @@
+{
+  "session_id": "6d0ab341-8da8-4ced-8c6f-309998bdf3a9",
+  "transcript_path": "/w/t.jsonl",
+  "cwd": "/w",
+  "prompt_id": "c567b8f8-a19d-478f-a27a-325a7cd06345",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "SendMessage",
+  "tool_input": {
+    "to": "spike-nobody",
+    "summary": "Send greeting to spike-nobody session",
+    "message": "hi"
+  },
+  "tool_response": {
+    "success": false,
+    "message": "No agent named 'spike-nobody' is reachable.\nCheck the spelling, or use the agent ID from a background agent's spawn result.",
+    "display": "Not sent — no agent named 'spike-nobody' is reachable."
+  },
+  "tool_use_id": "toolu_017tGBKxjFWveMCuPgKKhVNv",
+  "duration_ms": 13
+}

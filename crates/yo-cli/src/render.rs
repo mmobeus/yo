@@ -6,13 +6,14 @@ use yo_core::Ctx;
 use yo_core::events::clean;
 use yo_core::harness::LiveSession;
 use yo_core::ledger::Entry;
+use yo_core::messages::{Message, State};
 use yo_core::plan::{Action, BranchSpec, Note, Plan, Report};
 use yo_core::registry::Mode;
 use yo_core::runner::Shown;
 use yo_core::runner::{LaunchSpec, Launched};
 use yo_core::status::{Filter, Listing, SessionStatus, Status, Want, statuses};
 
-use crate::cli::{Column, Output, Sessions};
+use crate::cli::{Column, Messages as MessagesArgs, Output, Sessions};
 
 /// `yo help`: the guide, then what yo can see.
 pub fn help(ctx: &Ctx) -> String {
@@ -252,7 +253,13 @@ fn table(rows: &[SessionStatus], columns: &[Column], now: i64) -> String {
         rows.iter()
             .map(|r| columns.iter().map(|c| cell(r, *c, now)).collect()),
     );
-    let widths: Vec<usize> = (0..columns.len())
+    grid(&lines)
+}
+
+/// `lines` (a header first), each column as wide as its longest cell.
+fn grid(lines: &[Vec<String>]) -> String {
+    let n = lines.first().map_or(0, Vec::len);
+    let widths: Vec<usize> = (0..n)
         .map(|i| {
             lines
                 .iter()
@@ -336,6 +343,60 @@ fn cell(s: &SessionStatus, c: Column, now: i64) -> String {
             .as_deref()
             .map_or_else(|| "-".into(), |p| clean(p, CELL)),
     }
+}
+
+/// `yo messages`: a line per message, oldest first, then what its sender
+/// check means. Or every field, as JSON. `last`: only that many of the
+/// newest (what fits a `--watch` redraw), with no legend.
+pub fn messages(
+    list: &[Message],
+    sel: &MessagesArgs,
+    now: i64,
+    last: Option<usize>,
+) -> serde_json::Result<String> {
+    if sel.output.is_some() {
+        return Ok(serde_json::to_string_pretty(list)? + "\n");
+    }
+    if list.is_empty() {
+        return Ok(if sel.session.is_some() || sel.from.is_some() {
+            "no messages match\n".to_string()
+        } else {
+            "no messages in the event log\n".to_string()
+        });
+    }
+    let shown = &list[last.map_or(0, |n| list.len().saturating_sub(n))..];
+    let mut lines = vec![
+        ["WHEN", "FROM", "TO", "VIA", "STATE", "TEXT"]
+            .map(str::to_string)
+            .to_vec(),
+    ];
+    for m in shown {
+        // The core has cleaned each name for printing.
+        let from = m.from.clone().unwrap_or_else(|| "you".to_string());
+        let text = if m.text.is_empty() {
+            "-".to_string()
+        } else {
+            clean(&m.text, CELL)
+        };
+        lines.push(vec![
+            age(now - m.ts.div_euclid(1000)),
+            from,
+            m.to.clone(),
+            m.via.name().to_string(),
+            m.state.name().to_string(),
+            text,
+        ]);
+    }
+    let mut s = grid(&lines);
+    if last.is_none() {
+        let any = |st: State| list.iter().any(|m| m.state == st);
+        if any(State::Claimed) || any(State::Confirmed) {
+            s.push_str(
+                "\nclaimed = only the message says who sent it; confirmed = its sender logged sending it too\n",
+            );
+        }
+    }
+    Ok(s)
 }
 
 /// How long ago, in its largest whole unit.

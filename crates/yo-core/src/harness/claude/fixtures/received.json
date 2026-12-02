@@ -1,0 +1,10 @@
+{
+  "session_id": "e67baeb8-3090-49e6-a4fa-f7d4a512ccf5",
+  "transcript_path": "/w/t.jsonl",
+  "cwd": "/w",
+  "prompt_id": "7d30da91-b5d7-4808-b6ac-10ccde593313",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<cross-session-message from=\"uds:/tmp/cc-socks/92110.sock\" from-name=\"spike-tx\" from-mode=\"prompting\">\nLine one of the spike.\nLine two: PONG please.\n</cross-session-message>",
+  "session_title": "spike-rx"
+}

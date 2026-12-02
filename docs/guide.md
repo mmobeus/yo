@@ -482,6 +482,34 @@ quit is left as it is; without it, once you've said yes, it's ended). It skips a
 working (or that yo can't tell about and can't reach to quit) or have
 uncommitted work, and lists them.
 
+### Seeing the messages
+
+What sessions send each other, and what yo delivers for you, is logged as
+it goes. To read it:
+
+```sh
+yo messages                  # every message, oldest first
+yo messages --from=me-home   # the home's and its workers'
+yo messages retry-fix        # to or from one session
+yo messages --watch          # the newest, until ctrl-c
+```
+
+```
+WHEN  FROM       TO         VIA    STATE      TEXT
+12m   me-home    retry-fix  peer   confirmed  Also check the timeout path
+3m    retry-fix  me-home    peer   confirmed  Done: PR #212, tests pass
+1m    you        cx-review  typed  sent       Rebase on main first
+```
+
+A message from one session to another arrives as text naming its sender,
+which anyone could also type. So yo calls the sender **confirmed** only when
+it also logged that session sending it; otherwise the sender is only
+**claimed**. What yo delivers itself (`yo NAME 'text'`, typed, or through
+a background session's server or the relay) is from the session yo ran in,
+or from `you` in a shell. That's how a Codex session's messages show: it
+has no way to send one of its own, so it reports with
+`yo SESSION 'report'`. See [`yo messages`](reference.md#yo-messages).
+
 ### Agents
 
 *When a repo defines agents (`.claude/agents/*.md`) with their own

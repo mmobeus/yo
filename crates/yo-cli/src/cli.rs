@@ -41,6 +41,9 @@ pub enum Command {
     /// first.
     #[command(visible_alias = "ls")]
     Sessions(Sessions),
+    /// Messages between sessions, oldest first: who sent each to whom, how,
+    /// and whether yo could confirm who sent it.
+    Messages(Messages),
     /// The sessions, live, to move through and act on: focus, message,
     /// resume, tear down, sweep.
     Tui,
@@ -149,6 +152,28 @@ pub struct Sessions {
     /// Keep showing them, refreshed every 2 seconds, until ctrl-c.
     #[arg(long)]
     pub watch: bool,
+}
+
+/// `yo messages`: which to list, and how.
+#[derive(Debug, Default, Args)]
+pub struct Messages {
+    /// Only the messages to or from SESSION.
+    #[arg(value_name = "SESSION", value_parser = nonempty)]
+    pub session: Option<String>,
+    /// Only the messages to or from SESSION and the sessions it started.
+    #[arg(long, value_name = "SESSION", value_parser = nonempty)]
+    pub from: Option<String>,
+    /// Every field, as JSON.
+    #[arg(short, long, value_name = "FORMAT")]
+    pub output: Option<JsonOutput>,
+    /// Keep showing them, refreshed every 2 seconds, until ctrl-c.
+    #[arg(long, conflicts_with = "output")]
+    pub watch: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum JsonOutput {
+    Json,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

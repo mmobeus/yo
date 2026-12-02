@@ -615,3 +615,45 @@ fn a_day_that_cant_be_read_leaves_needs_input_incomplete() {
     let n = EventLog::new(&*sys, &paths).needs_input(&s);
     assert!(n.asked.is_empty() && n.complete);
 }
+
+#[test]
+fn another_session_s_message_is_not_the_last_prompt() {
+    let (t, sys, paths) = sandbox();
+    let ledger = Ledger::new(sys.clone(), paths.clone());
+    let mut e = crate::ledger::Entry {
+        key: Key("k".into()),
+        record: Record {
+            worktree: t.path().join("w"),
+            name: Some("rx".into()),
+            ..Record::default()
+        },
+    };
+    ledger.write(&mut e).unwrap();
+    sys.set_env("YO_SESSION_KEY", "k");
+    hook(sys.clone(), None, PROMPT);
+    sys.set_now(NOW + 1);
+    // No session_title: its own name is its ledger record's.
+    let message = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s",
+        "prompt": "<cross-session-message from-name=\"tx\">\nping\n</cross-session-message>"});
+    hook(sys.clone(), None, &message.to_string());
+    let got = lines(&paths);
+    assert_eq!(got[1]["kind"], "message");
+    assert_eq!(
+        (
+            &got[1]["dir"],
+            &got[1]["from"],
+            &got[1]["to"],
+            &got[1]["text"]
+        ),
+        (
+            &json!("received"),
+            &json!("tx"),
+            &json!("rx"),
+            &json!("ping")
+        )
+    );
+    let focus = EventLog::new(&*sys, &paths).focus(&[("claude", "s")]);
+    let f = &focus[&("claude".to_string(), "s".to_string())];
+    assert_eq!(f.prompt.as_deref(), Some("fix it"));
+    assert_eq!(f.activity, Some(NOW as i64 + 1));
+}

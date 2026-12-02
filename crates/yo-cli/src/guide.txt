@@ -286,6 +286,15 @@ Usage:
                        the list every 2 seconds until ctrl-c. A Claude session
                        that stops to ask you something raises a macOS
                        notification ("notify": false turns it off).
+  yo messages [SESSION] [--from=SESSION] [-o json] [--watch]
+                       The messages sessions sent each other, and those yo
+                       delivered (yo NAME 'text', the relay), oldest first:
+                       when, from, to, how, and the start of the text, from
+                       the event log. A message from another session only
+                       claims its sender, since its text names it; yo says
+                       confirmed when it also logged that session sending
+                       it. SESSION: only those to or from it; --from: those
+                       of SESSION and the sessions it started.
   yo tui               The same list, live, to move through (j/k, arrows),
                        with a pane for the selected session (brief, last
                        prompt and tool, branch and PR, cost and context).

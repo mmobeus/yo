@@ -143,6 +143,10 @@ impl crate::harness::Relay for ClaudeRelay {
         send(ctx, to, text)?;
         Ok(format!("with SendMessage, from {NAME}"))
     }
+
+    fn sender(&self) -> &str {
+        NAME
+    }
 }
 
 fn first_line(s: &str) -> &str {
