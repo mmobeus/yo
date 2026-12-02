@@ -9,7 +9,8 @@
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
 > The [guide](../guide.md) and [reference](../reference.md) describe the
 > Rust `yo`. Phase 5 has the relay (step 1) and background sessions for
-> Claude and Codex (steps 2 and 3). Nothing else from phase 5 on,
+> Claude and Codex (steps 2 and 3), and step 5's research on the inbox.
+> Nothing else from phase 5 on,
 > including the daemon and `yo app`, exists until its step or phase lands.
 
 | phase | what | status |
@@ -21,7 +22,7 @@
 | 2 | a second harness: Codex | done (#39; PRs #45, #46): the `harness` setting and `--harness`, `harnesses.<name>` in the registry, and what phase 1 left outside `harness/claude.rs` behind `Harness` methods (#45); the Codex harness, with ids learned late from its rollouts (tied to the launch by its codename), live sessions from its thread locks, `--from` reports by `yo SESSION 'report'`, checked by hand in iTerm (#46); trust asked for at launch, `waiting?`, and an opt-in `SessionEnd` hook from `yo setup` (#48); yo's skills installed for Codex too (#49); a status line like Claude's, through `tui.status_line` (#59); yo's own iTerm2 workgroup, so Codex tabs get a shell too (#58); yo's sessions run outside Codex's shared daemon, and one found in it is never signalled (#76) |
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
-| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect` |
+| 5 | background sessions, the relay and the daemon | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect`. Step 5 researched (#178, PR #179): the inbox, against Claude Code 2.1.334; a message timeline from the hooks yo has, then `yo-inbox`, a detached `claude -p` whose hook records and blocks each message, for replies to the relay; no daemon, so `yo serve` waits for phase 6 (see [seeing messages, and the inbox](#seeing-messages-and-the-inbox)); nothing built |
 | 6 | `yo app` | not started |
 | 7 | phone, hub and remote workers | not started |
 
@@ -67,7 +68,7 @@ the port is tested. No code comes with it; phase 1 builds against it.
 | app | a Tauri app (`yo app`): one web UI, wrapped by Tauri, talking to the daemon over its Unix socket. The app holds no yo logic. The same UI can be served over the daemon's opt-in HTTP, for a phone or for UI development. Not Wails |
 | compatibility | yo has one user and isn't public yet, so there is no migration and no backward compatibility to keep. Config and ledger formats stay as they are unless there's a reason to change them; the changes planned are new `machine` and `harness` fields in ledger records (and, as it turned out, `tab` and `from`), and a `harness` setting in config |
 | the port | it keeps today's *effects* (ledger, config, git, files written, commands launched); output may change, deliberately. Each command is tested by `yo-core` unit tests on its plan, with a fake `Sys`, and was compared with `scripts/yo` by hand while porting, since bash `yo` went about a day after the Rust one ran. See [testing the port](#testing-the-port) |
-| daemon | optional for the CLI and the TUI; started on demand by what needs it (`yo app`, status pushed from background sessions, the relay's inbox). Listens only on a Unix socket unless TCP is turned on. A launchd agent can come later |
+| daemon | optional for the CLI and the TUI; started on demand by what needs it (`yo app`, status pushed from background sessions). The relay's inbox doesn't need it (#178). Listens only on a Unix socket unless TCP is turned on. A launchd agent can come later |
 | how it's built | gates cheapest first, everything CI runs can run locally (`cargo xtask`), review skills by hand, and only the maintainer loosens a gate; see [how it's built](#how-its-built) |
 | "latest focus" | raw: the last prompt and the last tool used. A summary can come later |
 | phone | Claude's Remote Control for Claude sessions, for now; for every harness later, the same web UI over the daemon's opt-in HTTP, on a tailnet |
@@ -211,8 +212,8 @@ Wails was considered and rejected.
 ```
 
 - The CLI calls `yo-core` directly and works with no daemon running, as
-  today. For what only a daemon has (status pushed as it changes, the relay's
-  inbox), it starts one or asks the running one, through `yo-client`.
+  today. For what only a daemon has (status pushed as it changes), it
+  starts one or asks the running one, through `yo-client`.
 - The TUI and the app use **the yo API**: one trait, with its types in
   `yo-proto`, and two implementations.
   - **In process,** over `yo-core` and the event log files, with no daemon.
@@ -302,7 +303,7 @@ A Cargo workspace:
 | `yo-proto` | lib | the yo API: its trait and types (requests, responses, the event stream), shared by daemon and clients; an OpenAPI spec is generated from them. Types only |
 | `yo-local` | lib | the yo API in process, over `yo-core` and the event log files: what the TUI uses with no daemon |
 | `yo-client` | lib | the yo API over this machine's daemon's Unix socket, used by the TUI, the app and the CLI. Later, also over HTTPS, for daemons reaching the hub and each other |
-| `yo-daemon` | lib, async | `yo serve`: the API, the event tailer, listening to background sessions' servers (Codex's), the relay's inbox |
+| `yo-daemon` | lib, async | `yo serve`: the API, the event tailer, listening to background sessions' servers (Codex's) |
 | `yo-tui` | lib | `yo tui` |
 | `yo-app` | bin, Tauri | `yo app`: the Tauri shell around `web/`. Forwards to the daemon through `yo-client`; tray, notifications, shortcut, Keychain. No yo logic |
 | `xtask` | bin, dev | the gates, run the same way locally and in CI (`cargo xtask ci`); see [how it's built](#how-its-built) |
@@ -1675,11 +1676,11 @@ reported as one.
 - **It runs on a cheap model** (Haiku), and costs one short turn per message.
 - **Replies need somewhere to go.** A session answers a peer with
   `SendMessage` to the sender's address, and a `claude -p` relay's address
-  (its inbox socket) is gone once it exits. So an inbox, which today
-  doesn't exist ("messages are invisible", in #9), needs a sender that
-  stays: a long-running Claude session yo keeps (a `claude --bg` one, say)
-  whose received messages yo reads and turns into events. Not tried; see
-  [open questions](#open-questions).
+  (its inbox socket) is gone once it exits. So replies need an address
+  that stays: `yo-inbox`, a `claude -p` yo keeps that records each message
+  and never acts on one, named in a line the relay adds. Researched in
+  step 5 (#178), not built; see
+  [seeing messages, and the inbox](#seeing-messages-and-the-inbox).
 - **Addresses are names.** That's why the Claude harness passes
   `--name <yo name>` at launch.
 
@@ -1798,6 +1799,172 @@ with the tab brought forward or, with `--no-focus` (#125), left where it is.
 - **Channels** (an MCP server pushing into a session) need a flag at launch,
   plus a development flag for custom ones, and are a research preview.
 
+### Seeing messages, and the inbox
+
+Research for phase 5's step 5 (#178, 2026-12-02), against Claude Code
+2.1.334 and Codex 0.172.0, with throwaway sessions run from a scratch
+directory, outside yo's settings layer (`--setting-sources project`) and
+with the variables of the session they ran from unset, then removed. #9
+lists "messages are invisible": `--from` reports and peer messages live
+only inside sessions, with no timeline, and nothing receives a reply to
+the relay. No inbox code landed from it.
+
+#### What yo can see already
+
+Claude's hooks see both ends of a message, and yo's settings layer
+already has the hooks that see them:
+
+- **A received message runs `UserPromptSubmit`** (the hooks reference says
+  so), with the message as `prompt`, in an envelope:
+
+  ```
+  <cross-session-message from="uds:/tmp/cc-socks/80151.sock" from-name="spike-tx" from-mode="prompting">
+  spike hello 2. Please reply to me with the word PONG.
+  </cross-session-message>
+  ```
+
+  `from-name` is the sender's session name (yo passes `--name`, so it's
+  the yo name), `from` its reply address, `from-mode` its permission class.
+  Only a delivered message should run the hook: a held or refused one never
+  reaches Claude, the docs say (not tried). yo's hook logs it today as a `prompt` event, envelope and
+  all, so a session's last prompt can be another session's message.
+- **A sent message is `SendMessage`'s `PostToolUse`**, with `tool_input`
+  (`to`, `message`, `summary`) and `tool_response` (`success`, and a
+  `message` saying where it went or why it didn't). yo logs it today as
+  `tool_used` with an empty summary, since `tool_summary` knows none of
+  its keys.
+- **The envelope's format isn't documented.** The docs say only that a
+  message arrives with its sender's name and a reply address. The
+  transcript has the same as structured `origin` (`kind: "peer"`, `name`,
+  `body`, `from`), but transcripts aren't documented either. yo reads the
+  hook's, as it reads Codex's rollouts: defensively, with an envelope it
+  can't make out logged as the prompt it is today.
+
+So a timeline needs no inbox: a `message` event (the `Message` kind under
+[the event log](#the-event-log)) written by the hook, received (from
+`from-name`, to this session) or sent (to `to`, and whether it went),
+rather than a `prompt` or `tool_used`. A message between two of yo's
+sessions is then two lines, one from each end; between a yo session and
+another, one. yo's own sends (typed, through a background session's
+server, or relayed) are a third writer: the CLI logs a `message` with its
+`via` when it delivers, which is the only way Codex's messages show (see
+below).
+
+#### An address that stays
+
+The relay's reply address is its own inbox socket, gone once its
+`claude -p` exits. Tried: the receiving session replied to it, got
+`ENOENT ... this socket path is stale`, looked for the sender by name with
+`ListAgents`, and gave up. Told in the message's text to answer a named
+session instead, it answered there. So replies to the relay need a
+session that stays, and a line in what the relay sends naming it.
+
+The options, each tried but the third:
+
+- **A `claude --bg` session yo keeps**, whose `UserPromptSubmit` hook
+  records each message and blocks it (`decision: "block"`), so Claude
+  never runs a turn: its result was `UserPromptSubmit operation blocked by
+  hook` at $0. But the supervisor stops a background session that's idle
+  and unattached for about an hour, and an inbox is always idle; only
+  agent view's `Ctrl+T` pins one, with no flag for it. A stopped one isn't
+  reachable (`No agent named 'spike-inbox' is reachable`), and a message
+  doesn't wake it; `claude respawn` brings it back, with its name, settings
+  and hook. It needs a trusted directory, and it's a row in agent view.
+- **A `claude -p` yo starts detached**, as it starts Codex's app-server:
+  `--input-format stream-json` with its input held open, `--tools ""`,
+  `--no-session-persistence`, `--name yo-inbox`, `crossSessionInbound:
+  accept` and the same blocking hook in its `--settings`. A `-p` session
+  binds an inbox socket like an interactive one (the docs say so). Tried:
+  it received a message, the hook recorded and blocked it, and the run
+  cost $0. Nothing supervises it, so nothing stops it when idle; it needs
+  no trust and isn't in agent view. It ends with a reboot or a logout.
+- **yo listening as a peer itself:** no. The inbox socket's format is
+  documented only for a session's own hooks and scripts posting to it
+  (see [what's not used](#whats-not-used)), not for receiving.
+- **No address:** a reply goes to the session that asked. That's already
+  so for `--from` reports, which go to a named, running session, and for
+  any message one session sends another. It leaves the relay's replies
+  with nowhere to go when the relay was sent from a shell.
+
+**The detached `claude -p` is the inbox.** yo starts it on demand, before
+a relayed send and for reading the inbox, one per machine and Claude
+command (a profile's `CLAUDE_CONFIG_DIR` is a separate set of sessions, as
+for the relay), with a pid file and a lock in the state directory, and
+checks it's still the inbox before trusting it, as the background runner
+checks its app-server. How it never acts on a message:
+
+- its hook blocks every prompt before the model sees it, with `onFailure:
+  "block"` so a hook that fails or times out blocks too (not tried: the
+  hooks reference documents it);
+- it has no tools, so a prompt that got past the hook could do nothing;
+- it costs nothing per message: no turn runs.
+
+The relay adds one line to what it sends, saying to reply to `yo-inbox`
+by name, and checks the delivery against the text with that line. That's
+a convention the receiving model follows, not an address: it did in the
+spike, and a reply that goes to the stale address instead fails at the
+sender, which then sees it wasn't delivered. If that proves unreliable,
+the inbox can send too, so its own address is the one replies use: it
+would then run a turn per send, its hook could block only messages, and
+the relay's check would read a long-running stream. Not now.
+
+- **Across a reboot or `yo resume-all`:** the inbox is gone until
+  something starts it again. A message sent meanwhile is refused at its
+  sender (`not reachable`), whose Claude sees it, so nothing is lost
+  silently. `yo resume-all` needn't start it: the next relayed send does.
+- **Remote Control:** not tried. The inbox is reached from this machine
+  only. Replies from another machine reach it only if it's connected to
+  Remote Control, which needs a claude.ai sign-in; that's part of
+  [the relay's reach](#open-questions).
+
+#### Codex
+
+A Codex session has nothing a peer can send to, and sends nothing a peer
+receives. Its `collabAgentToolCall` items (`sendMessage`, `listAgents`,
+...) are its multi-agent tools, between a thread and the agents it
+spawned, not between sessions. `codex queue` queues a message in a
+thread, in your voice. `agent_message_board` and `wake_on_agent_messages`
+are features marked "under development" in 0.172.0: worth looking at again
+when they're stable. Until then a Codex session's messages all pass
+through yo: it reports with `yo NAME 'report'`, and is sent to by typing
+or its server's `turn/start`. So yo's own `message` events cover Codex
+entirely.
+
+#### Where it shows
+
+The smallest useful version is the timeline, with no inbox:
+
+1. the hook's `message` events, and yo's own sends logged as `message`
+   with their `via`; a received message is no longer a session's last
+   prompt;
+2. a command listing them, newest last, one line each (when, from → to,
+   how, the first line), with `--watch` and `-o json`, filtered to a
+   session or a `--from` tree, read as `yo sessions` reads the log.
+
+Then the inbox, for what's addressed to yo: the detached `yo-inbox`, the
+relay's reply line, and a macOS notification for a message to it (naming
+the sender, never its text), as `needs_input` raises one. The TUI's view
+of the same timeline comes after either.
+
+#### The daemon
+
+The inbox doesn't need it. Its hook writes events, readers scan the log as
+they do now, and the inbox process is started on demand and left running,
+as Codex's app-server is. `yo serve` stays in phase 6, for the app and
+status pushed as it changes.
+
+#### Privacy
+
+A message holds what a prompt holds, so it's written as a prompt is:
+`eventText` off keeps no text, each string one line of at most 200
+characters, the log `0700`/`0600`, days older than 14 deleted, and #94's
+masking applied to message text as to prompt text. The inbox's pid file and
+lock are `0600` in the `0700` state directory. `--no-session-persistence`
+keeps Claude from writing a transcript of what the inbox received: without
+it, a blocked message is still written there. So the event log is the only
+record. A notification names the sender only, and text read from a message
+is printed through `clean`, as prompt text is.
+
 ## Machine ids
 
 Design for several machines now, build it in phase 7.
@@ -1827,9 +1994,9 @@ through them.
 
 JSON lines in `$XDG_STATE_HOME/yo/events/YYYY-MM-DD.jsonl`, one file per day,
 so old days can be pruned. Writers append with `O_APPEND` under an advisory
-lock (`flock`), one line per event, kept small. Hooks, the daemon
-(background sessions' status, the relay's inbox) and the CLI (the relay's
-sends among them) all write here.
+lock (`flock`), one line per event, kept small. Hooks (the inbox's
+among them), the daemon (background sessions' status) and the CLI (the
+relay's sends among them) all write here.
 
 ```rust
 #[derive(Serialize, Deserialize)]
@@ -1853,7 +2020,7 @@ pub enum EventKind {
     NeedsInput { why: String },                  // Notification, ACP requires_action or request_permission
     Idle,                                        // Stop, or ACP idle
     Usage { cost_usd: f64, context_pct: f32 },   // from the statusline, or ACP usage_update
-    Message { from: String, to: String, text: String, via: Via },  // sent, or a reply to the relay
+    Message { from: String, to: String, text: String, via: Via },  // sent or received; see the inbox
     Yo { action: String, detail: Value },        // created, resumed, reached, down, swept
 }
 ```
@@ -2015,20 +2182,23 @@ TUI (`--no-daemon`), so there's no app-server to ask:
 works without it. It stays small. Phase 5's research (#156) found that
 starting, reaching and stopping background sessions, and the relay's sends,
 don't: Claude's supervisor holds its background sessions, yo starts Codex's
-app-server detached, and the relay is a `claude -p` per message. What does:
+app-server detached, and the relay is a `claude -p` per message. Step 5's
+research (#178) found the relay's inbox doesn't either: it's a `claude -p`
+yo starts detached, whose hook writes events (see
+[seeing messages, and the inbox](#seeing-messages-and-the-inbox)). What
+does:
 
 - status pushed as it changes, for the TUI and the app, rather than looked
   at every 2 seconds;
-- the relay's inbox (see [the relay](#the-relay));
 - the app (phase 6).
 
-So it lands with the first of these that's built, in phase 5 or 6.
+So it lands with the app, in phase 6.
 
 
 - **Started on demand** by whatever needs it, and left running. One per
   machine: a pid file and a lock in the state directory.
 - **What it holds:** connections to background sessions' servers (Codex's),
-  the relay's inbox, the event tailer, and the API.
+  the event tailer, and the API.
 - **API:** versioned JSON over HTTP semantics (`/v1/...`), with server-sent
   events for the event stream, and an OpenAPI spec generated from `yo-proto`.
   Mostly the core's plan and execute functions, made remote.
@@ -2132,7 +2302,10 @@ This replaces the phase list in #9. Each phase is useful on its own.
    `claude -p` per message; and the daemon and `yo-client` once something
    needs them (the TUI uses `yo-client` when a daemon is running). Planned
    in #156; see [background sessions](#background-sessions). ACP waits for
-   a harness with no background mode of its own.
+   a harness with no background mode of its own. Step 5 researched the
+   inbox (#178): a message timeline from Claude's hooks, then `yo-inbox`
+   for replies to the relay, with no daemon; see
+   [seeing messages, and the inbox](#seeing-messages-and-the-inbox).
 6. **`yo app`:** the Tauri app: the web UI, the menu bar icon, notifications.
    Maybe the MCP server.
 7. **Reach:** a phone (Remote Control for Claude sessions; for any harness,
@@ -2422,20 +2595,27 @@ Answered by phase 5's research (#156; see
 - **A background Codex session's "needs you":** Codex's `PermissionRequest`
   hook runs inside an app-server thread (step 3, #166), so it works as in a
   tab, with no daemon.
+- **The relay's inbox** (step 5, #178): `yo-inbox`, a `claude -p` yo starts
+  detached, with no tools, whose `UserPromptSubmit` hook records each
+  message as an event and blocks it, so no turn runs. The relay's message
+  names it for replies. A `claude --bg` one is stopped after an idle hour.
+  See [seeing messages, and the inbox](#seeing-messages-and-the-inbox).
 
 Still open:
 
 
-- **The relay's inbox:** what keeps an address for replies (a long-running
-  `claude --bg` session yo keeps, say), and how yo reads what it receives
-  without it acting on each message as a prompt.
 - **Codex's app-server is experimental**, and so is much of its protocol
   (`experimentalApi`). The background runner uses as little of it as it
   can (`thread/start`, `turn/start`, `turn/interrupt`, `thread/resume`),
   and checks the server's version.
 - **The relay's reach:** whether cross-machine messages to sessions that
   aren't connected over Remote Control are useful enough to need anything
-  more, and how replies with no reply address show up.
+  more, and how replies with no reply address show up. The inbox is
+  reached from this machine only unless it's connected to Remote Control
+  (not tried).
+- **Messages between Codex sessions:** Codex 0.172.0's
+  `agent_message_board` and `wake_on_agent_messages` are under development.
+  Look again when they're stable.
 - **The hub:** self-hosted, on a home machine, or hosted. Phase 7.
 - **An MCP server:** coordinating sessions calling yo as tools rather than
   shelling out. It would sit on the yo API, like the TUI.
