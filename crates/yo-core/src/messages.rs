@@ -217,7 +217,7 @@ fn build(
             }
             if let Some(session) = &ev.session {
                 aka.extend(names.get(session).into_iter().flatten().cloned());
-                aka.push(session.clone());
+                aka.push(clean(session, WORD));
             }
             if own.is_empty()
                 && let Some(n) = aka.first()
@@ -297,12 +297,10 @@ fn build(
     out
 }
 
-/// A send's sender: its name, else its session's id, else nobody's
-/// session (yo, from a shell).
+/// A send's sender: its name, else its session's id (both filled in from
+/// `aka`), else nobody's session (yo, from a shell).
 fn sender(s: &End) -> Option<String> {
-    Some(s.from.clone())
-        .filter(|f| !f.is_empty())
-        .or_else(|| s.session.clone())
+    Some(s.from.clone()).filter(|f| !f.is_empty())
 }
 
 /// Whether `s` is the send that received message `r` is the other end of:

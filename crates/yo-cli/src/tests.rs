@@ -565,6 +565,34 @@ fn watch_fits_the_terminal_and_needs_one() {
 }
 
 #[test]
+fn messages_watch_shows_the_newest_that_fit() {
+    let (t, sys) = sandbox(None);
+    let (code, _, err) = watch(&sys, t.path(), &["messages", "--watch"], 1);
+    assert_eq!((code, err.as_str()), (1, "yo: --watch needs a terminal\n"));
+    sys.set_interactive();
+    for (i, text) in ["one", "two", "three", "four"].iter().enumerate() {
+        sys.set_now(1_795_953_600 + i as u64);
+        let sent = serde_json::json!({"hook_event_name": "PostToolUse", "session_id": "s",
+            "tool_name": "SendMessage", "tool_input": {"to": "rx", "message": text},
+            "tool_response": {"success": false}});
+        yo_core::events::hook(sys.clone(), None, &sent.to_string());
+    }
+    // A header and the two newest on a four-row terminal (the last row is
+    // the cursor's), with no legend.
+    sys.answer_ok("stty", &["-f", "/dev/tty", "size"], "4 80\n");
+    let (code, seen, err) = watch(&sys, t.path(), &["messages", "--watch"], 1);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        seen,
+        "\x1b[H\x1b[2J\x1b[H\x1b[?7l\
+         WHEN  FROM  TO  VIA   STATE     TEXT\x1b[K\n\
+         1s    s     rx  peer  not sent  three\x1b[K\n\
+         0s    s     rx  peer  not sent  four\x1b[K\n\
+         \x1b[J\x1b[?7h"
+    );
+}
+
+#[test]
 fn tui_needs_a_terminal() {
     let (t, sys) = sandbox(None);
     let got = yo(&sys, t.path(), &["tui"]);
