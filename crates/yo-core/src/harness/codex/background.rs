@@ -127,8 +127,13 @@ impl Background for CodexBackground {
                 Ok(Some(id))
             }
             ServerCall::Stop { ending: true, .. } => Ok(None),
-            ServerCall::Stop { program, id, .. } => {
-                let mut c = server::connect(&*ctx.sys, program, notes)?;
+            ServerCall::Stop { id, .. } => {
+                // The server as it is: one started with another command
+                // still runs the turn, and refusing it would leave the turn
+                // running. Not running, there's no turn to stop.
+                let Some(mut c) = server::attach(&*ctx.sys)? else {
+                    return Ok(None);
+                };
                 if !c.loaded()?.contains(id) {
                     return Ok(None);
                 }

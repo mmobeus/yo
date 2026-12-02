@@ -24,7 +24,9 @@
 //!   of yo (approvals) are left for the TUI to answer.
 //! - **Matching the TUI:** a server older or newer than the `codex` the
 //!   TUI runs, or started with another command, is restarted, but only when
-//!   it has no thread loaded; until then, yo uses it as it is and says so.
+//!   it has no thread loaded; until then, yo uses it as it is and says so,
+//!   or refuses one started with another command ([`connect`]). Stopping a
+//!   turn takes the server as it is ([`attach`]).
 //! - **Threads unload** about 60s after their last client leaves, when
 //!   they're idle (a turn runs to its end with none). They load again for
 //!   the next client that asks for them.
@@ -320,6 +322,19 @@ pub fn connect(sys: &dyn Sys, program: &str, notes: &mut Vec<String>) -> Result<
     }
     start(sys, &f, program)?;
     Client::open(sys, &f)
+}
+
+/// A connection to yo's server as it is, whatever command or version it
+/// runs; `None` when it isn't running. For stopping a session's turn,
+/// which only the server it's on can do: a server running another command
+/// is refused for anything that works in its sessions ([`connect`]), not
+/// for this.
+pub fn attach(sys: &dyn Sys) -> Result<Option<Client>> {
+    let f = Files::new(sys);
+    if read_about(&f).is_none_or(|a| !is_server(sys, &f, a.pid)) {
+        return Ok(None);
+    }
+    Client::open(sys, &f).map(Some)
 }
 
 /// Ends the server `pid`, and waits for it to go.
