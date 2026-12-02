@@ -201,10 +201,8 @@ impl Lister {
     pub fn look(&mut self, ctx: &Ctx, runners: &Runners<'_>, want: &Want) -> Listing {
         ctx.learn_ids();
         let live = ctx.live();
-        let adopted = ctx
-            .ledger()
-            .sync(&ctx.sync_clones(), &live)
-            .unwrap_or_default();
+        let asked = std::cell::OnceCell::new();
+        let adopted = ctx.sync_live(&live, runners, &asked).unwrap_or_default();
         if self.looks == 0 {
             // Old days go even when no hook has run since.
             EventLog::new(&*ctx.sys, &ctx.paths).prune();
@@ -215,7 +213,10 @@ impl Lister {
             self.tabs = if live.is_empty() {
                 Shown::default()
             } else {
-                runners.shown(&*ctx.sys)
+                // Asked already, for a session it recorded.
+                asked
+                    .into_inner()
+                    .unwrap_or_else(|| runners.shown(&*ctx.sys))
             };
             self.pids = pids;
         }
@@ -902,6 +903,82 @@ mod tests {
         run_claude(&t, &sys, 42, "b");
         lister.look(&ctx, &runners, &want);
         assert_eq!(runner.get(), 3);
+    }
+
+    /// A runner of `kind` showing tabs on `ttys`, counting how often it's
+    /// asked.
+    struct Showing(RunnerKind, &'static [&'static str], Counting);
+
+    impl Runner for Showing {
+        fn kind(&self) -> RunnerKind {
+            self.0
+        }
+        fn launch(
+            &self,
+            _: &dyn crate::sys::Sys,
+            _: &crate::runner::LaunchSpec,
+        ) -> crate::Result<crate::runner::Launched> {
+            unreachable!()
+        }
+        fn focus(
+            &self,
+            _: &dyn crate::sys::Sys,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> crate::Result<crate::runner::Focused> {
+            unreachable!()
+        }
+        fn close_own_tab(&self, _: &dyn crate::sys::Sys, _: &str, _: Option<&str>) -> bool {
+            unreachable!()
+        }
+        fn close_tab(&self, _: &dyn crate::sys::Sys, _: &str) -> bool {
+            unreachable!()
+        }
+        fn tabs(&self, s: &dyn crate::sys::Sys) -> Option<Tabs> {
+            self.2.tabs(s);
+            Some(Tabs {
+                ttys: self.1.iter().map(|t| t.to_string()).collect(),
+                ..Tabs::default()
+            })
+        }
+    }
+
+    #[test]
+    fn a_session_a_look_records_gets_the_runner_that_shows_it() {
+        // Started by hand in a tmux pane in a worktree yo has no record of
+        // (#161): recorded as tmux's, so it's reached there, not in iTerm.
+        let t = TempDir::new().unwrap();
+        let home = t.path();
+        fs::create_dir_all(home.join(".config/yo")).unwrap();
+        let config = serde_json::json!({"repos": {"a": {"path": home.join("dev/a")}}});
+        fs::write(home.join(".config/yo/config.json"), config.to_string()).unwrap();
+        let sys = Arc::new(FakeSys::new(home));
+        let sessions = home.join(".claude/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        for (pid, name, tty) in [(41, "x", "ttys005"), (42, "y", "ttys009")] {
+            let wt = home.join(format!("dev/a-worktrees/{name}"));
+            fs::create_dir_all(wt.join(".git")).unwrap();
+            let s = serde_json::json!({"pid": pid, "sessionId": format!("s-{name}"), "cwd": wt});
+            fs::write(sessions.join(format!("{pid}.json")), s.to_string()).unwrap();
+            sys.add_process(pid, "claude", Some(tty));
+        }
+        let ctx = Ctx::load(sys.clone(), home).unwrap();
+        let tmux = Showing(RunnerKind::Tmux, &["/dev/ttys005"], Counting::default());
+        let got = Lister::new().look(&ctx, &Runners::only(&tmux), &Want::default());
+        assert_eq!(got.adopted.len(), 2);
+        let runner = |n: &str| ctx.ledger().get(n).unwrap().unwrap().record.runner;
+        // y's terminal is no runner's that says: left to the default.
+        assert_eq!((runner("x"), runner("y")), (Some(RunnerKind::Tmux), None));
+        // Asked once, for both records and the listing.
+        assert_eq!(tmux.2.get(), 1);
+
+        // Known now: a look doesn't ask for it again, and a record keeps
+        // its runner.
+        let iterm = Showing(RunnerKind::Iterm, &["/dev/ttys005"], Counting::default());
+        let got = Lister::new().look(&ctx, &Runners::only(&iterm), &Want::default());
+        assert!(got.adopted.is_empty());
+        assert_eq!(runner("x"), Some(RunnerKind::Tmux));
     }
 
     #[test]

@@ -82,8 +82,7 @@ impl Local {
     fn sync(&self) {
         let _ = self
             .ctx
-            .ledger()
-            .sync(&self.ctx.sync_clones(), &self.ctx.live());
+            .sync_live(&self.ctx.live(), &self.runners, &Default::default());
     }
 }
 
