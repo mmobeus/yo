@@ -13,6 +13,14 @@ use crate::reach::{ResumeOpts, plan_reach, plan_resume};
 use crate::runner::{LaunchSpec, Launched, Pane, Recorder, RunnerKind, Runners, Tabs};
 use crate::{Ctx, Error};
 
+/// What yo logged of the messages it delivered: to whom, how, and what.
+fn delivered(ctx: &Ctx) -> Vec<(String, crate::events::Via, String)> {
+    crate::messages::timeline(ctx)
+        .into_iter()
+        .map(|m| (m.to, m.via, m.text))
+        .collect()
+}
+
 const JOB: &str = "8c7538c7";
 const ID: &str = "8c7538c7-1111-4111-8111-111111111111";
 const KEY: &str = "src__api-worktrees__feat";
@@ -206,6 +214,11 @@ fn no_focus_types_into_a_takeover_tab_or_relays() {
     let r = runner();
     execute(&t.ctx(), &p, &Runners::only(&r), &mut Said::default()).unwrap();
     assert_eq!(r.calls(), ["type /dev/ttys003 hi"]);
+    // Logged as typed, to its yo name.
+    assert_eq!(
+        delivered(&t.ctx()),
+        [("feat".into(), crate::events::Via::Typed, "hi".into())]
+    );
 
     // With none, it's relayed, to its name (only said, with dry runners).
     let t = T::new(true);
@@ -222,6 +235,8 @@ fn no_focus_types_into_a_takeover_tab_or_relays() {
         "{:?}",
         said.0
     );
+    // A dry run delivers nothing, so logs nothing.
+    assert_eq!(delivered(&t.ctx()), []);
 }
 
 #[test]
@@ -766,13 +781,20 @@ mod codex {
             ["feat runs in the background: sent your message as a new turn"]
         );
         assert!(r.calls().is_empty(), "no tab: {:?}", r.calls());
+        let sent = [(
+            "feat".to_string(),
+            crate::events::Via::Background,
+            "hi".to_string(),
+        )];
+        assert_eq!(super::delivered(&t.ctx()), sent);
 
-        // The server failing is a failed delivery.
+        // The server failing is a failed delivery, and isn't logged.
         t.sys.reply_error("turn/start", "boom");
         let e = execute(&t.ctx(), &p, &Runners::only(&r), &mut Said::default()).unwrap_err();
         assert_eq!(
             e.to_string(),
             "your message was not delivered to feat: yo's Codex server: turn/start: boom"
         );
+        assert_eq!(super::delivered(&t.ctx()), sent);
     }
 }

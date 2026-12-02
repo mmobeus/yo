@@ -565,6 +565,27 @@ fn watch_fits_the_terminal_and_needs_one() {
 }
 
 #[test]
+fn messages_say_what_claimed_means_and_when_none_match() {
+    let (t, sys) = sandbox(None);
+    let got = serde_json::json!({"hook_event_name": "UserPromptSubmit", "session_id": "s",
+        "session_title": "rx",
+        "prompt": "<cross-session-message from-name=\"tx\">\nping\n</cross-session-message>"});
+    yo_core::events::hook(sys.clone(), None, &got.to_string());
+    let out = yo(&sys, t.path(), &["messages"]);
+    assert_eq!(
+        out.out,
+        "WHEN  FROM  TO  VIA   STATE    TEXT\n\
+         0s    tx    rx  peer  claimed  ping\n\
+         \n\
+         claimed = only the message says who sent it; confirmed = its sender logged sending it too\n",
+        "{}",
+        out.err
+    );
+    let none = yo(&sys, t.path(), &["messages", "nobody"]);
+    assert_eq!(none.out, "no messages match\n");
+}
+
+#[test]
 fn messages_watch_shows_the_newest_that_fit() {
     let (t, sys) = sandbox(None);
     let (code, _, err) = watch(&sys, t.path(), &["messages", "--watch"], 1);
