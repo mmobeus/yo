@@ -1275,6 +1275,20 @@ fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
     assert!(sys.calls().iter().any(|c| c.args == typed));
     assert!(typed.last().unwrap().contains("--resume abcdef12-"));
 
+    // A config broken after the resume doesn't stop it: the helper types
+    // without loading it.
+    let broken = t.path().join("broken.json");
+    fs::write(&broken, "{ not json").unwrap();
+    sys.set_env("YO_CONFIG", &broken.to_string_lossy());
+    let before = sys.calls().iter().filter(|c| c.args == typed).count();
+    let out = yo(&sys, &api, &args);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert_eq!(
+        sys.calls().iter().filter(|c| c.args == typed).count(),
+        before + 1
+    );
+    sys.set_env("YO_CONFIG", "");
+
     // Started by a yo from before `--runner`: the default runner types it.
     let older: Vec<&str> = args
         .iter()

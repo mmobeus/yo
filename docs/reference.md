@@ -441,7 +441,9 @@ has no record of; in yo's state directory, without the variables of the
 session or tab yo runs in. The text and the session's name go to it on
 stdin. A relay still running after 60 seconds is stopped: the message
 counts as delivered only if what it did by then shows it was, and
-otherwise yo says it was stopped and wasn't delivered. The session gets the message in its inbox, as another
+otherwise yo says it was stopped and wasn't delivered. Ctrl-C stops yo
+but not a relay it has started: that runs on until it's done, so the
+message may still arrive. The session gets the message in its inbox, as another
 session's: Claude Code never counts such a message as its person's consent,
 and a session set to hold or refuse messages from other sessions may do
 that (`crossSessionInbound`). yo reads the relay's stream-json and counts

@@ -103,8 +103,10 @@ pub struct CommandSpec {
     pub env: Vec<(String, String)>,
     pub stdin: Option<Vec<u8>>,
     /// How long [`CommandRunner::run`] waits for it. Past that it's
-    /// killed, with its children, and its [`Output`] is what it wrote
-    /// until then, `timed_out`. `None`: as long as it takes.
+    /// killed, with everything it started, and its [`Output`] is what it
+    /// wrote until then, `timed_out`. `None`: as long as it takes. With a
+    /// timeout it runs in a process group of its own, so a Ctrl-C in yo's
+    /// terminal doesn't reach it.
     pub timeout: Option<Duration>,
 }
 
@@ -346,6 +348,9 @@ impl CommandRunner for RealSys {
             cmd.current_dir(dir);
         }
         cmd.envs(spec.env.iter().map(|(k, v)| (k, v)));
+        if let Some(limit) = spec.timeout {
+            return run_until(cmd, spec.stdin.as_deref(), limit);
+        }
         cmd.stdin(if spec.stdin.is_some() {
             Stdio::piped()
         } else {
@@ -353,9 +358,6 @@ impl CommandRunner for RealSys {
         });
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn()?;
-        if let Some(limit) = spec.timeout {
-            return run_until(child, spec.stdin.clone(), limit);
-        }
         if let (Some(input), Some(mut pipe)) = (&spec.stdin, child.stdin.take()) {
             pipe.write_all(input)?;
         }
@@ -435,57 +437,35 @@ impl ProcessTable for RealSys {
     }
 }
 
-/// Waits for `child` until `limit`, then kills it and its children
-/// (`pkill -P`, so a `sh -c`'s command goes too). Its input is written,
-/// and its output read, on threads of their own, so a child that stops
-/// reading or writing can't hold yo past the deadline; what it wrote until
-/// it ended (or was killed) is kept.
-fn run_until(
-    mut child: std::process::Child,
-    stdin: Option<Vec<u8>>,
-    limit: Duration,
-) -> io::Result<Output> {
-    use std::sync::{Arc, Mutex, mpsc};
+/// Runs `cmd` until `limit`, then kills it and everything it started
+/// that's still in its process group. The group is its own, so the kill
+/// reaches its children's children too (a `sh -c`'s command, and what that
+/// starts); the cost is that a Ctrl-C in yo's terminal doesn't reach it, so
+/// it runs on after yo is interrupted. Its input and output are files, not
+/// pipes, removed as soon as they're made: nothing it leaves running can
+/// hold yo, and nothing needs reading while it runs, so yo-core stays on
+/// one thread. What it wrote until it ended (or was killed) is read back.
+fn run_until(mut cmd: Command, stdin: Option<&[u8]>, limit: Duration) -> io::Result<Output> {
+    use std::io::{Seek, SeekFrom};
     use std::time::Instant;
 
-    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        // A failed write (it exited first) shows in its output and status.
-        std::thread::spawn(move || {
-            let _ = pipe.write_all(&input);
-        });
-    }
-    let (done, finished) = mpsc::channel::<()>();
-    let mut bufs = Vec::new();
-    let mut readers = 0;
-    for pipe in [
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    ] {
-        let buf = Arc::new(Mutex::new(Vec::new()));
-        if let Some(mut pipe) = pipe {
-            let (buf, done) = (Arc::clone(&buf), done.clone());
-            readers += 1;
-            std::thread::spawn(move || {
-                let mut chunk = [0u8; 8192];
-                while let Ok(n) = pipe.read(&mut chunk) {
-                    if n == 0 {
-                        break;
-                    }
-                    if let Ok(mut b) = buf.lock() {
-                        b.extend_from_slice(&chunk[..n]);
-                    }
-                }
-                let _ = done.send(());
-            });
+    let input = match stdin {
+        Some(bytes) => {
+            let mut f = scratch_file()?;
+            f.write_all(bytes)?;
+            f.seek(SeekFrom::Start(0))?;
+            Stdio::from(f)
         }
-        bufs.push(buf);
-    }
+        None => Stdio::null(),
+    };
+    let (mut out, mut err) = (scratch_file()?, scratch_file()?);
+    cmd.stdin(input)
+        .stdout(out.try_clone()?)
+        .stderr(err.try_clone()?);
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd.spawn()?;
+    // Spawned, the command holds the only other handles to its files.
+    drop(cmd);
     let start = Instant::now();
     let mut timed_out = false;
     let status = loop {
@@ -494,9 +474,9 @@ fn run_until(
         }
         if start.elapsed() >= limit {
             timed_out = true;
-            let pid = child.id().to_string();
-            let _ = Command::new("pkill")
-                .args(["-KILL", "-P", &pid])
+            // Its group's id is its pid: `-pid` is the whole group.
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{}", child.id())])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -506,22 +486,51 @@ fn run_until(
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    // Its output ends when it does, unless something it started still
-    // holds it: a short grace, then what's been read.
-    let grace = Instant::now() + Duration::from_secs(1);
-    for _ in 0..readers {
-        let left = grace.saturating_duration_since(Instant::now());
-        if finished.recv_timeout(left).is_err() {
-            break;
-        }
-    }
-    let take = |b: &Arc<Mutex<Vec<u8>>>| b.lock().map(|b| b.clone()).unwrap_or_default();
+    let read_back = |f: &mut File| -> io::Result<Vec<u8>> {
+        let mut buf = Vec::new();
+        f.seek(SeekFrom::Start(0))?;
+        f.read_to_end(&mut buf)?;
+        Ok(buf)
+    };
     Ok(Output {
         status: status.code(),
-        stdout: take(&bufs[0]),
-        stderr: take(&bufs[1]),
+        stdout: read_back(&mut out)?,
+        stderr: read_back(&mut err)?,
         timed_out,
     })
+}
+
+/// A new, empty file only yo can read or write (`0600`, created where none
+/// was, in the temp directory), already removed: it's gone once its last
+/// handle closes.
+fn scratch_file() -> io::Result<File> {
+    use std::fmt::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let dir = std::env::temp_dir();
+    loop {
+        let name = random_bytes()
+            .iter()
+            .fold(String::from("yo-run-"), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(f) => {
+                std::fs::remove_file(&path)?;
+                return Ok(f);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// One `ps` column for one pid; `None` when there's no such process.
@@ -596,16 +605,17 @@ mod tests {
     #[test]
     fn a_run_past_its_deadline_is_killed_keeping_what_it_wrote() {
         let started = std::time::Instant::now();
-        // The shell's child, not the shell itself: the deadline kills both
-        // (the shell, or the sleep it becomes once its child is gone). It
-        // writes the child's pid at once, well inside the deadline.
+        // The shell's child's child, which holds its output too: the
+        // deadline kills it with the rest, and yo doesn't wait on its
+        // output. It writes the grandchild's pid at once, well inside the
+        // deadline.
         let spec = CommandSpec::new("sh")
-            .args(["-c", "sleep 30 & echo $!; wait; exec sleep 30"])
+            .args(["-c", "(sleep 30 & echo $!; wait); wait"])
             .timeout(Duration::from_secs(2));
         let out = RealSys.run(&spec).unwrap();
         assert!(out.timed_out && !out.success(), "{out:?}");
-        let pid: u32 = out.text().parse().expect("the child's pid");
-        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid: u32 = out.text().parse().expect("the grandchild's pid");
+        assert!(started.elapsed() < Duration::from_secs(5));
         // Killed, it's gone once whoever inherited it reaps it.
         let gone = (0..100).any(|_| {
             if RealSys.procs().comm(pid).is_none() {
@@ -614,7 +624,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
             false
         });
-        assert!(gone, "the shell's child ({pid}) is still running");
+        assert!(gone, "the shell's grandchild ({pid}) is still running");
 
         // One that ends in time is as it would be without a deadline.
         let mut spec = CommandSpec::new("sh")

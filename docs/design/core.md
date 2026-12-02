@@ -1322,7 +1322,9 @@ someone uses it without tmux, so none is proposed yet.
    Done (#150): the runner, the `runner` and `tmuxSocket` settings,
    `--runner` and the `$TMUX` default (PR #160); the `RUNNER` column (in
    `-o wide`, and beside the harness in the TUI's detail pane) and
-   runner-neutral words in the skills (PR #163). Follow-up: #161.
+   runner-neutral words in the skills (PR #163). Follow-up done (#161,
+   PR #185): a session recorded from a live one gets the runner showing
+   its terminal.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux.
 4. **Linux releases** and Homebrew on Linux.
@@ -1714,8 +1716,13 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   instructions go in `--append-system-prompt`. `--strict-mcp-config` keeps
   the person's MCP servers' tools out (`--tools` covers only the built-in
   ones). The run has a deadline (`relay::DEADLINE`, 60s; #168), as
-  `CommandSpec::timeout`: past it the real runner kills it and its
-  children and returns what it wrote, marked `timed_out`. Its stream is
+  `CommandSpec::timeout`: the real runner starts it in a process group of
+  its own, with files rather than pipes for its input and output, and past
+  the deadline kills the whole group and returns what it wrote, marked
+  `timed_out` (#174). So nothing it started outlives the deadline, and
+  `yo-core` needs no threads to read it. The cost: a Ctrl-C in yo's
+  terminal doesn't reach it, and a relay yo was interrupted in runs on to
+  its end. Its stream is
   still checked: a delivery it already shows counts (the message has
   arrived); anything else is a failed delivery that says the relay was
   stopped. Without it, a stalled run (the network, a login) would hold
