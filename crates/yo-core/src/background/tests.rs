@@ -184,6 +184,29 @@ fn with_no_tab_taking_it_over_one_is_opened_and_typed_into() {
 }
 
 #[test]
+fn a_takeover_that_exits_before_typing_gets_no_typing() {
+    let t = T::new(true);
+    t.shows("ttys003", 41, "-zsh");
+    t.shows("ttys007", 42, "claude attach 8c7538c7");
+    // While yo waits for it to draw, the takeover exits: its tab is back
+    // at a shell, which would run the message.
+    t.sys.add_process(43, "-zsh", Some("ttys007"));
+    t.sys
+        .set_foreground_after_sleep(super::SETTLE, "ttys007", 43);
+    let p = reach(&t, &message("hi"));
+    let r = runner();
+    let mut said = Said::default();
+    execute(&t.ctx(), &p, &Runners::only(&r), &mut said).unwrap();
+    assert_eq!(r.calls(), ["launch feat"]);
+    assert!(
+        said.0.iter().any(|s| s
+            == "the new tab is no longer taking it over, so your message was not typed into feat: type it there yourself"),
+        "{:?}",
+        said.0
+    );
+}
+
+#[test]
 fn a_new_tab_that_doesnt_take_it_over_gets_no_typing() {
     let t = T::new(true);
     t.shows("ttys003", 41, "-zsh");

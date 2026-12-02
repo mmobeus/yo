@@ -213,6 +213,54 @@ fn stopping_interrupts_its_turn_if_its_loaded() {
 }
 
 #[test]
+fn stopping_uses_the_server_as_it_is() {
+    // yo's server runs `codex`, with this thread's turn running, and the
+    // session's command is another Codex home's: a start or a send is
+    // refused there, but its turn is still stopped (#177).
+    let t = T::new();
+    let c = t.ctx();
+    t.sys.answer_ok(
+        "sh",
+        &["-c", "CODEX_HOME=/c codex --version"],
+        "codex-cli 0.171.0\n",
+    );
+    t.sys.reply("thread/loaded/list", json!({"data": [ID]}));
+    t.sys.reply(
+        "thread/read",
+        json!({"thread": {"id": ID, "turns": [{"id": TURN, "status": "inProgress"}]}}),
+    );
+    t.sys.reply("turn/interrupt", json!({}));
+    let BgCall::Server(call) = CodexBackground.stop("CODEX_HOME=/c codex", ID) else {
+        panic!()
+    };
+    let mut notes = Vec::new();
+    CodexBackground.call(&c, &call, &mut notes).unwrap();
+    assert_eq!(
+        t.asked().last().unwrap(),
+        &(
+            "turn/interrupt".to_string(),
+            json!({"threadId": ID, "turnId": TURN})
+        )
+    );
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(t.sys.signals().is_empty());
+    assert!(t.sys.spawned().is_empty());
+}
+
+#[test]
+fn stopping_with_no_server_starts_none() {
+    let t = TempDir::new().unwrap();
+    let sys = Arc::new(FakeSys::new(t.path()));
+    let c = Ctx::load(sys.clone(), t.path()).unwrap();
+    let BgCall::Server(call) = CodexBackground.stop("codex", ID) else {
+        panic!()
+    };
+    CodexBackground.call(&c, &call, &mut Vec::new()).unwrap();
+    assert!(sys.spawned().is_empty());
+    assert!(sys.sent().is_empty());
+}
+
+#[test]
 fn taking_over_is_the_tui_on_yos_server() {
     let t = T::new();
     let argv = CodexBackground.take_over(&*t.sys, "CODEX_HOME=/c codex --no-daemon", ID);

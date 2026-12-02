@@ -39,7 +39,7 @@ pub(crate) fn ambiguous(ctx: &Ctx, q: &str, hits: &[Entry]) -> Box<dyn std::erro
 }
 
 fn sync(ctx: &Ctx, out: &mut dyn Write) {
-    if let Ok(adopted) = ctx.ledger().sync(&ctx.sync_clones(), &ctx.live()) {
+    if let Ok(adopted) = ctx.sync_live(&ctx.live(), &runners(ctx), &Default::default()) {
         for a in adopted {
             let _ = writeln!(out, "adopted {} ({}) from a live session", a.name, a.id);
         }

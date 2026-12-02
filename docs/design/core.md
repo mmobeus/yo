@@ -1228,7 +1228,8 @@ hand check* (tmux 3.8, Claude Code 2.1.333, Codex 0.172.0): a client
 attaching and resizing the Codex window to 200x50 and 60x20 didn't close it
 either.
 
-**What the trait needs for tmux** is small, and ACP needs the same:
+**What the trait needs for tmux** is small, and a runner with no
+terminal (ACP's, if one is built) would need the same:
 
 - `RunnerKind::Tmux`, and the runner chosen per record (below).
 - Tab ids checked by the runner that gave them, not by `valid_tab`'s shape.
@@ -1308,11 +1309,14 @@ someone uses it without tmux, so none is proposed yet.
    the runner chosen per record, ids checked by their runner, the own-pane
    variable. Part 2 (#149): title and
    adopt behind the trait, pane visibility answered by the runner, setup
-   steps and settings per runner. It comes before both tmux and phase 5:
-   the ACP runner needs the same seam (records with different runners, a
-   session with no tab), and ACP strains the trait more (no terminal at
-   all), so the seam is shaped with it in mind, by the design's `Location`,
-   without building any of ACP.
+   steps and settings per runner. It comes before both tmux and phase 5,
+   which was to be an ACP runner then: that needed the same seam (records
+   with different runners, a session with no tab) and strains the trait
+   more (no terminal at all), so the seam was shaped with it in mind, by
+   the design's `Location`, without building any of ACP. Phase 5 runs
+   background sessions on each harness's own background mode instead (see
+   [the background runner](#the-background-runner)), which needed only a
+   session with no tab; ACP stays the way to run a harness with none.
 2. **The tmux runner**, on macOS first, where it can be tried beside iTerm,
    with the `runner` setting, the `$TMUX` default and the `RUNNER` column.
    Done (#150): the runner, the `runner` and `tmuxSocket` settings,
@@ -1595,8 +1599,11 @@ As built in step 3 (#166, with #158's design), checked against Codex
   `codex --version` (or the configured program) differs from what its
   `initialize` answer says, but only when no thread is loaded. Until then
   an older or newer one is used as it is, and yo says so; one running
-  another program (another `CODEX_HOME`, say) is refused, since its
-  account, trust and sandbox config aren't this session's.
+  another program (another `CODEX_HOME`, say) is refused for a start, a
+  send or a takeover, since its account, trust and sandbox config aren't
+  this session's. A stop isn't refused (#177): it connects to the server
+  as it is, and to none when none runs, since only that server can
+  interrupt the turn.
 - **The socket (#158):** Codex always makes `PATH` a link to a socket in
   `/tmp/codex-daemon-UID/<hash>` (a `0600` socket in a `0700` directory),
   however short `PATH` is, and removes both when it exits: a short path
@@ -2059,11 +2066,11 @@ pub struct Event {
 pub enum EventKind {
     SessionStart { cwd: PathBuf, source: String },
     SessionEnd { reason: String },
-    Prompt { text: String },                     // UserPromptSubmit, or an ACP prompt; truncated
-    ToolUsed { tool: String, summary: String },  // PostToolUse, or an ACP tool_call
-    NeedsInput { why: String },                  // Notification, ACP requires_action or request_permission
-    Idle,                                        // Stop, or ACP idle
-    Usage { cost_usd: f64, context_pct: f32 },   // from the statusline, or ACP usage_update
+    Prompt { text: String },                     // UserPromptSubmit; truncated
+    ToolUsed { tool: String, summary: String },  // PostToolUse
+    NeedsInput { why: String },                  // Notification
+    Idle,                                        // Stop
+    Usage { cost_usd: f64, context_pct: f32 },   // from the statusline
     Message { dir: Dir, from: String, to: String, text: String, via: Via, ok: bool },  // sent or received; see the timeline
     Yo { action: String, detail: Value },        // created, resumed, reached, down, swept
 }
@@ -2073,9 +2080,11 @@ Phase 3 renamed phase 1's hook entry point, `yo _session-hook`, to
 `yo _hook`, which reads the event name from the payload, and added Claude's
 `UserPromptSubmit`, `PostToolUse`, `Notification` and `Stop` to yo's settings
 layer. The old name still works, for sessions already running and for
-Codex's hook, whose approval is tied to its command. Events from background sessions
-will use the same kinds, so nothing downstream cares which harness or runner a
-session is on.
+Codex's hook, whose approval is tied to its command. Background sessions'
+events come from the same hooks, as the same kinds, and a harness run over
+ACP, later, would map its updates onto them (`tool_call` to `ToolUsed`,
+`request_permission` to `NeedsInput`, `usage_update` to `Usage`), so nothing
+downstream cares which harness or runner a session is on.
 
 As built in step 2 (`events.rs`), from what Claude Code 2.1.332 sends:
 
@@ -2140,7 +2149,8 @@ below.
 
 The rows are gathered in one place (#96): `status::Lister`, a small
 synchronous refresher. Each `look` learns reported ids, adopts live sessions
-(returning what it adopted, for the caller to say or not), reads the records
+(returning what it adopted, for the caller to say or not; a new record gets
+the runner whose tabs show its terminal, #161), reads the records
 (or `--from`'s), and builds, filters and fills the rows, asking git and the
 event log only when its `Want` says to. It keeps the runner's tabs between
 looks, asking again every fifth look or when the live pids change, and
@@ -2516,7 +2526,7 @@ it.
 
 | rule | check |
 | --- | --- |
-| `yo-core` stays synchronous and light | `cargo xtask arch` fails if `yo-core` depends, other than for dev, on tokio, axum, the ACP crate, ratatui or Tauri, directly or not |
+| `yo-core` stays synchronous and light | `cargo xtask arch` fails if `yo-core` depends, other than for dev, on tokio, axum, the ACP crate (unused so far: kept out for a harness run over ACP later), ratatui or Tauri, directly or not |
 | the app holds no yo logic | the same check fails if `yo-app` depends on `yo-core`, `yo-local` or `yo-daemon`, directly or not; it may use only `yo-client` and `yo-proto` |
 | the TUI sees only the yo API | the same check fails if `yo-tui` depends on `yo-core`, `yo-local`, `yo-client` or `yo-daemon`, or `yo-proto` on `yo-core`: `yo-cli` hands the TUI an implementation of the trait |
 | the TUI and app don't care which yo API they have | the TUI's tests run against both `yo-local` and `yo-client` (with a test daemon), from phase 6 on |

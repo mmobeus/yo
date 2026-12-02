@@ -254,6 +254,25 @@ impl Ctx {
         self.own_session_of().map(|(_, id)| id)
     }
 
+    /// Records the live sessions in registered clones' worktrees that the
+    /// ledger doesn't know ([`Ledger::sync`]), each new one with the runner
+    /// that shows it. `shown`: what the runners show, asked of `runners`
+    /// only if a new record needs it, and kept for the caller.
+    pub fn sync_live(
+        &self,
+        live: &[LiveSession],
+        runners: &runner::Runners<'_>,
+        shown: &std::cell::OnceCell<runner::Shown>,
+    ) -> Result<Vec<ledger::Adopted>> {
+        self.ledger().sync(&self.sync_clones(), live, &mut |l| {
+            runner::showing(
+                &*self.sys,
+                shown.get_or_init(|| runners.shown(&*self.sys)),
+                l,
+            )
+        })
+    }
+
     /// The registered clones, for [`Ledger::sync`].
     pub fn sync_clones(&self) -> Vec<SyncClone> {
         self.registry

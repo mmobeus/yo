@@ -548,7 +548,8 @@ over or sending to it loads it again. yo restarts its server when `codex`
 is upgraded (or the configured command changes), but only once no thread is
 loaded on it. Until then, after an upgrade it uses the old one and says so;
 for another command (another `CODEX_HOME`, say), whose account and config
-aren't the old one's, it refuses, saying why. Its files are in
+aren't the old one's, it refuses to start, send to or take over a session,
+saying why (`yo down` still stops a session's turn there). Its files are in
 `~/.local/state/yo/codex/`, and its socket is checked before every
 connection: Codex makes it a link to a socket in `/tmp/codex-daemon-UID/`,
 and yo refuses one that anyone but you could reach.
@@ -763,7 +764,7 @@ it (select it, then `x` stops its turn). To bring it under yo, quit it and
 | --- | --- |
 | config | `~/.config/yo/config.json` |
 | base settings layer, statusline | `~/.config/yo/claude-settings.json`, `~/.config/yo/statusline.sh` |
-| ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, `runner`: `iterm` (when absent) or `tmux`; and `tab`: the tab it was last opened in (iTerm: `<window id>/<tab id>`; tmux: its window, `@3`), recorded at launch and by `yo adopt`; `background`: a [background session](#background-sessions)'s id (Claude's job id, Codex's thread id); and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
+| ledger | `~/.local/state/yo/sessions/*.json`: one record per session (id, directory, repo, profile, mode, title, codename, brief, agent, `runner`: `iterm` (when absent) or `tmux`, for a session recorded from a live one the runner showing its terminal; and `tab`: the tab it was last opened in (iTerm: `<window id>/<tab id>`; tmux: its window, `@3`), recorded at launch and by `yo adopt`; `background`: a [background session](#background-sessions)'s id (Claude's job id, Codex's thread id); and `from`: the session it reports back to, from `--from`, for `yo sessions --from` and `yo down --children`) |
 | event log | `~/.local/state/yo/events/YYYY-MM-DD.jsonl` ([the event log](#the-event-log)) |
 | yo's Codex app-server | `~/.local/state/yo/codex/` (mode `0700`): `server.sock` (Codex's link to its socket), `server.json` (its pid and command), `server.log` ([background sessions](#background-sessions)) |
 | composed settings, per session label | `~/.local/state/yo/settings/<label>.json` |

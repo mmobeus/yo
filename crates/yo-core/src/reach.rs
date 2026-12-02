@@ -456,15 +456,10 @@ pub fn where_live<'a>(
     }) {
         return Where::of(&e.record);
     }
-    let Some(tty) = tty_of(&*ctx.sys, l.pid) else {
+    if tty_of(&*ctx.sys, l.pid).is_none() {
         return Where::default();
-    };
-    let shown = shown();
-    let runner = crate::runner::RunnerKind::ALL
-        .iter()
-        .copied()
-        .find(|&k| shown.of(k).is_some_and(|t| t.ttys.contains(&tty)))
-        .unwrap_or_default();
+    }
+    let runner = crate::runner::showing(&*ctx.sys, &shown(), l).unwrap_or_default();
     Where { runner, tab: None }
 }
 

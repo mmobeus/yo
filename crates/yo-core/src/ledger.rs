@@ -423,7 +423,16 @@ impl Ledger {
     /// Records live sessions running in a registered clone's worktrees
     /// (`<clone>-worktrees/<name>`) that the ledger doesn't know, or knows
     /// under another id or as ended. Returns what it recorded.
-    pub fn sync(&self, clones: &[SyncClone], live: &[LiveSession]) -> Result<Vec<Adopted>> {
+    ///
+    /// `runner_of` says which runner shows a live session, for a record
+    /// made here (#161): asked only for those, it may be slow. A record
+    /// that's there keeps its runner. See [`crate::Ctx::sync_live`].
+    pub fn sync(
+        &self,
+        clones: &[SyncClone],
+        live: &[LiveSession],
+        runner_of: &mut dyn FnMut(&LiveSession) -> Option<RunnerKind>,
+    ) -> Result<Vec<Adopted>> {
         let home = self.sys.home();
         let mut recs: BTreeMap<Key, Record> =
             self.all().into_iter().map(|e| (e.key, e.record)).collect();
@@ -446,7 +455,9 @@ impl Ledger {
                     continue;
                 }
                 let key = Key::for_worktree(&home, &wt);
-                let rec = recs.get(&key).cloned().unwrap_or_else(|| Record {
+                let known = recs.get(&key).cloned();
+                let new = known.is_none();
+                let rec = known.unwrap_or_else(|| Record {
                     worktree: wt.clone(),
                     repo: Some(c.repo.clone()),
                     name: Some(name.to_string()),
@@ -472,6 +483,9 @@ impl Ledger {
                     // background: one in a tab now has none.
                     e.record.background = l.background.clone();
                     e.record.ended_at = None;
+                    if new {
+                        e.record.runner = runner_of(l);
+                    }
                     self.write(&mut e)?;
                     recs.insert(e.key, e.record);
                     adopted.push(Adopted {
@@ -1079,7 +1093,16 @@ mod tests {
             live("sz", 5, &z, 5),
             live("sdots", 6, &t.home.join("dev/a-worktrees/../a"), 6),
         ];
-        let got = t.ledger.sync(&clones, &l).unwrap();
+        // Which runner shows a session is asked only for a new record (#161).
+        let mut asked = Vec::new();
+        let got = t
+            .ledger
+            .sync(&clones, &l, &mut |l| {
+                asked.push(l.id.clone());
+                Some(RunnerKind::Tmux)
+            })
+            .unwrap();
+        assert_eq!(asked, ["sx"]);
         assert_eq!(
             got,
             [
@@ -1102,14 +1125,19 @@ mod tests {
         assert_eq!(rx.profile.as_deref(), Some("p"));
         assert_eq!(rx.mode, Some(Mode::Worktree));
         assert_eq!(rx.harness.as_deref(), Some("claude"));
-        assert_eq!(
-            t.get("dev__a-worktrees__y").session_id.as_deref(),
-            Some("sy")
-        );
+        assert_eq!(rx.runner, Some(RunnerKind::Tmux));
+        let ry = t.get("dev__a-worktrees__y");
+        assert_eq!(ry.session_id.as_deref(), Some("sy"));
+        assert_eq!(ry.runner, None);
         assert_eq!(t.get("dev__a-worktrees__z").ended_at, None);
         assert!(t.ledger.all().iter().all(|e| !e.key.0.contains("..")));
         // Nothing new the second time.
-        assert!(t.ledger.sync(&clones, &l).unwrap().is_empty());
+        assert!(
+            t.ledger
+                .sync(&clones, &l, &mut |_| None)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1135,11 +1163,16 @@ mod tests {
         let mut other = live("sb", 2, &x, 9);
         other.harness = "codex".into();
         let both = [live("sa", 1, &x, 1), other.clone()];
-        assert!(t.ledger.sync(&clones, &both).unwrap().is_empty());
+        assert!(
+            t.ledger
+                .sync(&clones, &both, &mut |_| None)
+                .unwrap()
+                .is_empty()
+        );
         let rx = t.get("dev__a-worktrees__x");
         assert_eq!(rx.session_id.as_deref(), Some("sa"));
         // Once sa isn't running, the record is sb's.
-        let got = t.ledger.sync(&clones, &[other]).unwrap();
+        let got = t.ledger.sync(&clones, &[other], &mut |_| None).unwrap();
         assert_eq!(
             got,
             [Adopted {
@@ -1173,7 +1206,7 @@ mod tests {
         for (harness, id) in [("codex", "sb"), ("claude", "sc")] {
             let mut other = live(id, 2, &x, 9);
             other.harness = harness.into();
-            t.ledger.sync(&clones, &[other]).unwrap();
+            t.ledger.sync(&clones, &[other], &mut |_| None).unwrap();
             let rx = t.get("dev__a-worktrees__x");
             assert_eq!(rx.session_id.as_deref(), Some(id));
             assert_eq!(rx.harness.as_deref(), Some(harness));
@@ -1201,14 +1234,16 @@ mod tests {
         // A background session takes it over: its job id is recorded.
         let mut bg = live("8c7538c7-1", 2, &x, 9);
         bg.background = Some("8c7538c7".into());
-        t.ledger.sync(&clones, &[bg]).unwrap();
+        t.ledger.sync(&clones, &[bg], &mut |_| None).unwrap();
         assert_eq!(
             t.get("dev__a-worktrees__x").background.as_deref(),
             Some("8c7538c7")
         );
         // Then one in a tab: the old job id goes, so yo NAME and down don't
         // reach for it.
-        t.ledger.sync(&clones, &[live("sb", 3, &x, 10)]).unwrap();
+        t.ledger
+            .sync(&clones, &[live("sb", 3, &x, 10)], &mut |_| None)
+            .unwrap();
         let rx = t.get("dev__a-worktrees__x");
         assert_eq!(rx.session_id.as_deref(), Some("sb"));
         assert_eq!(rx.background, None);

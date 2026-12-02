@@ -1,5 +1,7 @@
-//! Runners: how a session runs (an iTerm tab, a tmux window; later ACP,
-//! another machine).
+//! Runners: where a session runs in a terminal (an iTerm tab, a tmux
+//! window; later another machine). A background session runs in its
+//! harness's own background mode instead ([`crate::background`]), and is
+//! taken over in a runner's tab.
 //!
 //! So far: the kind, for ledger records, which also checks the kind's tab
 //! ids and finds the pane yo runs in; launching, focusing and closing, by
@@ -11,9 +13,9 @@
 //! hidden in it ([`RunnerKind::seen`]); titles; each runner's settings and
 //! its part of `yo setup`.
 //!
-//! A runner needn't have tabs or terminals at all (phase 5's ACP runner has
-//! neither): ids, panes and [`Tabs`] are each `None` or empty for one that
-//! doesn't.
+//! A runner needn't have tabs or terminals at all (one that runs a
+//! harness over ACP, later, would have neither): ids, panes and [`Tabs`]
+//! are each `None` or empty for one that doesn't.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -626,6 +628,20 @@ pub enum Tab {
     /// The runner can't say, or the session's tab was never recorded and
     /// its terminal isn't shown (it may be a hidden member of its tab).
     Unknown,
+}
+
+/// The runner whose tabs show live session `l`'s terminal, if one does:
+/// where a session with no record runs.
+pub fn showing(
+    sys: &dyn Sys,
+    shown: &Shown,
+    l: &crate::harness::LiveSession,
+) -> Option<RunnerKind> {
+    let tty = tty_of(sys, l.pid)?;
+    RunnerKind::ALL
+        .iter()
+        .copied()
+        .find(|&k| shown.of(k).is_some_and(|t| t.ttys.contains(&tty)))
 }
 
 /// The terminal process `pid` runs on, as runners show them

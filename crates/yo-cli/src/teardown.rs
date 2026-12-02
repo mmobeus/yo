@@ -354,7 +354,7 @@ impl Report for Swept<'_> {
 pub fn sweep(ctx: &Ctx, s: &Sweep, cwd: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Res {
     // Adopt live sessions first, so one yo didn't start holds its worktree
     // through the ledger too.
-    let _ = ctx.ledger().sync(&ctx.sync_clones(), &ctx.live());
+    let _ = ctx.sync_live(&ctx.live(), &runners(ctx), &Default::default());
     let (reports, notes, plan) = plan_sweep(
         ctx,
         cwd,
