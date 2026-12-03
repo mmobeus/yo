@@ -42,6 +42,32 @@ pub fn run(
     }
 }
 
+/// `yo _api`: the yo API (yo-local, as `yo tui` has it) served on `input`
+/// and `output` until `input` ends. What goes wrong outside a call goes to
+/// `err`.
+pub fn api(
+    sys: Arc<dyn Sys>,
+    cwd: &Path,
+    input: impl std::io::BufRead,
+    output: impl Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let served = Ctx::load(sys, cwd)
+        .map_err(|e| e.to_string())
+        .and_then(|ctx| {
+            let runners = runners(&ctx);
+            let mut local = yo_local::Local::new(ctx, runners, cwd.to_path_buf());
+            yo_client::serve(&mut local, input, output).map_err(|e| e.to_string())
+        });
+    match served {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(err, "yo _api: {e}");
+            1
+        }
+    }
+}
+
 fn go(
     cli: &Cli,
     sys: Arc<dyn Sys>,

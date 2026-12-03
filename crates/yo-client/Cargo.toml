@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 yo-proto.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

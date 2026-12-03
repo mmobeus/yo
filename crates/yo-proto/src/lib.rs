@@ -4,8 +4,9 @@
 //! one's tab to the front, sending one a message, resuming one, tearing
 //! one down (or those it started), sweeping worktrees, and starting one.
 //! Its
-//! implementations are `yo-local` (in process, over yo-core) and, once the
-//! daemon exists, `yo-client`.
+//! implementations are `yo-local` (in process, over yo-core) and
+//! `yo-client` (over a pipe to a `yo _api`, which serves `yo-local`; the
+//! daemon's socket from phase 7). [`Call`] and [`Reply`] are what travels.
 //!
 //! What changes anything is asked for in two calls where a person should
 //! see it first: a preview, then the change, which plans again rather than
@@ -276,4 +277,55 @@ pub struct Start {
     pub input: Option<String>,
     /// Its first message. After a URL's own, as `yo URL 'extra'` adds it.
     pub brief: String,
+}
+
+/// One call to the [`Api`], as it travels to an implementation in another
+/// process (`yo _api`, through `yo-client`): a line of JSON each way, one
+/// call and then its [`Reply`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "call", rename_all = "camelCase")]
+pub enum Call {
+    Sessions { filter: Filter },
+    Focus { key: String },
+    Send { key: String, text: String },
+    Resume { key: String },
+    DownPreview { down: Down },
+    Down { down: Down },
+    SweepPreview,
+    Sweep { paths: Vec<String> },
+    StartOptions,
+    Start { start: Start },
+}
+
+/// What a [`Call`] gave: the method's value, or its error.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reply {
+    Listing(Listing),
+    Done(Done),
+    Preview(Preview),
+    Sweep(Sweep),
+    StartOptions(StartOptions),
+    Error(Error),
+}
+
+impl Call {
+    /// Makes the call on `api`.
+    pub fn on(&self, api: &mut dyn Api) -> Reply {
+        fn reply<T>(r: Result<T, Error>, ok: fn(T) -> Reply) -> Reply {
+            r.map_or_else(Reply::Error, ok)
+        }
+        match self {
+            Call::Sessions { filter } => reply(api.sessions(filter), Reply::Listing),
+            Call::Focus { key } => reply(api.focus(key), Reply::Done),
+            Call::Send { key, text } => reply(api.send(key, text), Reply::Done),
+            Call::Resume { key } => reply(api.resume(key), Reply::Done),
+            Call::DownPreview { down } => reply(api.down_preview(down), Reply::Preview),
+            Call::Down { down } => reply(api.down(down), Reply::Done),
+            Call::SweepPreview => reply(api.sweep_preview(), Reply::Sweep),
+            Call::Sweep { paths } => reply(api.sweep(paths), Reply::Done),
+            Call::StartOptions => reply(api.start_options(), Reply::StartOptions),
+            Call::Start { start } => reply(api.start(start), Reply::Done),
+        }
+    }
 }

@@ -1,21 +1,90 @@
 use std::fs;
+use std::io::{self, BufReader};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
+use yo_client::{Client, serve};
 use yo_core::fake::{FakeSys, TempDir};
+use yo_core::ledger::Ledger;
 use yo_core::runner::Runners;
 
 use super::*;
 
+/// Each test, `both!(name)` after it, runs twice: on [`Local`] itself, and
+/// through [`Client`] to a [`serve`] of it over a pipe, as the app reaches
+/// it in a `yo _api`. So every call means the same both ways.
+macro_rules! both {
+    ($name:ident) => {
+        mod $name {
+            #[test]
+            fn in_process() {
+                super::$name(super::Way::Local);
+            }
+
+            #[test]
+            fn over_a_pipe() {
+                super::$name(super::Way::Client);
+            }
+        }
+    };
+}
+
+/// How a test reaches the API.
+#[derive(Clone, Copy)]
+enum Way {
+    Local,
+    Client,
+}
+
+/// The API a test calls, one [`Way`] or the other, and its ledger, to look
+/// at what a call did.
+struct Under {
+    api: Box<dyn Api>,
+    ledger: Ledger,
+}
+
+impl Under {
+    fn new(way: Way, mut local: Local) -> Under {
+        let ledger = local.ctx.ledger();
+        let api: Box<dyn Api> = match way {
+            Way::Local => Box::new(local),
+            Way::Client => {
+                let (calls_r, calls_w) = io::pipe().unwrap();
+                let (replies_r, replies_w) = io::pipe().unwrap();
+                // Ends when the client does, and its pipe with it.
+                std::thread::spawn(move || {
+                    serve(&mut local, BufReader::new(calls_r), replies_w).unwrap()
+                });
+                Box::new(Client::over(BufReader::new(replies_r), calls_w))
+            }
+        };
+        Under { api, ledger }
+    }
+}
+
+impl Deref for Under {
+    type Target = dyn Api;
+    fn deref(&self) -> &(dyn Api + 'static) {
+        &*self.api
+    }
+}
+
+impl DerefMut for Under {
+    fn deref_mut(&mut self) -> &mut (dyn Api + 'static) {
+        &mut *self.api
+    }
+}
+
 /// A ledger of `(name, repo, harness)` sessions, `a` of them running as
 /// Claude (pid 41, in ttys003) and waiting on a permission prompt. Repo
 /// `api` is on GitHub, where `a`'s branch has a merged PR.
-fn local(sessions: &[(&str, &str, &str)]) -> (TempDir, Local) {
-    let (t, l, _) = local_with(sessions);
+fn local(way: Way, sessions: &[(&str, &str, &str)]) -> (TempDir, Under) {
+    let (t, l, _) = local_with(way, sessions);
     (t, l)
 }
 
 /// [`local`], and its fake `Sys`, to answer more commands.
-fn local_with(sessions: &[(&str, &str, &str)]) -> (TempDir, Local, Arc<FakeSys>) {
+fn local_with(way: Way, sessions: &[(&str, &str, &str)]) -> (TempDir, Under, Arc<FakeSys>) {
     let t = TempDir::new().unwrap();
     let home = t.path();
     fs::create_dir_all(home.join(".config/yo")).unwrap();
@@ -67,16 +136,22 @@ fn local_with(sessions: &[(&str, &str, &str)]) -> (TempDir, Local, Arc<FakeSys>)
     sys.add_process(41, "claude", Some("ttys003"));
     let ctx = Ctx::load(sys.clone(), home).unwrap();
     let cwd = home.to_path_buf();
-    (t, Local::new(ctx, Runners::dry(), cwd), sys)
+    (
+        t,
+        Under::new(way, Local::new(ctx, Runners::dry(), cwd)),
+        sys,
+    )
 }
 
-#[test]
-fn sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by() {
-    let (_t, mut local) = local(&[
-        ("b", "web", "codex"),
-        ("a", "api", "claude"),
-        ("c", "api", "claude"),
-    ]);
+fn sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by(way: Way) {
+    let (_t, mut local) = local(
+        way,
+        &[
+            ("b", "web", "codex"),
+            ("a", "api", "claude"),
+            ("c", "api", "claude"),
+        ],
+    );
     let all = local.sessions(&Filter::default()).unwrap();
     let rows: Vec<(&str, State, &str)> = all
         .rows
@@ -131,10 +206,10 @@ fn sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by() {
         .unwrap();
     assert_eq!(needs_me.rows.len(), 1);
 }
+both!(sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by);
 
-#[test]
-fn focus_brings_a_running_session_forward_and_refuses_a_stopped_one() {
-    let (_t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+fn focus_brings_a_running_session_forward_and_refuses_a_stopped_one(way: Way) {
+    let (_t, mut local) = local(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
     let done = local.focus("a").unwrap();
     assert_eq!(done.notes, ["dry focus: /dev/ttys003"]);
     let err = local.focus("b").unwrap_err();
@@ -142,10 +217,10 @@ fn focus_brings_a_running_session_forward_and_refuses_a_stopped_one() {
     let err = local.focus("nope").unwrap_err();
     assert_eq!(err.0, "no session 'nope' in the ledger");
 }
+both!(focus_brings_a_running_session_forward_and_refuses_a_stopped_one);
 
-#[test]
-fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one_with_it() {
-    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one_with_it(way: Way) {
+    let (t, mut local) = local(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
     // At its permission prompt, unseen Enter could answer it: refused.
     assert_eq!(
         local.send("a", "go on").unwrap_err().0,
@@ -159,7 +234,7 @@ fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one
         ["dry type: /dev/ttys003, without bringing it forward: go on"]
     );
     // The same for Codex, by its own state: typed, not `codex queue`d.
-    let (_c, mut codex) = codex_working();
+    let (_c, mut codex) = codex_working(way);
     assert_eq!(
         codex.send("a", "go on").unwrap().notes,
         ["dry type: /dev/ttys020, without bringing it forward: go on"]
@@ -173,12 +248,13 @@ fn send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one
         "no session 'nope' in the ledger"
     );
 }
+both!(send_types_into_a_running_session_in_the_background_and_resumes_a_stopped_one_with_it);
 
 /// Session `a` as Codex, working (its rollout says a turn started), with
 /// yo's hooks installed and approved, so a prompt would be logged: none
 /// is, so it isn't waiting on you.
-fn codex_working() -> (TempDir, Local) {
-    let (t, _, sys) = local_with(&[("a", "api", "codex")]);
+fn codex_working(way: Way) -> (TempDir, Under) {
+    let (t, _, sys) = local_with(way, &[("a", "api", "codex")]);
     fs::remove_file(t.path().join(".claude/sessions/41.json")).unwrap();
     let cwd = t.path().join("a");
     let fake = yo_core::fake::FakeCodex { sys: &sys };
@@ -205,7 +281,7 @@ fn codex_working() -> (TempDir, Local) {
         .collect();
     fs::write(t.path().join(".codex/config.toml"), approvals).unwrap();
     let local = Local::new(ctx, Runners::dry(), t.path().to_path_buf());
-    (t, local)
+    (t, Under::new(way, local))
 }
 
 /// Session `a`, done with its turn rather than at its prompt.
@@ -217,9 +293,8 @@ fn idle(t: &TempDir) {
     fs::write(f, live.to_string()).unwrap();
 }
 
-#[test]
-fn resume_refuses_what_yo_resume_refuses() {
-    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+fn resume_refuses_what_yo_resume_refuses(way: Way) {
+    let (t, mut local) = local(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
     assert_eq!(
         local.resume("a").unwrap_err().0,
         "a is already running (pid 41)"
@@ -233,6 +308,7 @@ fn resume_refuses_what_yo_resume_refuses() {
         format!("b's directory is gone: {}", b.display())
     );
 }
+both!(resume_refuses_what_yo_resume_refuses);
 
 fn down(key: &str, children: bool) -> Down {
     Down {
@@ -295,9 +371,8 @@ fn names(t: &TempDir) -> Vec<String> {
     v
 }
 
-#[test]
-fn down_previews_as_its_dry_run_says_and_refuses_what_yes_refuses() {
-    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+fn down_previews_as_its_dry_run_says_and_refuses_what_yes_refuses(way: Way) {
+    let (t, mut local) = local(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
     let b = t.path().join("b");
     let p = local.down_preview(&down("b", false)).unwrap();
     assert_eq!(
@@ -330,10 +405,10 @@ fn down_previews_as_its_dry_run_says_and_refuses_what_yes_refuses() {
     assert_eq!(done.notes, ["b torn down."]);
     assert_eq!(names(&t), ["a"]);
 }
+both!(down_previews_as_its_dry_run_says_and_refuses_what_yes_refuses);
 
-#[test]
-fn down_of_a_sessions_children_skips_the_working_ones() {
-    let (t, mut local) = local(&[("a", "api", "claude"), ("b", "api", "claude")]);
+fn down_of_a_sessions_children_skips_the_working_ones(way: Way) {
+    let (t, mut local) = local(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
     // c and a both came from b; a is still working.
     let ledger = t.path().join(".local/state/yo/sessions");
     let c = serde_json::json!({
@@ -368,10 +443,10 @@ fn down_of_a_sessions_children_skips_the_working_ones() {
         }
     );
 }
+both!(down_of_a_sessions_children_skips_the_working_ones);
 
-#[test]
-fn sweep_lists_every_verdict_and_removes_only_whats_chosen() {
-    let (t, mut local, sys) = local_with(&[]);
+fn sweep_lists_every_verdict_and_removes_only_whats_chosen(way: Way) {
+    let (t, mut local, sys) = local_with(way, &[]);
     let clone = t.path().join("api");
     let gone = t.path().join("api-worktrees/old");
     let clone_s = clone.to_string_lossy().into_owned();
@@ -412,10 +487,10 @@ fn sweep_lists_every_verdict_and_removes_only_whats_chosen() {
     let done = local.sweep(&["/elsewhere".into()]).unwrap();
     assert_eq!(done.notes, ["1 of 1 chosen kept: no longer removable"]);
 }
+both!(sweep_lists_every_verdict_and_removes_only_whats_chosen);
 
-#[test]
-fn uncommitted_work_is_never_lost_from_here() {
-    let (t, mut local, sys) = local_with(&[("b", "api", "claude")]);
+fn uncommitted_work_is_never_lost_from_here(way: Way) {
+    let (t, mut local, sys) = local_with(way, &[("b", "api", "claude")]);
     let wt = in_worktree(&t, &sys, "w", "b", "?? notes.txt");
     let lost = "refusing: these uncommitted changes would be lost:";
     let e = local.down_preview(&down("w", false)).unwrap_err().0;
@@ -442,10 +517,10 @@ fn uncommitted_work_is_never_lost_from_here() {
     assert!(wt.is_dir());
     assert_eq!(names(&t), ["b", "w"]);
 }
+both!(uncommitted_work_is_never_lost_from_here);
 
-#[test]
-fn down_of_children_tears_down_only_those_previewed_and_says_which_failed() {
-    let (t, mut local, sys) = local_with(&[("b", "api", "claude"), ("c", "api", "claude")]);
+fn down_of_children_tears_down_only_those_previewed_and_says_which_failed(way: Way) {
+    let (t, mut local, sys) = local_with(way, &[("b", "api", "claude"), ("c", "api", "claude")]);
     let ledger = t.path().join(".local/state/yo/sessions");
     let from_b = |name: &str| {
         let path = ledger.join(format!("{name}.json"));
@@ -480,10 +555,11 @@ fn down_of_children_tears_down_only_those_previewed_and_says_which_failed() {
     assert_eq!(done.notes[2], "skipped: z.");
     assert_eq!(names(&t), ["b", "w", "z"]);
 }
+both!(down_of_children_tears_down_only_those_previewed_and_says_which_failed);
 
 /// A machine with repo `api` (worked on in place, so nothing's fetched)
 /// and repo `web` in profile `work`, with nothing in the ledger.
-fn starter() -> (TempDir, Local) {
+fn starter(way: Way) -> (TempDir, Under) {
     let t = TempDir::new().unwrap();
     let home = t.path();
     fs::create_dir_all(home.join(".config/yo")).unwrap();
@@ -499,22 +575,21 @@ fn starter() -> (TempDir, Local) {
     sys.push_ids((1..=9).map(|i| format!("00000000-0000-4000-8000-00000000000{i}")));
     let ctx = Ctx::load(sys, home).unwrap();
     let cwd = home.to_path_buf();
-    (t, Local::new(ctx, Runners::dry(), cwd))
+    (t, Under::new(way, Local::new(ctx, Runners::dry(), cwd)))
 }
 
-#[test]
-fn start_options_are_the_configs_with_the_default_harness_first() {
-    let (_t, mut local) = starter();
+fn start_options_are_the_configs_with_the_default_harness_first(way: Way) {
+    let (_t, mut local) = starter(way);
     let o = local.start_options().unwrap();
     assert_eq!(o.repos, ["api", "web"]);
     assert_eq!(o.profiles, ["work"]);
     assert_eq!(o.harnesses, ["codex", "claude"]);
     assert_eq!(o.default_repo.as_deref(), Some("api"));
 }
+both!(start_options_are_the_configs_with_the_default_harness_first);
 
-#[test]
-fn start_creates_the_session_as_yo_does_with_its_brief_whole() {
-    let (_t, mut local) = starter();
+fn start_creates_the_session_as_yo_does_with_its_brief_whole(way: Way) {
+    let (_t, mut local) = starter(way);
     let brief = "first line\n\nsecond line, \"quoted\"\n";
     let done = local
         .start(&Start {
@@ -527,7 +602,7 @@ fn start_creates_the_session_as_yo_does_with_its_brief_whole() {
         })
         .unwrap();
     assert_eq!(done.notes.last().unwrap(), "started tuistart.", "{done:?}");
-    let all = local.ctx.ledger().all();
+    let all = local.ledger.all();
     let [e] = &all[..] else { panic!("{all:?}") };
     let r = &e.record;
     assert_eq!(r.name.as_deref(), Some("tuistart"));
@@ -539,10 +614,10 @@ fn start_creates_the_session_as_yo_does_with_its_brief_whole() {
     let l = local.sessions(&Filter::default()).unwrap();
     assert_eq!(l.rows[0].name.as_deref(), Some("tuistart"));
 }
+both!(start_creates_the_session_as_yo_does_with_its_brief_whole);
 
-#[test]
-fn start_refuses_what_yo_refuses_and_what_it_cant_ask() {
-    let (_t, mut local) = starter();
+fn start_refuses_what_yo_refuses_and_what_it_cant_ask(way: Way) {
+    let (_t, mut local) = starter(way);
     let start = |input: &str, brief: &str| Start {
         input: Some(input.into()),
         brief: brief.into(),
@@ -577,12 +652,12 @@ fn start_refuses_what_yo_refuses_and_what_it_cant_ask() {
         e,
         "o/other isn't registered: start it once from a shell (yo https://github.com/o/other/issues/3), where yo asks where it goes"
     );
-    assert!(local.ctx.ledger().all().is_empty());
+    assert!(local.ledger.all().is_empty());
 }
+both!(start_refuses_what_yo_refuses_and_what_it_cant_ask);
 
-#[test]
-fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates() {
-    let (_t, mut local) = starter();
+fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates(way: Way) {
+    let (_t, mut local) = starter(way);
     // The first with its repo given: only a name-less `yo` falls back to
     // the default repo, so with a repo given the brief taken as a name
     // would still start; the checks on the records below catch it.
@@ -614,7 +689,7 @@ fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates() {
     };
     local.start(&named).unwrap();
     local.start(&named).unwrap();
-    let all = local.ctx.ledger().all();
+    let all = local.ledger.all();
     let again = all
         .iter()
         .filter(|e| e.record.name.as_deref() == Some("again"))
@@ -636,3 +711,4 @@ fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates() {
         "{unnamed:?}"
     );
 }
+both!(start_with_no_name_is_unnamed_and_a_taken_name_still_creates);

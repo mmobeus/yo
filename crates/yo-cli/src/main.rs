@@ -42,6 +42,17 @@ fn main() {
         _ => {}
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
+    if let Some(cli::Command::Api) = &cli.command {
+        // Stdout is the API's: nothing else is written there.
+        let code = run::api(
+            Arc::new(RealSys),
+            &cwd,
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            &mut std::io::stderr().lock(),
+        );
+        std::process::exit(code);
+    }
     let code = run::run(
         &cli,
         Arc::new(RealSys),
