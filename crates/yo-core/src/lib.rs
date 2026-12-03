@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub mod agent;
+pub mod app;
 pub mod background;
 pub mod config;
 pub mod create;

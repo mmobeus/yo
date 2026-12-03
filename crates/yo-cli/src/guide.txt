@@ -308,6 +308,11 @@ Usage:
                        URL), its brief written in $EDITOR; ! shows only
                        those that need you, r and h one repo or harness at
                        a time; q quits.
+  yo app               Open the menu bar app (macOS): its title is how
+                       many sessions need you (yo 2), and a click shows
+                       the sessions with a pane for the selected one;
+                       Focus (or Enter) brings its tab to the front. It's
+                       yo.app beside this yo (cargo xtask app builds one).
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,

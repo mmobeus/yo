@@ -26,6 +26,7 @@ as `--flag=value` or `--flag value`.
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
 | `yo messages [SESSION] [--from=SESSION] [-o json] [--watch]` | the messages between sessions, oldest first: who sent each to whom, how, and whether yo could confirm who sent it ([`yo messages`](#yo-messages)) |
 | `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
+| `yo app` | open the menu bar app, macOS only: how many sessions need you, the sessions, and focus ([`yo app`](#yo-app)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a Claude [background session](#background-sessions) starts again in the background (a Codex one needs nothing: it starts again when taken over or sent to); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
@@ -278,6 +279,35 @@ appear. Clicking one opens Script Editor rather than the session; `yo NAME`
 brings the session forward. Elsewhere it's shown through `notify-send`
 (libnotify), where that's installed; without it, there's none. Claude Code can notify you itself too
 (`preferredNotifChannel`), so you may get two.
+
+### `yo app`
+
+A menu bar app, macOS only, with no Dock icon. Its title is `yo`, then
+how many sessions need you (`needs you` or `waiting?`, as `--needs-me`
+counts them), if any: `yo 2`; `yo ?` when it couldn't ask yo. Clicking it
+shows a window with the rows of `yo sessions`, looked at again every 2
+seconds, and a pane for the selected session (as `yo tui`'s). Focus, Enter
+or a double click brings that session's tab to the front, as `yo NAME`
+does a running one, and puts the window away; one that isn't running is
+refused with the reason underneath. ↑ ↓ or `j` `k` move. Closing the
+window puts it away; its menu (a right click) quits the app.
+
+`yo app` opens `yo.app` from beside the `yo` it runs (`open`), started if
+it isn't running, its window shown if it is. With none there, it says how
+to build one: for now `cargo xtask app`, in a checkout, puts one beside
+`target/debug/yo`, and `target/debug/yo app` opens it. The app asks the
+`yo` beside it (`yo _api`, hidden) for everything, so the two are the same
+version. It's started with the settings `yo app` had: `HOME`, `PATH`,
+`SHELL`, `EDITOR`, `VISUAL`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
+`CODEX_HOME`, and the `YO_*` settings (`YO_CONFIG`, `YO_DRY_LAUNCH`, ...),
+but never a session's own (`CLAUDE_CODE_SESSION_ID`, `ITERM_SESSION_ID`,
+`TMUX`, ...). An app that's already running keeps the ones it started
+with: quit it to change them.
+
+The first time it looks, macOS asks whether yo may control iTerm2 (yo asks
+iTerm which tabs are open, as `yo sessions` does from a terminal), and the
+app shows nothing until that's answered. A locally built app is signed ad
+hoc, so a rebuilt one may be asked again.
 
 ### `yo setup`
 

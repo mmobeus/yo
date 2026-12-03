@@ -90,6 +90,10 @@ pub struct Listing {
     pub rows: Vec<Session>,
     /// How many records there are before the filter.
     pub records: usize,
+    /// How many of all the records wait on a person (`needs you` or
+    /// `waiting?`), before the filter: the app's menu bar count.
+    #[serde(default)]
+    pub needs_you: usize,
     /// The repos and harnesses among all the records, for choosing a
     /// filter: sorted, each once.
     pub repos: Vec<String>,

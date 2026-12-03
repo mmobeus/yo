@@ -22,6 +22,9 @@ default gates (cargo xtask ci runs these, in this order):
   arch        architecture rules over cargo metadata
   deny        cargo-deny: licenses, bans (duplicates, allowed crates), sources
   test        unit and integration tests (cargo nextest), doctests
+  app         the app (app/, a workspace of its own), on macOS only: its
+              lint, arch, deny and tests, then yo.app assembled beside
+              target/debug/yo, for `target/debug/yo app`
 
 other gates (need the network):
   advisories  cargo-deny: the RustSec advisory database
@@ -42,6 +45,7 @@ const DEFAULT_GATES: &[(&str, Gate)] = &[
     ("arch", arch),
     ("deny", deny),
     ("test", test),
+    ("app", app),
 ];
 
 const OTHER_GATES: &[(&str, Gate)] = &[
@@ -145,7 +149,140 @@ fn deny(root: &Path) -> Result<(), String> {
 
 fn advisories(root: &Path) -> Result<(), String> {
     need_tool(root, "deny", "cargo install --locked cargo-deny")?;
-    run(root, "cargo", &["deny", "--locked", "check", "advisories"])
+    run(root, "cargo", &["deny", "--locked", "check", "advisories"])?;
+    run(
+        &root.join("app"),
+        "cargo",
+        &["deny", "--locked", "check", "advisories"],
+    )
+}
+
+/// The app's gates, in `app/` (its own workspace, `deny.toml` and lock
+/// file), then `yo.app` assembled beside `target/debug/yo`. On macOS only:
+/// the app is built there first (Linux needs WebKitGTK), and CI's macOS
+/// job runs this gate.
+#[allow(clippy::print_stderr)]
+fn app(root: &Path) -> Result<(), String> {
+    if std::env::consts::OS != "macos" {
+        eprintln!("skipped: the app builds on macOS only (CI's macOS job runs it)");
+        return Ok(());
+    }
+    let dir = root.join("app");
+    need_tool(root, "deny", "cargo install --locked cargo-deny")?;
+    run(&dir, "cargo", &["fmt", "--check"])?;
+    run(
+        &dir,
+        "cargo",
+        &[
+            "clippy",
+            "--all-targets",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
+    arch_in(&dir, APP_FORBIDDEN)?;
+    run(
+        &dir,
+        "cargo",
+        &["deny", "--locked", "check", "licenses", "bans", "sources"],
+    )?;
+    run(&dir, "cargo", &["test", "--locked"])?;
+    // custom-protocol: the UI from the binary, as tauri-cli would build it.
+    run(
+        &dir,
+        "cargo",
+        &["build", "--locked", "--features", "custom-protocol"],
+    )?;
+    run(root, "cargo", &["build", "--locked", "-p", "yo-cli"])?;
+    let out = root.join("target/debug");
+    let bundle = assemble(
+        &dir.join("target/debug/yo-app"),
+        &dir.join("icons/icon.png"),
+        &out,
+    )?;
+    run(
+        root,
+        "codesign",
+        &["--force", "--sign", "-", &bundle.to_string_lossy()],
+    )?;
+    eprintln!("built {}: `target/debug/yo app` opens it", bundle.display());
+    Ok(())
+}
+
+/// The app's bundle, `yo.app`, in `out` (replacing one there): its binary,
+/// an `Info.plist` that keeps it out of the Dock, and its icon.
+fn assemble(binary: &Path, icon: &Path, out: &Path) -> Result<PathBuf, String> {
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let bundle = out.join("yo.app");
+    let contents = bundle.join("Contents");
+    match std::fs::remove_dir_all(&bundle) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(at(&bundle, e)),
+        _ => {}
+    }
+    for d in ["MacOS", "Resources"] {
+        std::fs::create_dir_all(contents.join(d)).map_err(|e| at(&contents, e))?;
+    }
+    let exe = contents.join("MacOS/yo-app");
+    std::fs::copy(binary, &exe).map_err(|e| at(binary, e))?;
+    let png = std::fs::read(icon).map_err(|e| at(icon, e))?;
+    let icns = contents.join("Resources/icon.icns");
+    std::fs::write(&icns, icns_of(&png)).map_err(|e| at(&icns, e))?;
+    let plist = contents.join("Info.plist");
+    std::fs::write(&plist, info_plist(env!("CARGO_PKG_VERSION"))).map_err(|e| at(&plist, e))?;
+    Ok(bundle)
+}
+
+/// The bundle's `Info.plist`. `LSUIElement`: a menu bar app, with no Dock
+/// icon or menu bar menus of its own.
+fn info_plist(version: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>yo-app</string>
+  <key>CFBundleIconFile</key>
+  <string>icon</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.github.mmobeus.yo</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>yo</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>{version}</string>
+  <key>CFBundleVersion</key>
+  <string>{version}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// An `.icns` holding one 256x256 PNG (its `ic08` entry).
+fn icns_of(png: &[u8]) -> Vec<u8> {
+    let entry = u32::try_from(8 + png.len()).unwrap_or(u32::MAX);
+    let total = entry.saturating_add(8);
+    let mut out = Vec::with_capacity(png.len() + 16);
+    out.extend_from_slice(b"icns");
+    out.extend_from_slice(&total.to_be_bytes());
+    out.extend_from_slice(b"ic08");
+    out.extend_from_slice(&entry.to_be_bytes());
+    out.extend_from_slice(png);
+    out
 }
 
 /// A target a release ships.
@@ -507,11 +644,6 @@ const FORBIDDEN: &[(&str, &[&str], &str)] = &[
         "yo-core stays synchronous and light",
     ),
     (
-        "yo-app",
-        &["yo-core", "yo-local", "yo-daemon"],
-        "the app holds no yo logic; it uses only yo-client and yo-proto",
-    ),
-    (
         "yo-tui",
         &["yo-core", "yo-local", "yo-client", "yo-daemon"],
         "the TUI sees only the yo API (yo-proto); yo-cli hands it an implementation",
@@ -523,8 +655,21 @@ const FORBIDDEN: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// The app's rule, checked in `app/`'s workspace by the `app` gate.
+const APP_FORBIDDEN: &[(&str, &[&str], &str)] = &[(
+    "yo-app",
+    &["yo-core", "yo-local", "yo-daemon"],
+    "the app holds no yo logic; it uses only yo-client and yo-proto",
+)];
+
 fn arch(root: &Path) -> Result<(), String> {
-    let out = command(root, "cargo")
+    arch_in(root, FORBIDDEN)
+}
+
+/// `rules` (crate, what it mustn't depend on, why) over the workspace in
+/// `dir`.
+fn arch_in(dir: &Path, rules: &[(&str, &[&str], &str)]) -> Result<(), String> {
+    let out = command(dir, "cargo")
         .args(["metadata", "--format-version", "1", "--locked"])
         .output()
         .map_err(|e| format!("cargo metadata: {e}"))?;
@@ -568,7 +713,7 @@ fn arch(root: &Path) -> Result<(), String> {
         .collect();
 
     let mut errors = Vec::new();
-    for (krate, forbidden, rule) in FORBIDDEN {
+    for (krate, forbidden, rule) in rules {
         let Some(start) = names.iter().find(|(_, n)| *n == krate).map(|(id, _)| *id) else {
             errors.push(format!("{krate}: not in the workspace"));
             continue;

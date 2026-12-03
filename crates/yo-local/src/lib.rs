@@ -138,6 +138,7 @@ impl Api for Local {
                 .map(session)
                 .collect(),
             records: listing.records,
+            needs_you: listing.rows.iter().filter(|s| s.state.needs_me()).count(),
             repos: repos.into_iter().collect(),
             harnesses: harnesses.into_iter().collect(),
             now: self.ctx.sys.unix_now(),

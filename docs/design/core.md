@@ -10,10 +10,12 @@
 > The [guide](../guide.md) and [reference](../reference.md) describe the
 > Rust `yo`. Phase 5 has the relay (step 1), background sessions for
 > Claude and Codex (steps 2 and 3), and step 5's message timeline,
-> `yo messages`, with the inbox researched but not built.
+> `yo messages`, with the inbox researched but not built. Phase 6 has
+> step 1: `yo app`, a menu bar app showing the sessions, how many need
+> you, and focus, built locally.
 > Nothing else from phase 5 on,
-> including `yo app` (planned in #194) and the daemon (phase 7), exists
-> until its step or phase lands.
+> including the rest of `yo app` (planned in #194) and the daemon
+> (phase 7), exists until its step or phase lands.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -25,7 +27,7 @@
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
 | 5 | background sessions, the relay and messages | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect`. Step 5 researched (#178, PR #179): the inbox, against Claude Code 2.1.334; a message timeline from the hooks yo has, then `yo-inbox`, a detached `claude -p` whose hook records and blocks each message, for replies to the relay; no daemon, so `yo serve` waits for phase 6 (see [seeing messages, and the inbox](#seeing-messages-and-the-inbox)). Step 5's timeline done (#182, PR #183): `message` events from Claude's hooks (a received envelope, `SendMessage` to another session) and from yo's own deliveries, and `yo messages`, a sender `claimed` unless the log has its send too (#181) (see [as built](#the-timeline-as-built)); `yo-inbox` not built |
-| 6 | `yo app` | planned (#194, PR #195): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks, for every harness and runner; `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6). In progress (#194): step 1 (#201): `yo _api`, a hidden command serving `yo-local` on its stdin and stdout, and `yo-client` over that pipe, with `yo-local`'s tests run both ways |
+| 6 | `yo app` | planned (#194, PR #195): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks, for every harness and runner; `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6). In progress (#194): step 1 done (#201, PRs #202 and #203): `yo _api`, a hidden command serving `yo-local` on its stdin and stdout, and `yo-client` over that pipe, with `yo-local`'s tests run both ways (PR #202); then `app/`, the menu bar app (the session list, the needs-you count as its title, a detail pane, focus), `yo app` opening the `yo.app` that `cargo xtask app` assembles beside `target/debug/yo`, and a macOS CI job (see [as built](#step-1-as-built)) |
 | 7 | the daemon, phone, hub and remote workers | not started |
 
 Each phase updates this table as it lands, and corrects anything below that
@@ -273,7 +275,9 @@ Instead the app starts **`yo _api`**, a hidden command that runs `yo-local`
 (built as `yo tui` builds it) and serves the yo API as JSON lines on its
 stdin and stdout, one request and one response at a time. `yo-client` is
 the API over that pipe: its first transport, with the daemon's socket added
-in phase 7. So:
+in phase 7. It holds both ends: `Client`, and `serve`, the loop `yo _api`
+runs over `yo-local` (so `yo-cli` depends on it too, and the daemon can
+serve the same calls). So:
 
 - the app never links `yo-core`, and its workspace depends only on
   `yo-proto` and `yo-client`;
@@ -297,14 +301,15 @@ in phase 7. So:
   and `deny.toml`), with the Tauri crate (`yo-app`, a binary) and the web UI
   in `app/web/`. It depends on `yo-proto` and `yo-client` by path. A workspace
   of its own because Tauri brings about 220 crates on macOS (about 310 on
-  Linux), nine of them in two versions, and two licenses yo's `deny.toml`
+  Linux), nine of them in two versions, and a license yo's `deny.toml`
   doesn't allow (`MPL-2.0`, from `cssparser` and `selectors` through
-  `tauri-utils`, and `BSD-3-Clause`). In yo's workspace they'd loosen its
+  `tauri-utils`; the `BSD-3-Clause` the research counted is only in
+  Linux's graph). In yo's workspace they'd loosen its
   gates for every crate; in `app/`, they loosen only the app's, and
-  `cargo xtask ci`'s cost is unchanged. `crates/yo-app`, today a placeholder,
-  moves there.
-- **Tauri v2** (2.13), with the `tray-icon` feature and
-  `tauri-plugin-notification`. Built with `cargo build` and `tauri-build`
+  `cargo xtask ci`'s cost is unchanged on Linux. `crates/yo-app`, a
+  placeholder until step 1, moved there.
+- **Tauri v2** (2.13), with the `tray-icon` feature (and, from step 2,
+  `tauri-plugin-notification`). Built with `cargo build` and `tauri-build`
   alone: no `tauri-cli`, no Node. A release build turns on
   `tauri/custom-protocol` itself (`tauri-cli` would), or it runs as a dev
   build. The spike built clean in 22 seconds, debug.
@@ -341,6 +346,46 @@ in phase 7. So:
   bare binary.
 - **Launching:** `yo app` opens the `.app` (`open`, macOS), started on
   demand and left running. Starting at login can come later.
+
+#### Step 1, as built
+
+- **The menu bar:** a title, no icon: `yo`, then how many sessions need
+  you if any (`yo 2`), or `yo ?` when the last look failed. The count is
+  `Listing::needs_you`, counted by `yo-local` with the core's own rule
+  (`needs you` or `waiting?`, as `--needs-me` keeps), over every record
+  whatever the filter, so the app counts nothing itself. A left click
+  shows or hides the window; its menu (a right click) quits.
+- **The window:** the rows of `yo sessions`, a pane for the selected one
+  (as `yo tui`'s), and Focus (or Enter, or a double click), which puts the
+  window away once the tab's in front. Closing it hides it. The UI may call
+  two commands, `look` (the latest look) and `focus`, and listen for the
+  looks pushed to it, nothing else (`app/capabilities/main.json`, the
+  commands declared in `build.rs`).
+- **Its thread:** a `Worker` owns the API (a `Client` over `yo _api`),
+  looks every 2 seconds and makes the UI's calls in between, so a call
+  never runs on the main thread and the API is never shared. It's tested
+  against a fake `Api`, with what the window shows checked by hand.
+- **`yo app`:** `open` on the `yo.app` beside the running `yo`. An app
+  `open` starts gets launchd's environment, not the shell's, so `yo app`
+  passes on, with `open --env`, the settings yo reads (`PATH`, `HOME`,
+  `XDG_*`, `CODEX_HOME`, `EDITOR`, the `YO_*` settings), never a session's
+  identity (`CLAUDE_CODE_SESSION_ID`, `ITERM_SESSION_ID`, `TMUX`): without
+  `PATH`, `yo _api` wouldn't find `gh` or `claude`, and without `YO_CONFIG`
+  or `XDG_STATE_HOME` it could read another config and ledger than the
+  shell's `yo`. `app` is left out of the mistyped-command check, since
+  `api`, `apt` and `ape` are names people use.
+- **The bundle:** `cargo xtask app` builds the app (with
+  `custom-protocol`), builds `yo`, and assembles `target/debug/yo.app`
+  (its binary, an `Info.plist` with `LSUIElement`, an `.icns` of
+  `app/icons/icon.png`), signed ad hoc, so `target/debug/yo app` opens it.
+  Step 4 puts the same bundle in the release.
+- **Checked by hand** on macOS with Claude and Codex sessions: the count,
+  the list and pane, and focus. The first look waits on macOS's Automation
+  prompt (the app controlling iTerm2, for which tabs are open), as the
+  bundle, not the terminal, is what asks; nothing shows until it's
+  answered. An ad hoc signature changes with each build, so a rebuilt app
+  may be asked again; step 4's release bundle has one signature per
+  version.
 - **Linux costs:** Tauri needs WebKitGTK 4.1, and the tray needs
   `libayatana-appindicator`. The tray's title shows only beside an icon, and
   GNOME shows tray icons only with an extension. The release's static musl
@@ -456,15 +501,15 @@ A fit, as a small step of its own that needs neither the app nor a daemon:
 - **`cargo xtask app`:** fmt, clippy, tests and `cargo deny` for `app/`,
   and `cargo xtask arch`'s rule for `yo-app` (only `yo-client` and
   `yo-proto`), unchanged, run on `app/`'s workspace. `cargo xtask ci` runs it
-  where it can build the app.
-- **CI:** CI runs only on Linux today, for macOS runners' cost. Two ways:
-  a macOS job for the app (macOS has WebKit, and standard runners are free
-  for a public repository), or the Linux job installing WebKitGTK's
-  packages first. The first app step proposes the macOS job; the maintainer
-  chooses.
-- **`app/deny.toml`** has yo's licenses, plus `MPL-2.0` and `BSD-3-Clause`,
-  and skips Tauri's duplicate versions. That's loosening a gate, so the
-  first app step lists it under "Gates loosened" for the maintainer.
+  on macOS, and skips it, saying so, elsewhere. `cargo xtask advisories`
+  checks `app/` too.
+- **CI:** the Linux job, as before, and a macOS job for the app, running
+  `cargo xtask app` (the maintainer's choice on #194; standard runners are
+  free for a public repository).
+- **`app/deny.toml`** has yo's licenses plus `MPL-2.0`, and allows
+  duplicate versions, approved on #194. It's checked for macOS's graph
+  only, and its `bans.allow` lists every crate there, as yo's does, so a
+  new one shows up in review.
 - **The review skills** already name the app (least privilege). The
   approvals step adds its socket and the hook's wait to the security
   checklist.
@@ -599,10 +644,10 @@ A Cargo workspace:
 | `yo-cli` | bin `yo` | clap commands, flags, output rendering, prompts. Thin over `yo-core` |
 | `yo-proto` | lib | the yo API: its trait and types (requests, responses, the event stream), shared by daemon and clients; an OpenAPI spec is generated from them. Types only |
 | `yo-local` | lib | the yo API in process, over `yo-core` and the event log files: what the TUI uses with no daemon |
-| `yo-client` | lib | the yo API over a pipe to a `yo _api` it started (phase 6, for the app), then over this machine's daemon's Unix socket (phase 7). Later, also over HTTPS, for daemons reaching the hub and each other |
+| `yo-client` | lib | the yo API over a pipe to a `yo _api` it started (phase 6, for the app), then over this machine's daemon's Unix socket (phase 7). Later, also over HTTPS, for daemons reaching the hub and each other. Also `serve`, the other end, which `yo _api` (in `yo-cli`) runs over `yo-local` |
 | `yo-daemon` | lib, async | phase 7: `yo serve`, the API over a socket and opt-in HTTP, and the event tailer |
 | `yo-tui` | lib | `yo tui` |
-| `yo-app` | bin, Tauri | `yo app`: the Tauri shell around `web/`, in `app/`, a workspace of its own (from phase 6; a placeholder in `crates/` until then). Calls the yo API through `yo-client`, in a `yo _api` it starts; tray, notifications, approvals' socket, shortcut. No yo logic |
+| `yo-app` | bin, Tauri | `yo app`: the Tauri shell around `web/`, in `app/`, a workspace of its own (from phase 6). Calls the yo API through `yo-client`, in a `yo _api` it starts; tray, notifications, approvals' socket, shortcut. No yo logic |
 | `xtask` | bin, dev | the gates, run the same way locally and in CI (`cargo xtask ci`); see [how it's built](#how-its-built) |
 | `app/web/` | not Rust | the web UI: plain HTML, CSS and JavaScript modules, no build. Inside `yo-app`, and from phase 7 served by the daemon's opt-in HTTP |
 
@@ -2821,7 +2866,8 @@ Two rules shape it:
   binary crate in the workspace, run with `cargo`, so it needs no extra tool.
   `cargo xtask ci` runs every gate CI runs, in the same order, and each gate
   also has its own subcommand (`cargo xtask lint`, `cargo xtask arch`,
-  `cargo xtask deny`, `cargo xtask test`). How to run
+  `cargo xtask deny`, `cargo xtask test`, and `cargo xtask app`, the
+  app's, which runs on macOS only and says it skipped elsewhere). How to run
   them, and the tools they need, is in `docs/dev/env.md`.
 - **Workflows are thin.** A GitHub Actions job checks out the code, installs
   the toolchain, sets the environment, and calls `cargo xtask <gate>`. If a
@@ -2839,11 +2885,12 @@ Two rules shape it:
   needs when they're missing. So far that's `cargo xtask advisories`, which
   downloads the RustSec database. CI runs it on every PR and weekly.
 - **Linux as well as macOS.** `osascript`, `ps` and the harnesses are faked,
-  so the default gates don't need a Mac. CI runs only on Linux, because
-  macOS runners cost too much, especially for Rust builds. `yo-app`
-  stays an empty crate without Tauri until phase 6, and then moves to
-  `app/`, a workspace of its own, so yo's workspace never needs WebKit's
-  system libraries.
+  so yo's own gates don't need a Mac, and CI runs them on Linux. The app
+  is the exception: `yo-app` is in `app/`, a workspace of its own (from
+  phase 6), so yo's workspace never needs WebKit's system libraries, and
+  its gate, `cargo xtask app`, runs on macOS only. CI runs it in a macOS
+  job of its own (standard runners are free for a public repository); the
+  Linux job's `cargo xtask ci` skips it.
 - **The review skills already run locally,** and so does setting the
   `yo-review` status. If they ever move into CI, CI calls the same skills.
 
@@ -2856,6 +2903,7 @@ Two rules shape it:
 | tests: unit, architecture, security | behavior, and the rules below | `cargo xtask test`: locally, and every PR in CI |
 | `cargo-deny` | licenses, duplicate crates, new dependencies (`bans.allow` in `deny.toml` lists every crate allowed), sources | `cargo xtask deny`: locally, and every PR in CI |
 | `cargo-deny` advisories | known vulnerabilities, yanked crates | `cargo xtask advisories`: needs the network; every PR in CI, and weekly |
+| the app's gates | in `app/`: the same lint, arch rule (`yo-app`'s), `cargo-deny` (with `app/deny.toml`) and tests, then `yo.app` assembled | `cargo xtask app`: locally on macOS (part of `cargo xtask ci` there), and every PR in CI's macOS job |
 | review skills (`review-pr`) | what can't be checked mechanically | by hand; sets the `yo-review` commit status |
 | the maintainer | everything else, and any loosened gate | before merging |
 
@@ -2868,7 +2916,7 @@ it.
 | rule | check |
 | --- | --- |
 | `yo-core` stays synchronous and light | `cargo xtask arch` fails if `yo-core` depends, other than for dev, on tokio, axum, the ACP crate (unused so far: kept out for a harness run over ACP later), ratatui or Tauri, directly or not |
-| the app holds no yo logic | the same check fails if `yo-app` depends on `yo-core`, `yo-local` or `yo-daemon`, directly or not; it may use only `yo-client` and `yo-proto` |
+| the app holds no yo logic | the same check, run on `app/`'s workspace by `cargo xtask app`, fails if `yo-app` depends on `yo-core`, `yo-local` or `yo-daemon`, directly or not; it may use only `yo-client` and `yo-proto` |
 | the TUI sees only the yo API | the same check fails if `yo-tui` depends on `yo-core`, `yo-local`, `yo-client` or `yo-daemon`, or `yo-proto` on `yo-core`: `yo-cli` hands the TUI an implementation of the trait |
 | the TUI and app don't care which yo API they have | `yo-local`'s tests, which pin what each call does, run on `Local` and again through `yo-client` to `serve` (what `yo _api` runs) over a pipe, from phase 6 on |
 | the core never prints | `clippy::print_stdout`, `clippy::print_stderr` and `clippy::dbg_macro` denied in `yo-core` |

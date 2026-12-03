@@ -157,6 +157,11 @@ fn go(
             )))?;
             return Ok(0);
         }
+        Some(Command::App) => {
+            let bundle = yo_core::app::open(&*sys, &sys.exe())?;
+            writeln!(out, "==> opened {}", bundle.display())?;
+            return Ok(0);
+        }
         Some(Command::Messages(m)) => return messages(&loaded(sys, cwd, false)?, m, out),
         Some(Command::Sessions(s)) if s.watch => {
             // Each look learns the ids itself.

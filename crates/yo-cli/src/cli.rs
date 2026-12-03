@@ -47,6 +47,9 @@ pub enum Command {
     /// The sessions, live, to move through and act on: focus, message,
     /// resume, tear down, sweep.
     Tui,
+    /// Open the menu bar app (macOS), `yo.app` beside this yo: the
+    /// sessions, how many need you, and focus.
+    App,
     /// Reopen a session (no query: list them).
     Resume(Resume),
     /// Reopen every resumable session.
@@ -318,11 +321,15 @@ impl Cli {
 
 /// Every visible command and alias, for the lookup's mistyped-command
 /// check (`yo_core::resolve::near_command`), so new ones are covered.
+/// Except `app`: one letter from `api`, `apt` and `ape`, names a session
+/// or repo is likely to have, so `yo api` would be refused as a mistyping
+/// of it. A mistyped `yo app` starts a session in its tab instead, which
+/// is seen at once.
 pub fn command_names() -> Vec<String> {
     use clap::CommandFactory;
     Cli::command()
         .get_subcommands()
-        .filter(|c| !c.is_hide_set())
+        .filter(|c| !c.is_hide_set() && c.get_name() != "app")
         .flat_map(|c| {
             std::iter::once(c.get_name())
                 .chain(c.get_visible_aliases())

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>yo</title>
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <span id="count"></span>
+      <span id="error" hidden></span>
+    </header>
+    <main>
+      <table id="sessions">
+        <thead>
+          <tr>
+            <th>state</th>
+            <th>name</th>
+            <th>repo</th>
+            <th>harness</th>
+            <th>since</th>
+            <th>title</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p id="empty" hidden>No sessions.</p>
+      <section id="detail" hidden>
+        <dl></dl>
+        <button id="focus" type="button">Focus</button>
+      </section>
+    </main>
+    <footer id="said"></footer>
+  </body>
+</html>
