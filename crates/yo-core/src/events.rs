@@ -438,11 +438,28 @@ fn notify(sys: &dyn Sys, rec: Option<&crate::ledger::Record>, why: &str) {
             ..crate::sys::CommandSpec::new("osascript").args(["-".to_string(), title, body])
         }
     } else {
+        // The body may be rendered as markup (the notification spec's
+        // `body-markup`), so a title from an issue or PR could plant a link
+        // or image: it's escaped. The summary is plain text in the spec,
+        // where escaping would show as `&amp;`.
         crate::sys::CommandSpec::new("notify-send")
-            .args(["--app-name=yo".to_string(), "--".to_string(), title, body])
+            .args([
+                "--app-name=yo".to_string(),
+                "--".to_string(),
+                title,
+                escape_markup(&body),
+            ])
             .timeout(NOTIFY_WAIT)
     };
     let _ = sys.cmd().run(&spec);
+}
+
+/// `s` with `&`, `<` and `>` escaped, for a notification body that may be
+/// rendered as markup.
+fn escape_markup(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// yo's own delivery of `text` to the session `to` (its yo name), `via`
