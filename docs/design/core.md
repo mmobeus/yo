@@ -124,8 +124,10 @@ events and glue. Rust wins here for reasons specific to how yo is built:
   remaining advantage: that newcomers can read and contribute easily.
 - **ACP's official Rust crate** (`agent-client-protocol`) was at 1.0 when
   this was decided, and Zed uses it. (Phase 5 doesn't use ACP: see
-  [background sessions](#background-sessions).) **Tauri**, for the app, is Rust too: the same workspace, the same
-  `yo-proto` types, the same gates.
+  [background sessions](#background-sessions).) **Tauri**, for the app, is Rust too: the same
+  `yo-proto` types and the same kinds of gates, in a workspace of its own
+  (`app/`) so Tauri's dependencies don't loosen yo's (see
+  [the app's shape](#the-apps-shape)).
 
 ### Keeping Rust's costs down
 
@@ -255,9 +257,7 @@ from the same call. What a daemon would add:
   files itself, later). Neither harness pushes its status, so a daemon would
   be polling too.
 - **A held connection to Codex's app-server.** Not needed: yo connects per
-  request, and an approval can be answered by joining the thread when the
-  person answers, since pending approvals are replayed to a client that
-  joins.
+  request, and approvals go through the hook (see [approvals](#approvals)).
 - **One place to answer approvals.** The app is that place while it runs
   (see [approvals](#approvals)).
 - **Being reachable over a network**, for a phone, a browser or the hub.
@@ -350,7 +350,7 @@ and runner, through the harnesses' `PermissionRequest` hooks:
 | --- | --- |
 | Claude in a tab | yo's `PermissionRequest` hook asks the app and waits. Tried: the dialog stays in the terminal, and whichever answers first wins |
 | Claude in the background (`--bg`) | the same hook; the docs say it fires for background sessions (checked first) |
-| Codex on yo's app-server | the app joins the thread (`thread/resume`) when the person answers, gets the pending approval replayed, answers it and leaves |
+| Codex on yo's app-server | the same hook: it runs inside an app-server thread (phase 5, #166). Codex's own route, joining the thread to get its pending approval replayed, isn't used, so no approval goes through the yo API |
 | Codex in a tab | the same hook, if Codex shows its own prompt while the hook runs (checked first). If it doesn't, the hook mustn't wait, and the app focuses the tab instead |
 
 How it works:
@@ -361,7 +361,11 @@ How it works:
 - **yo's hook** (`yo _hook`, given a `PermissionRequest`) connects to it.
   With no app running, it returns at once with no decision, as now. With
   one, it sends the session, the tool and its whole input, and waits for an
-  answer on that connection, up to a deadline under the harness's timeout.
+  answer on that connection. The wait is bounded: a deadline under the
+  harness's hook timeout (600 seconds for both), after which it returns
+  with no decision. A closed connection, a stall past the deadline, or an
+  answer that isn't exactly an allow or a deny for this request gives no
+  decision too, and the harness's own prompt stands.
 - **The app** shows the request with the tool's input as it is (not only the
   model's description of it), and notifies. Allow or deny, once: never
   "always", since a rule is the person's to write in the harness, as yo
@@ -370,15 +374,27 @@ How it works:
   more (its status), withdraws the request and closes the connection, so the
   hook ends. Quitting the app closes them all.
 - **What's yo's, and what's the app's:** the request and answer are
-  `yo-proto` types, and answering a Codex background session (joining its
-  thread) and telling whether a session still waits are yo-core's, through
-  the API. The app holds the socket and shows the requests, nothing more.
+  `yo-proto` types, the hook's side is yo-core's, and whether a session
+  still waits is its status, which the API already gives. No approval call
+  is on the yo API, so neither `yo _api` nor `yo mcp` can answer one. The
+  app holds the socket and shows the requests, nothing more.
 - **Only the app answers.** No CLI command, no TUI key and no MCP tool can,
   since a session allowed to run `yo` could otherwise approve its own
   prompts. An answer travels only on the connection the hook opened to the
-  app, so another process would have to be the app (hold its socket) to
-  forge one, and the app holds a lock for it. This is the one hook that may
-  wait; every other still never hangs.
+  app.
+- **Another process posing as the app,** say one that takes the socket's
+  path while the app isn't running, would get every request and could
+  answer them. So before it sends anything the hook checks, as it checks
+  yo's Codex server's socket: the socket is the user's, `0600`, in the
+  `0700` state directory; and its peer (`LOCAL_PEERPID` on macOS,
+  `SO_PEERCRED` on Linux) is running the `yo-app` binary installed beside
+  this `yo`. Failing either, it returns with no decision and logs why.
+  That's yo's own path made hard to borrow, not a wall against the user's
+  own processes: one running as the user can already rewrite the harness's
+  settings to allow everything.
+- **The one hook that may wait.** Every other still never fails or hangs.
+  The approvals step adds this exception, bounded as above, to the
+  security checklist and its tests.
 
 Doing it for only some is acceptable: every session still shows "needs you",
 and where the app can't answer it brings the tab forward, as `yo NAME` does
@@ -2362,8 +2378,8 @@ through them.
 JSON lines in `$XDG_STATE_HOME/yo/events/YYYY-MM-DD.jsonl`, one file per day,
 so old days can be pruned. Writers append with `O_APPEND` under an advisory
 lock (`flock`), one line per event, kept small. Hooks (the inbox's
-among them), the daemon (background sessions' status) and the CLI (the
-relay's sends among them) all write here.
+among them) and the CLI (the relay's sends among them) write here. Nothing
+else does yet; a daemon (phase 7) would only read it.
 
 ```rust
 #[derive(Serialize, Deserialize)]
@@ -2880,6 +2896,10 @@ it.
 - **The relay:** a fake stream with a changed recipient or changed text is
   a failed delivery. A relayed message is never reported as your voice.
 - **The hook:** random and malformed payloads never make it fail or hang.
+  From phase 6, the `PermissionRequest` hook's wait on the app is bounded:
+  an app that stalls, closes, answers garbage or answers for another
+  request gives no decision within the deadline, and a socket or peer that
+  isn't the app's gets nothing sent.
 - **The event log:** newlines and control characters in any text can't break
   the JSON lines format.
 
