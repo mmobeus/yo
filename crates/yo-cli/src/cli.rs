@@ -74,6 +74,10 @@ pub enum Command {
     /// Codex's approved hook and sessions already running still call.
     #[command(name = "_hook", alias = "_session-hook", hide = true)]
     Hook { harness: Option<String> },
+    /// Serves the yo API on stdin and stdout, a line of JSON per call and
+    /// per reply, until stdin ends: what `yo app` runs (through yo-client).
+    #[command(name = "_api", hide = true)]
+    Api,
     /// Run by Claude's status line with its input on stdin: logs what the
     /// session has used.
     #[command(name = "_usage", hide = true)]

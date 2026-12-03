@@ -25,7 +25,7 @@
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
 | 5 | background sessions, the relay and messages | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect`. Step 5 researched (#178, PR #179): the inbox, against Claude Code 2.1.334; a message timeline from the hooks yo has, then `yo-inbox`, a detached `claude -p` whose hook records and blocks each message, for replies to the relay; no daemon, so `yo serve` waits for phase 6 (see [seeing messages, and the inbox](#seeing-messages-and-the-inbox)). Step 5's timeline done (#182, PR #183): `message` events from Claude's hooks (a received envelope, `SendMessage` to another session) and from yo's own deliveries, and `yo messages`, a sender `claimed` unless the log has its send too (#181) (see [as built](#the-timeline-as-built)); `yo-inbox` not built |
-| 6 | `yo app` | planned (#194, PR #195): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks (and Codex's app-server); `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6) |
+| 6 | `yo app` | planned (#194, PR #195): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks, for every harness and runner; `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6). In progress (#194): step 1 (#201): `yo _api`, a hidden command serving `yo-local` on its stdin and stdout, and `yo-client` over that pipe, with `yo-local`'s tests run both ways |
 | 7 | the daemon, phone, hub and remote workers | not started |
 
 Each phase updates this table as it lands, and corrects anything below that
@@ -279,9 +279,16 @@ in phase 7. So:
   `yo-proto` and `yo-client`;
 - the `yo` it runs is the one shipped beside it, so the two are the same
   version;
-- the TUI's tests run against `yo-client` (over a `yo _api` it starts) as
-  well as `yo-local`, from phase 6 as planned (PR #183), and every new API
-  call is tested both ways;
+- the API's tests run both ways from phase 6, as planned (PR #183):
+  `yo-local`'s tests, which pin what each call does for the TUI and the
+  app, run on `Local` itself and again through `yo-client` to `serve`
+  (what `yo _api` runs) over a pipe, so every new API call is tested both
+  ways. `yo-client`'s own tests start a stand-in `yo` to check it's started
+  again after it exits, and `yo-cli`'s run `yo _api` on the fake `Sys`;
+- the pipe carries a line of JSON each way, a `Call` and its `Reply`
+  (`yo-proto`'s), one at a time. A call isn't sent again when the pipe
+  breaks, since it may have done its work (a message typed); the next call
+  starts a new `yo _api`;
 - the app opens no port, and the pipe is its own.
 
 #### The app's shape
@@ -315,7 +322,7 @@ in phase 7. So:
 - **Testing:** `tauri-driver` doesn't run on macOS, so there are no
   end-to-end UI tests. The app's commands are plain functions over an
   `Api`, tested against a fake one. `yo _api` and `yo-client` are tested
-  through the TUI's tests, run both ways. The UI is kept thin enough that
+  through `yo-local`'s tests, run both ways. The UI is kept thin enough that
   its check is by hand, listed in the PR.
 - **The first version** shows and does what `yo tui` does: the session list
   with needs-you first, a detail pane, focus, send, resume, down (previewed),
@@ -464,7 +471,7 @@ A fit, as a small step of its own that needs neither the app nor a daemon:
 
 #### Steps (proposed on #194)
 
-1. **The app: look.** `yo _api` and `yo-client` over it (the TUI's tests
+1. **The app: look.** `yo _api` and `yo-client` over it (the API's tests
    run both ways), `app/` and its gates, the menu bar icon with the
    needs-you count, the session list and detail pane, and focus. `yo app`
    opens a bundle built locally.
@@ -2863,7 +2870,7 @@ it.
 | `yo-core` stays synchronous and light | `cargo xtask arch` fails if `yo-core` depends, other than for dev, on tokio, axum, the ACP crate (unused so far: kept out for a harness run over ACP later), ratatui or Tauri, directly or not |
 | the app holds no yo logic | the same check fails if `yo-app` depends on `yo-core`, `yo-local` or `yo-daemon`, directly or not; it may use only `yo-client` and `yo-proto` |
 | the TUI sees only the yo API | the same check fails if `yo-tui` depends on `yo-core`, `yo-local`, `yo-client` or `yo-daemon`, or `yo-proto` on `yo-core`: `yo-cli` hands the TUI an implementation of the trait |
-| the TUI and app don't care which yo API they have | the TUI's tests run against both `yo-local` and `yo-client` (over a `yo _api` they start), from phase 6 on |
+| the TUI and app don't care which yo API they have | `yo-local`'s tests, which pin what each call does, run on `Local` and again through `yo-client` to `serve` (what `yo _api` runs) over a pipe, from phase 6 on |
 | the core never prints | `clippy::print_stdout`, `clippy::print_stderr` and `clippy::dbg_macro` denied in `yo-core` |
 | every outside effect goes through `Sys` | `clippy::disallowed-methods` (`crates/yo-core/clippy.toml`) bans `std::process::Command::new`, the system clock, randomness, new uuids, reading the environment and `home_dir` in `yo-core` outside `sys.rs` |
 | the fake `Sys` is for tests | `cargo xtask arch` fails if a crate turns on `yo-core`'s `fake` feature other than as a dev-dependency |
@@ -2974,8 +2981,8 @@ Answered by phase 6's research (#194; see
 
 - **Approvals in yo's UI:** yes, from the app only, through each harness's
   `PermissionRequest` hook, which asks the app over its socket while it
-  runs, and through Codex's app-server for its background sessions.
-  Allow or deny once, never a rule.
+  runs, for every harness and runner (Codex's background sessions too: the
+  hook runs in its app-server threads). Allow or deny once, never a rule.
 - **An MCP server:** yes, `yo mcp`, a stdio server in `yo` over `yo-local`,
   as phase 6's last step. It never answers approvals.
 - **Does the app need the daemon?** No. The daemon moves to phase 7, and

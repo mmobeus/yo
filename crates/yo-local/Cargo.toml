@@ -14,6 +14,7 @@ yo-proto.workspace = true
 [dev-dependencies]
 yo-core = { workspace = true, features = ["fake"] }
 serde_json.workspace = true
+yo-client.workspace = true
 
 [lints]
 workspace = true

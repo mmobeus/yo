@@ -3437,3 +3437,49 @@ fn down_inside_a_background_session_stops_it_once_yo_is_done() {
     assert_eq!(snapshot(t.path()), before);
     assert!(sys.signals().is_empty());
 }
+
+/// `yo _api` given `calls`, a line each: its exit status, its output and
+/// its errors.
+fn api(sys: &Arc<FakeSys>, cwd: &Path, calls: &str) -> Out {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = crate::run::api(sys.clone(), cwd, calls.as_bytes(), &mut out, &mut err);
+    Out {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
+    }
+}
+
+#[test]
+fn the_api_answers_each_call_on_its_own_line_until_its_input_ends() {
+    let (t, sys) = sandbox(Some(
+        r#"{"repos": {"api": {"path": "/src/api"}, "web": {"path": "/src/web"}}}"#,
+    ));
+    let got = api(
+        &sys,
+        t.path(),
+        "{\"call\":\"startOptions\"}\n{\"call\":\"approve\"}\n{\"call\":\"sessions\",\"filter\":{\"needsMe\":true}}\n",
+    );
+    assert_eq!((got.code, got.err.as_str()), (0, ""));
+    let replies: Vec<serde_json::Value> = got
+        .out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 3, "{}", got.out);
+    assert_eq!(
+        replies[0]["startOptions"]["repos"],
+        serde_json::json!(["api", "web"])
+    );
+    let refused = replies[1]["error"].as_str().unwrap();
+    assert!(refused.starts_with("not a call this yo knows"), "{refused}");
+    assert_eq!(replies[2]["listing"]["rows"], serde_json::json!([]));
+}
+
+#[test]
+fn the_api_with_a_config_it_cant_load_says_so_on_stderr_only() {
+    let (t, sys) = sandbox(Some("{not json"));
+    let got = api(&sys, t.path(), "{\"call\":\"startOptions\"}\n");
+    assert_eq!((got.code, got.out.as_str()), (1, ""));
+    assert!(got.err.starts_with("yo _api: "), "{}", got.err);
+}
