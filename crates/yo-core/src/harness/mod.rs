@@ -644,9 +644,6 @@ pub struct LiveFocus {
     pub activity: Option<i64>,
 }
 
-/// Whether `id` looks like a session id yo can pass on: letters, digits,
-/// `-` and `_`, at most 128 of them. It ends up on command lines
-/// (`--resume <id>`), so anything else is no id at all.
 /// Whether running process `pid` is `program` (`claude`, `codex`): by its
 /// command name, or else by the program its command line starts with.
 /// Linux names a process after the file it runs, so Claude run from its
@@ -664,6 +661,9 @@ pub fn runs(sys: &dyn Sys, pid: u32, program: &str) -> bool {
         })
 }
 
+/// Whether `id` looks like a session id yo can pass on: letters, digits,
+/// `-` and `_`, at most 128 of them. It ends up on command lines
+/// (`--resume <id>`), so anything else is no id at all.
 pub fn valid_session_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128

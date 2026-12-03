@@ -1306,7 +1306,10 @@ machine) under tmux 3.6, with Claude Code 2.1.335 and Codex 0.173.0 (npm's):
   `codex` runs a native binary named `codex`, so `node` never shows.
 - **Notifications:** `notify-send --app-name=yo -- TITLE TEXT` off macOS,
   with a deadline (5s), since with no notification service to answer it can
-  wait, and the hook mustn't; where it isn't installed, nothing.
+  wait, and the hook mustn't; where it isn't installed, nothing. TEXT has
+  `&`, `<` and `>` escaped (#191): the notification spec lets a server
+  render the body as markup, and a title from an issue or PR could plant a
+  link or image. TITLE is plain text in the spec, so it isn't escaped.
 - **`terminal_rows`:** `stty size` with `/dev/tty` as its input, which BSD
   and GNU `stty` agree on, run by `sh`. Not the `TIOCGWINSZ` ioctl:
   `unsafe` is forbidden and `yo-core` has no crate that wraps it.
@@ -1730,8 +1733,8 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   "SendMessage,ListAgents" --allowedTools SendMessage --strict-mcp-config
   --no-session-persistence --name yo-relay --output-format stream-json`,
   in yo's state directory. Only fixed words are on the command line: the
-  recipient and the text go on stdin, between markers, and the
-  instructions go in `--append-system-prompt`. `--strict-mcp-config` keeps
+  recipient and the text go on stdin, the text last, running to the end
+  of it, and the instructions go in `--append-system-prompt`. `--strict-mcp-config` keeps
   the person's MCP servers' tools out (`--tools` covers only the built-in
   ones). The run has a deadline (`relay::DEADLINE`, 60s; #168), as
   `CommandSpec::timeout`: the real runner starts it in a process group of
@@ -1746,7 +1749,9 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   stopped. Without it, a stalled run (the network, a login) would hold
   `yo NAME 'text'`, and the yo API's `send`, for as long as it stalled.
 - **Delivered** means one `SendMessage` call in the stream, whose `to` is
-  the recipient and whose `message` is the text exactly, with a
+  the recipient and whose `message` is the text exactly, but for
+  whitespace at its start and end (the model drops or adds a trailing
+  newline or spaces often enough, and they change nothing), with a
   `tool_result` whose JSON says `"success":true`. Anything else is a failed
   delivery (`Error::Failed`, exit 1), and so is the tool's own
   `"success":false` ("No agent named 'X' is reachable"). It says when
@@ -1768,10 +1773,17 @@ As built in phase 5's step 1 (#164), checked against Claude Code 2.1.333:
   peer's message waits in its inbox, and never answers a prompt.
 - **The relay's prompt can't be steered by what it carries,** as far as
   yo can make it: the recipient is refused if it's empty, over 200
-  characters or has a control character (a newline), and the text sits
-  between markers made from a fresh v4 UUID per run, which the text can't
-  fake. The check after the run is still what decides: whatever the model
-  did, only one exact call counts.
+  characters or has a control character (a newline), and the text runs
+  to the end of the prompt, so it has no end to fake. The check after the
+  run is still what decides: whatever the model did, only one exact call
+  counts. The prompt's form was measured (#189), sending the same texts
+  many times to a live session: between markers from a fresh v4 UUID (as
+  first built), Haiku sent the text exactly 16 times in 39, mostly adding
+  the closing marker; between tags, it dropped tags the text held; as a
+  JSON string, it sent the escapes (`\\`, `\n`) rather than what they
+  stand for. Running to the end, with tags said to be part of it, it sent
+  90 in 90 exactly but for whitespace at the ends. Sonnet did as well,
+  at about 15 times the cost, so the relay stays on Haiku.
 - **`--via=tab|relay`** is built. `--via=bg` isn't: step 3 sends to a
   Codex background session through its server under `--via`'s default
   (`Auto`, with or without `--no-focus`), the only way that reaches it

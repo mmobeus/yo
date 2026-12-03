@@ -308,6 +308,49 @@ fn off_macos_the_notification_goes_through_notify_send() {
 }
 
 #[test]
+fn notify_send_gets_its_body_escaped_but_not_its_summary() {
+    let (t, sys, paths) = sandbox();
+    sys.set_os("linux");
+    let ledger = Ledger::new(sys.clone(), paths.clone());
+    let mut e = crate::ledger::Entry {
+        key: Key("k".into()),
+        record: Record {
+            worktree: t.path().join("w"),
+            session_id: Some("s".into()),
+            name: Some("a&b".into()),
+            title: Some(r#"<a href="x">Fix</a> & <img src=y>"#.into()),
+            ..Record::default()
+        },
+    };
+    ledger.write(&mut e).unwrap();
+    hook(sys.clone(), None, ASKS);
+    let sent: Vec<_> = sys
+        .calls()
+        .into_iter()
+        .filter(|c| c.program == "notify-send")
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        &sent[0].args[2..],
+        [
+            "yo: a&b needs you",
+            r#"permission prompt · &lt;a href="x"&gt;Fix&lt;/a&gt; &amp; &lt;img src=y&gt;"#
+        ]
+    );
+
+    // macOS shows text as text: nothing to escape.
+    sys.set_os("macos");
+    hook(sys.clone(), None, ASKS);
+    assert_eq!(
+        notifications(&sys),
+        [[
+            "yo: a&b needs you",
+            r#"permission prompt · <a href="x">Fix</a> & <img src=y>"#
+        ]]
+    );
+}
+
+#[test]
 fn bad_payloads_log_nothing() {
     let (_t, sys, paths) = sandbox();
     for p in [
