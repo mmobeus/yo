@@ -673,6 +673,23 @@ pub fn entry(ctx: &Ctx, key: &str) -> Result<Entry> {
         .ok_or_else(|| Error::Refused(format!("no session '{key}' in the ledger")))
 }
 
+/// The ledger key `s` names, for the yo API's callers that take a name
+/// too (`yo mcp`): itself when it's a key, else the one session whose name
+/// or id it is. Left as it is otherwise, for [`entry`] to refuse.
+pub fn key_named(ctx: &Ctx, s: String) -> String {
+    let all = ctx.ledger().all();
+    if all.iter().any(|e| e.key.0 == s) {
+        return s;
+    }
+    let mut named = all
+        .iter()
+        .filter(|e| e.record.name.as_deref() == Some(&s) || e.record.id() == Some(&s));
+    match (named.next(), named.next()) {
+        (Some(e), None) => e.key.0.clone(),
+        _ => s,
+    }
+}
+
 /// Why `yo resume` won't reopen `e`, if it won't: it's running (with its
 /// tab or without), its directory is gone, or it has no id. `shown` (what
 /// the runner shows) is asked only for a running one.
@@ -991,6 +1008,34 @@ mod tests {
                 _ => None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn a_key_is_itself_else_the_one_session_named_so() {
+        let t = TempDir::new().unwrap();
+        let (c, _) = ctx(&t);
+        for (key, name, id) in [
+            ("k1", "alpha", "s-1"),
+            ("k2", "twin", "s-2"),
+            ("k3", "twin", "s-3"),
+        ] {
+            let mut e = Entry {
+                key: Key(key.into()),
+                record: Record {
+                    session_id: Some(id.into()),
+                    name: Some(name.into()),
+                    ..entry(&t).record
+                },
+            };
+            c.ledger().write(&mut e).unwrap();
+        }
+        let key = |s: &str| key_named(&c, s.into());
+        assert_eq!(key("k1"), "k1");
+        assert_eq!(key("alpha"), "k1");
+        assert_eq!(key("s-3"), "k3");
+        // Two named so, or none: left for `entry` to refuse.
+        assert_eq!(key("twin"), "twin");
+        assert_eq!(key("gone"), "gone");
     }
 
     #[test]

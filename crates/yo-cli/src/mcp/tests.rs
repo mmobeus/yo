@@ -163,23 +163,6 @@ fn sessions_and_messages_are_the_ledgers_as_data() {
     assert_eq!(text(&replies[3]), ("no tool nothing".into(), true));
 }
 
-#[test]
-fn a_session_is_named_by_its_key_or_else_its_one_name_or_id() {
-    let (t, sys) = home(&[
-        ("k1", "alpha", "s-1"),
-        ("k2", "twin", "s-2"),
-        ("k3", "twin", "s-3"),
-    ]);
-    let ctx = Ctx::load(sys, t.path()).unwrap();
-    let key = |s: &str| key_of(&ctx, s.into());
-    assert_eq!(key("k1"), "k1");
-    assert_eq!(key("alpha"), "k1");
-    assert_eq!(key("s-3"), "k3");
-    // Two named so, or none: left for the API to refuse.
-    assert_eq!(key("twin"), "twin");
-    assert_eq!(key("gone"), "gone");
-}
-
 /// The yo API, recording what it's asked, its preview saying `go`.
 #[derive(Default)]
 struct Rec {

@@ -1670,6 +1670,25 @@ fn setup_and_yo_mcp() {
         "{}",
         out.out
     );
+    let before = fs::read_to_string(t.path().join(".claude.json")).ok();
+    let out = yo(
+        &sys,
+        t.path(),
+        &["setup", "--dry-run", "--no-iterm", "--mcp"],
+    );
+    assert!(
+        out.out.contains(
+            "  mcp     ~/.claude.json (yo mcp among claude's MCP servers; the rest kept)\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert!(!out.out.contains("not added: yo mcp"), "{}", out.out);
+    assert_eq!(
+        fs::read_to_string(t.path().join(".claude.json")).ok(),
+        before,
+        "a dry run writes nothing"
+    );
     let out = yo(&sys, t.path(), &["setup", "--no-iterm", "--mcp"]);
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(

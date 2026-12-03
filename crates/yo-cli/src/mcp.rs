@@ -134,7 +134,7 @@ impl Server {
             let list = yo_core::messages::list(&ctx, &sel);
             return Ok(json!({ "messages": list }));
         }
-        let key = |s: String| key_of(&ctx, s);
+        let key = |s: String| yo_core::reach::key_named(&ctx, s);
         let args = match name {
             "send" | "down" => {
                 let mut args = args;
@@ -208,23 +208,6 @@ fn on_api(api: &mut dyn Api, name: &str, args: Value) -> Result<Value, String> {
             Ok(json!({ "plan": preview.lines, "notes": d.notes }))
         }
         _ => Err(format!("no tool {name}")),
-    }
-}
-
-/// The ledger key `s` names: itself when it's a key, else the one
-/// session whose name or id it is. Left as it is otherwise, for the API to
-/// refuse.
-fn key_of(ctx: &Ctx, s: String) -> String {
-    let all = ctx.ledger().all();
-    if all.iter().any(|e| e.key.0 == s) {
-        return s;
-    }
-    let mut named = all
-        .iter()
-        .filter(|e| e.record.name.as_deref() == Some(&s) || e.record.id() == Some(&s));
-    match (named.next(), named.next()) {
-        (Some(e), None) => e.key.0.clone(),
-        _ => s,
     }
 }
 
