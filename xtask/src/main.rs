@@ -26,11 +26,13 @@ default gates (cargo xtask ci runs these, in this order):
 other gates (need the network):
   advisories  cargo-deny: the RustSec advisory database
 
-releasing (on macOS; see docs/dev/release.md):
-  dist        build yo for both macOS targets into dist/, as tarballs
-              (saying YO_VERSION to --version, if set)
-  release     dist, then publish a GitHub Release and update the Homebrew
-              tap (needs YO_RELEASE_TAG, GH_TOKEN, HOMEBREW_TAP_TOKEN)
+releasing (see docs/dev/release.md):
+  dist        build yo into dist/ as tarballs: both macOS targets on macOS,
+              the native musl one on Linux (saying YO_RELEASE_TAG's version,
+              or YO_VERSION, to --version, if set)
+  release     publish dist/'s tarballs, every target's, as a GitHub Release
+              and update the Homebrew tap (needs YO_RELEASE_TAG, GH_TOKEN,
+              HOMEBREW_TAP_TOKEN)
 ";
 
 type Gate = fn(&Path) -> Result<(), String>;
@@ -45,11 +47,7 @@ const DEFAULT_GATES: &[(&str, Gate)] = &[
 const OTHER_GATES: &[(&str, Gate)] = &[
     ("advisories", advisories),
     ("dist", |root| {
-        let version = std::env::var("YO_VERSION")
-            .ok()
-            .or_else(|| dotenv("YO_VERSION"))
-            .filter(|v| !v.is_empty());
-        dist(root, version.as_deref()).map(|_| ())
+        dist(root, dist_version()?.as_deref()).map(|_| ())
     }),
     ("release", release),
 ];
@@ -150,12 +148,56 @@ fn advisories(root: &Path) -> Result<(), String> {
     run(root, "cargo", &["deny", "--locked", "check", "advisories"])
 }
 
-/// The macOS targets a release ships, and what their tarballs are called
-/// (the formula picks one by CPU).
-const TARGETS: &[(&str, &str)] = &[
-    ("aarch64-apple-darwin", "darwin_arm64"),
-    ("x86_64-apple-darwin", "darwin_amd64"),
+/// A target a release ships.
+struct Target {
+    triple: &'static str,
+    /// What its tarball is called, `yo-<platform>.tar.gz`: the formula
+    /// picks one by OS and CPU, and tools that install from GitHub Releases
+    /// (mise, ubi) by the OS and arch in the name.
+    platform: &'static str,
+    /// The OS and arch that build it, as `std::env::consts` says them.
+    os: &'static str,
+    arch: &'static str,
+}
+
+/// Every target a release ships. macOS builds both of its own; Linux builds
+/// only its native one (on an arm64 and an x86_64 runner), so it needs no
+/// cross linker. musl, so the Linux binary is static and runs on any distro.
+const TARGETS: &[Target] = &[
+    Target {
+        triple: "aarch64-apple-darwin",
+        platform: "darwin_arm64",
+        os: "macos",
+        arch: "aarch64",
+    },
+    Target {
+        triple: "x86_64-apple-darwin",
+        platform: "darwin_amd64",
+        os: "macos",
+        arch: "x86_64",
+    },
+    Target {
+        triple: "aarch64-unknown-linux-musl",
+        platform: "linux_arm64",
+        os: "linux",
+        arch: "aarch64",
+    },
+    Target {
+        triple: "x86_64-unknown-linux-musl",
+        platform: "linux_amd64",
+        os: "linux",
+        arch: "x86_64",
+    },
 ];
+
+/// The targets this machine builds.
+fn host_targets() -> Vec<&'static Target> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    TARGETS
+        .iter()
+        .filter(|t| t.os == os && (os == "macos" || t.arch == arch))
+        .collect()
+}
 
 /// A tarball in `dist/`, and its SHA-256.
 struct Built {
@@ -164,14 +206,49 @@ struct Built {
     sha256: String,
 }
 
-/// Builds `yo` for each target and packs it, with the license, as
-/// `dist/yo-<platform>.tar.gz`. With a version, yo is built to say it to
-/// `--version` (`YO_VERSION`, which yo-cli reads at compile time); without
-/// one, it says Cargo.toml's placeholder.
+impl Built {
+    fn new(root: &Path, platform: &'static str) -> Result<Built, String> {
+        let path = root.join("dist").join(format!("yo-{platform}.tar.gz"));
+        if !path.is_file() {
+            return Err(format!("no {}", path.display()));
+        }
+        let sha256 = sha256(root, &path)?;
+        Ok(Built {
+            platform,
+            path,
+            sha256,
+        })
+    }
+}
+
+/// The version `dist` builds: the release tag's (`YO_RELEASE_TAG`, as the
+/// release workflow's build jobs set it), else `YO_VERSION`, else none.
+fn dist_version() -> Result<Option<String>, String> {
+    let var = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .or_else(|| dotenv(k))
+            .filter(|v| !v.is_empty())
+    };
+    if let Some(tag) = var("YO_RELEASE_TAG") {
+        return Ok(Some(tag_version(&tag)?.0.to_string()));
+    }
+    Ok(var("YO_VERSION"))
+}
+
+/// Builds `yo` for each of this machine's targets and packs it, with the
+/// license, as `dist/yo-<platform>.tar.gz`. With a version, yo is built to
+/// say it to `--version` (`YO_VERSION`, which yo-cli reads at compile
+/// time); without one, it says Cargo.toml's placeholder.
 #[allow(clippy::print_stderr)]
 fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
-    if !cfg!(target_os = "macos") {
-        return Err("dist builds macOS binaries, so it runs on macOS".into());
+    let targets = host_targets();
+    if targets.is_empty() {
+        return Err(format!(
+            "no release target builds on {} {}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
     }
     let version = match version {
         Some(v) => {
@@ -184,8 +261,8 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut built = Vec::new();
-    for (target, platform) in TARGETS {
-        run(root, "rustup", &["target", "add", target])?;
+    for t in &targets {
+        run(root, "rustup", &["target", "add", t.triple])?;
         let args = [
             "build",
             "--release",
@@ -193,7 +270,7 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
             "-p",
             "yo-cli",
             "--target",
-            target,
+            t.triple,
         ];
         eprintln!("$ YO_VERSION={version} cargo {}", args.join(" "));
         let status = command(root, "cargo")
@@ -204,8 +281,8 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
         if !status.success() {
             return Err(format!("cargo {}: {status}", args.join(" ")));
         }
-        let tarball = out.join(format!("yo-{platform}.tar.gz"));
-        let bin_dir = root.join("target").join(target).join("release");
+        let tarball = out.join(format!("yo-{}.tar.gz", t.platform));
+        let bin_dir = root.join("target").join(t.triple).join("release");
         run(
             root,
             "tar",
@@ -221,21 +298,16 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
                 "LICENSE",
             ],
         )?;
-        let sha256 = sha256(root, &tarball)?;
-        eprintln!("{}  {}", sha256, tarball.display());
-        built.push(Built {
-            platform,
-            path: tarball,
-            sha256,
-        });
+        let b = Built::new(root, t.platform)?;
+        eprintln!("{}  {}", b.sha256, b.path.display());
+        built.push(b);
     }
-    // The one this machine can run says the version the formula tests for.
-    let native = if cfg!(target_arch = "aarch64") {
-        TARGETS[0].0
-    } else {
-        TARGETS[1].0
-    };
-    let bin = root.join("target").join(native).join("release/yo");
+    // The one this machine runs says the version the formula tests for.
+    let native = targets
+        .iter()
+        .find(|t| t.arch == std::env::consts::ARCH)
+        .ok_or("none of the targets is this machine's arch")?;
+    let bin = root.join("target").join(native.triple).join("release/yo");
     let said = output(root, &bin.to_string_lossy(), &["--version"])?;
     let want = format!("yo {version}");
     if said.trim() != want {
@@ -247,13 +319,24 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
     Ok(built)
 }
 
-/// Releases `YO_RELEASE_TAG`, `v<version>`: the version comes from the tag,
-/// not Cargo.toml, and the tag can be on any branch (a hotfix's is on
-/// `release/X.Y`). The tarballs go on a GitHub Release, then the tap is told
-/// the new version and checksums. A pre-release (`v0.2.0-rc.1`) is marked
-/// one and leaves the tap alone: brew should only see real releases, and
-/// the tap's workflow takes only `X.Y.Z`. `GH_TOKEN` creates the release;
-/// `HOMEBREW_TAP_TOKEN` can dispatch to `mmobeus/homebrew-tap`.
+/// `SHA256SUMS`, in the format `sha256sum -c` and `shasum -c` read.
+fn sums(built: &[Built]) -> String {
+    built
+        .iter()
+        .map(|b| format!("{}  yo-{}.tar.gz\n", b.sha256, b.platform))
+        .collect()
+}
+
+/// Releases `YO_RELEASE_TAG`, `v<version>`, from the tarballs in `dist/`:
+/// the release workflow's build jobs run `dist` on each OS and arch, and
+/// its release job gathers every tarball there before running this. They
+/// go on a GitHub Release with a `SHA256SUMS`, then the tap is told the new
+/// version and checksums. The version comes from the tag, not Cargo.toml,
+/// and the tag can be on any branch (a hotfix's is on `release/X.Y`). A
+/// pre-release (`v0.2.0-rc.1`) is marked one and leaves the tap alone: brew
+/// should only see real releases, and the tap's workflow takes only
+/// `X.Y.Z`. `GH_TOKEN` creates the release; `HOMEBREW_TAP_TOKEN` can
+/// dispatch to `mmobeus/homebrew-tap`.
 #[allow(clippy::print_stderr)]
 fn release(root: &Path) -> Result<(), String> {
     let need = |k: &str| {
@@ -265,8 +348,15 @@ fn release(root: &Path) -> Result<(), String> {
     let tag = need("YO_RELEASE_TAG")?;
     need("GH_TOKEN")?;
     let tap_token = need("HOMEBREW_TAP_TOKEN")?;
-    let (version, pre) = tag_version(&tag)?;
-    let built = dist(root, Some(version))?;
+    let (_, pre) = tag_version(&tag)?;
+    let built = TARGETS
+        .iter()
+        .map(|t| Built::new(root, t.platform))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("{e}: a release ships every target, built by `dist` on each OS"))?;
+    let sums_path = root.join("dist/SHA256SUMS");
+    std::fs::write(&sums_path, sums(&built))
+        .map_err(|e| format!("{}: {e}", sums_path.display()))?;
     let mut args = vec![
         "release".to_string(),
         "create".into(),
@@ -280,6 +370,7 @@ fn release(root: &Path) -> Result<(), String> {
         args.push("--prerelease".into());
     }
     args.extend(built.iter().map(|b| b.path.to_string_lossy().into_owned()));
+    args.push(sums_path.to_string_lossy().into_owned());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     run(root, "gh", &args)?;
     if pre {
@@ -294,12 +385,16 @@ fn release(root: &Path) -> Result<(), String> {
             .map(|b| b.sha256.clone())
             .unwrap_or_default()
     };
+    // The darwin names predate Linux, and the tap's other formulas send
+    // them too.
     let fields = [
         "event_type=update-formula".to_string(),
         "client_payload[formula]=yo".into(),
         format!("client_payload[version]={tag}"),
         format!("client_payload[sha256_arm64]={}", sha("darwin_arm64")),
         format!("client_payload[sha256_amd64]={}", sha("darwin_amd64")),
+        format!("client_payload[sha256_linux_arm64]={}", sha("linux_arm64")),
+        format!("client_payload[sha256_linux_amd64]={}", sha("linux_amd64")),
     ];
     let mut args = vec!["api", "repos/mmobeus/homebrew-tap/dispatches"];
     for f in &fields {
@@ -612,7 +707,23 @@ fn load_dotenv(path: &Path) -> Result<Vec<(String, String)>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_version, tag_version};
+    use super::{Built, parse_version, sums, tag_version};
+    use std::path::PathBuf;
+
+    #[test]
+    fn checksums_file() {
+        let b = |platform, sha256: &str| Built {
+            platform,
+            path: PathBuf::new(),
+            sha256: sha256.into(),
+        };
+        let a = "a".repeat(64);
+        let c = "c".repeat(64);
+        assert_eq!(
+            sums(&[b("darwin_arm64", &a), b("linux_amd64", &c)]),
+            format!("{a}  yo-darwin_arm64.tar.gz\n{c}  yo-linux_amd64.tar.gz\n")
+        );
+    }
 
     #[test]
     fn release_tags() {

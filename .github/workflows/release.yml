@@ -1,8 +1,9 @@
 # A `v*` tag, on main or a release/X.Y hotfix branch, releases yo as the
-# tag's version: `cargo xtask release` builds both macOS binaries, puts them
-# on a GitHub Release, and (unless it's a pre-release) tells
-# mmobeus/homebrew-tap the new version and checksums. The logic is in xtask;
-# see docs/dev/release.md.
+# tag's version: each build job runs `cargo xtask dist` on its OS and arch
+# (both macOS binaries on macOS, the native musl one on each Linux runner),
+# then `cargo xtask release` puts every tarball and a SHA256SUMS on a GitHub
+# Release and (unless it's a pre-release) tells mmobeus/homebrew-tap the new
+# version and checksums. The logic is in xtask; see docs/dev/release.md.
 name: release
 
 on:
@@ -10,7 +11,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -20,11 +21,37 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  release:
-    runs-on: macos-latest
+  build:
+    strategy:
+      matrix:
+        # Linux builds only its native target, so it needs a runner per arch.
+        runner: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
+      - run: cargo xtask dist
+        env:
+          YO_RELEASE_TAG: ${{ github.ref_name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.runner }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
       # A token that can only dispatch to the tap (the org's Homebrew app).
       - id: tap
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
