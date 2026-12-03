@@ -37,8 +37,8 @@ yo setup
 
 `yo setup` installs a few skills and settings, described later, and is safe
 to run again; run it again after upgrading yo. You need git, jq and iTerm2 on
-macOS; `gh` is optional. To run sessions in tmux instead, see
-[tmux](#tmux).
+macOS (on Linux, tmux instead of iTerm2); `gh` is optional. To run sessions
+in tmux on macOS, see [tmux](#tmux).
 
 ### Your first session
 
@@ -146,8 +146,8 @@ Claude sessions (`--columns=state,name,activity,cost,prompt` picks among it).
 It holds the start of your prompts and tool calls for 14 days; to keep the
 text out of it, see [the event log](reference.md#the-event-log).
 
-A session that stops to ask you something also raises a macOS notification,
-`yo: NAME needs you`; `"notify": false` in `defaults` turns that off (see
+A session that stops to ask you something also raises a notification
+(on Linux, where `notify-send` is installed), `yo: NAME needs you`; `"notify": false` in `defaults` turns that off (see
 [notifications](reference.md#notifications)).
 
 That's the whole basic loop: `yo <name> '<what to do>'`, work, `yo down`.
@@ -631,7 +631,8 @@ of your own wins: yo leaves its out when `~/.codex/config.toml` sets
 
 ### tmux
 
-Inside tmux, yo opens sessions in tmux; from anywhere else, in iTerm2. Set
+Inside tmux, yo opens sessions in tmux; from anywhere else, in iTerm2 on
+macOS, and in tmux on Linux. Set
 `"runner": "tmux"` (in `defaults`, a profile or a repo) to use tmux from
 anywhere, or pass `--runner=tmux` for one session. Each session remembers
 where it runs, so `yo resume`, `yo NAME` and `yo down` find it there, from an

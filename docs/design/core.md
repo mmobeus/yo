@@ -775,8 +775,8 @@ pub struct SessionSpec {
     gets one (with no brief, it's asked to introduce itself).
   - **Live sessions:** no status command and no pid files. A running TUI
     holds a lock on `~/.codex/thread-writer-locks/<id>.lock` (removed when
-    it exits, left unheld by a crash); `lsof` says which process holds it,
-    and where that process is.
+    it exits, left unheld by a crash); the process table (`/proc`, else
+    `lsof`) says which process holds it, and where that process is.
   - **The shared daemon:** a plain `codex` attaches to a background
     `codex app-server ... --managed-daemon` that every such TUI shares
     (`app-server-daemon`), and that process runs the turns. It holds their
@@ -1033,8 +1033,8 @@ pub struct LaunchSpec {
   hub. The trait makes no assumption of a tab, a tty or a local process.
 - **Other terminals** (tmux first) and yo on Linux: researched in #145, in
   [runners: beyond iTerm](#runners-beyond-iterm). The runner seam (#148,
-  #149) and the tmux runner (#150, PRs #160 and #163) are built; Linux
-  (#151, #152) isn't.
+  #149), the tmux runner (#150, PRs #160 and #163) and Linux portability
+  (#151) are built; Linux releases (#152) aren't.
 
 ## Runners: beyond iTerm
 
@@ -1048,9 +1048,12 @@ from the research below, the research says so.
 ### Where iTerm and macOS show today
 
 The workspace already builds and passes its tests on Linux: CI runs on
-`ubuntu-latest`, nothing in `crates/` is gated on `target_os` but the
-default runner (`Ctx::launch_runner`: iTerm on macOS, tmux elsewhere,
-#150), and no dependency is macOS-only. What's left is behaviour, in three kinds.
+`ubuntu-latest`, and no dependency is macOS-only. Where yo behaves
+differently by system, it asks `Sys::os` (#151), which a test's fake answers
+as macOS unless told otherwise, so both systems' behaviour is tested on
+either: the default runner (`Ctx::launch_runner`: iTerm on macOS, tmux
+elsewhere, #150), the notification, and `yo setup`'s iTerm steps. What was
+left is behaviour, in three kinds.
 
 **Runner-specific, but outside the runner.** A second runner needs these
 behind the trait first:
@@ -1106,23 +1109,24 @@ behind the trait first:
 - `harness::programs()`, the job names for iTerm's triggers, is fine where
   it is: only the iTerm runner reads it.
 
-**OS-specific.** These break on Linux whatever the runner:
+**OS-specific.** These broke on Linux whatever the runner; all but
+releases are done in #151 (see [Linux beyond the
+runner](#linux-beyond-the-runner) for how):
 
-- `terminal_rows` runs `stty -f /dev/tty size`, which is BSD; GNU `stty`
-  wants `-F`. On Linux it fails quietly and `yo sessions --watch` frames
-  aren't sized. The `TIOCGWINSZ` ioctl, or `stty size </dev/tty`, works on
-  both.
-- The needs-you notification is `osascript`'s `display notification`, and
-  nothing elsewhere. On Linux, `notify-send` (libnotify) where it's
-  installed.
-- Codex's liveness and working directory come from `lsof`, which Linux
-  often doesn't have installed, and without it Codex sessions are never
-  live, silently. `/proc/PID/fd` and `/proc/PID/cwd` give the same.
+- `terminal_rows` ran `stty -f /dev/tty size`, which is BSD; GNU `stty`
+  wants `-F`. On Linux it failed quietly and `yo sessions --watch` frames
+  weren't sized.
+- The needs-you notification was `osascript`'s `display notification`, and
+  nothing elsewhere.
+- Codex's liveness and working directory came from `lsof`, which Linux
+  often doesn't have installed, and without it Codex sessions were never
+  live, silently.
 - `ps -o comm=,command=,tty=,ppid=` and `ps -t` work with procps (terminals
   come back as `pts/3`, and `tty_of` adds `/dev/`), but not with busybox.
-  Linux cuts `comm` at 15 characters, which `claude` and `codex` fit; a
-  harness that runs under node (npm's `claude`) shows as `node` unless it
-  renames itself. To check on Linux.
+  Linux names a process after the file it runs, cut at 15 characters. A
+  Claude background session runs from Claude's versioned binary
+  (`~/.local/share/claude/versions/2.1.335`), so it showed as `2.1.335`
+  and was never live; macOS gives the whole path, which says `claude`.
 - Releases are `aarch64-apple-darwin` and `x86_64-apple-darwin` only:
   `cargo xtask dist` refuses to run off macOS, the release job runs on
   `macos-latest`, and the tap carries darwin checksums only.
@@ -1288,14 +1292,28 @@ someone uses it without tmux, so none is proposed yet.
 
 ### Linux beyond the runner
 
+Done in #151, and checked by hand on Ubuntu (arm64, in an OrbStack
+machine) under tmux 3.6, with Claude Code 2.1.335 and Codex 0.173.0 (npm's):
+
 - **Finding sessions:** Claude's session files give pids as now, and their
-  terminals come from `ps` (`/dev/pts/N`). Codex's open files and working
-  directory come from `/proc` rather than `lsof`. To check on a Linux
-  machine: the process names `ps` gives for each harness, as installed.
-- **Notifications:** `notify-send` where it's on the `PATH`, else nothing,
-  as off a Mac today.
-- **`terminal_rows`** by ioctl rather than BSD `stty`.
+  terminals come from `ps` (`/dev/pts/N`). Which process holds a file, and
+  a process's directory, are the process table's (`ProcessTable::holders`
+  and `cwd`): `/proc/*/fd` and `/proc/PID/cwd` where there's a `/proc`,
+  else `lsof`. A harness's process is known by its command name or, failing
+  that, by the program its command line starts with (`harness::runs`), for
+  Claude's background sessions above. As installed: Claude's native
+  installer and npm's package both run a binary named `claude`, and npm's
+  `codex` runs a native binary named `codex`, so `node` never shows.
+- **Notifications:** `notify-send --app-name=yo -- TITLE TEXT` off macOS,
+  with a deadline (5s), since with no notification service to answer it can
+  wait, and the hook mustn't; where it isn't installed, nothing.
+- **`terminal_rows`:** `stty size` with `/dev/tty` as its input, which BSD
+  and GNU `stty` agree on, run by `sh`. Not the `TIOCGWINSZ` ioctl:
+  `unsafe` is forbidden and `yo-core` has no crate that wraps it.
 - **`yo setup`** has no iTerm steps off macOS, as if `--no-iterm` were given.
+- **Codex's app-server** puts its socket in `/tmp/codex-daemon-UID/` on
+  Linux too (not `$XDG_RUNTIME_DIR`), `0600` in a `0700` directory, so the
+  socket check passes as on macOS.
 - **Releases:** Linux targets (`x86_64` and `aarch64`, `-unknown-linux-musl`
   for one static binary), built on Linux runners; `cargo xtask dist` per
   target; the tap's formula gains `on_linux` blocks, which Homebrew on
@@ -1326,7 +1344,7 @@ someone uses it without tmux, so none is proposed yet.
    PR #185): a session recorded from a live one gets the runner showing
    its terminal.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
-   Codex, checked on a Linux machine with tmux.
+   Codex, checked on a Linux machine with tmux. Done (#151).
 4. **Linux releases** and Homebrew on Linux.
 
 Phase 5 can start once the seam is in, beside the tmux runner. Other
@@ -2122,7 +2140,8 @@ As built in step 2 (`events.rs`), from what Claude Code 2.1.332 sends:
   reads the ledger); a config it can't read means no text and no
   notification.
 - **Notifications** come from the hook too: a `needs_input` event raises a
-  macOS notification through `osascript` (its title and text in `argv`),
+  notification through `osascript` on macOS (its title and text in `argv`),
+  else `notify-send` (after `--`, with a deadline),
   naming the session from the ledger and giving what it waits for and its
   title, never prompt text. Being the hook's, it needs nothing running, and
   comes when Claude Code's own `Notification` does. The maintainer chose it
