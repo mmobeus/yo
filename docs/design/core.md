@@ -12,7 +12,8 @@
 > Claude and Codex (steps 2 and 3), and step 5's message timeline,
 > `yo messages`, with the inbox researched but not built.
 > Nothing else from phase 5 on,
-> including the daemon and `yo app`, exists until its step or phase lands.
+> including `yo app` (planned in #194) and the daemon (phase 7), exists
+> until its step or phase lands.
 
 | phase | what | status |
 | --- | --- | --- |
@@ -24,8 +25,8 @@
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
 | 5 | background sessions, the relay and messages | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect`. Step 5 researched (#178, PR #179): the inbox, against Claude Code 2.1.334; a message timeline from the hooks yo has, then `yo-inbox`, a detached `claude -p` whose hook records and blocks each message, for replies to the relay; no daemon, so `yo serve` waits for phase 6 (see [seeing messages, and the inbox](#seeing-messages-and-the-inbox)). Step 5's timeline done (#182, PR #183): `message` events from Claude's hooks (a received envelope, `SendMessage` to another session) and from yo's own deliveries, and `yo messages`, a sender `claimed` unless the log has its send too (#181) (see [as built](#the-timeline-as-built)); `yo-inbox` not built |
-| 6 | `yo app` and the daemon | not started |
-| 7 | phone, hub and remote workers | not started |
+| 6 | `yo app` | planned (#194): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks (and Codex's app-server); `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6) |
+| 7 | the daemon, phone, hub and remote workers | not started |
 
 Each phase updates this table as it lands, and corrects anything below that
 turned out different in practice. The [phases](#phases) section says what
@@ -66,13 +67,13 @@ the port is tested. No code comes with it; phase 1 builds against it.
 | coding agents | more than Claude Code. yo calls them **harnesses** (`claude`, `codex`, ...), because "agent" already means a persona like `--agent=cindy`. Claude is the first; Codex is the second, right after the port |
 | background sessions | each harness's own background mode: Claude's `claude --bg`, and a Codex app-server yo starts, both shared live with the harness's TUI to take over. [ACP](https://agentclientprotocol.com) (the Agent Client Protocol) for a harness with none, once one is wanted. Until phase 5's research (#156) it was ACP for every harness; see [background sessions](#background-sessions) |
 | messages | by typing into the tab, through a background session's own server (Codex's), or through the relay, a `claude -p` that uses Claude's `SendMessage`; see [messages](#messages) |
-| app | a Tauri app (`yo app`): one web UI, wrapped by Tauri, talking to the daemon over its Unix socket. The app holds no yo logic. The same UI can be served over the daemon's opt-in HTTP, for a phone or for UI development. Not Wails |
+| app | a Tauri app (`yo app`): one web UI, wrapped by Tauri, calling the yo API through `yo-client`, in a `yo _api` it starts (`yo-local` there, as in the TUI). The app holds no yo logic. From phase 7 the same UI can be served over the daemon's opt-in HTTP, for a phone. Not Wails. Until phase 6's research (#194) the app talked to the daemon over its Unix socket; see [the daemon, looked at again](#the-daemon-looked-at-again) |
 | compatibility | yo has one user and isn't public yet, so there is no migration and no backward compatibility to keep. Config and ledger formats stay as they are unless there's a reason to change them; the changes planned are new `machine` and `harness` fields in ledger records (and, as it turned out, `tab` and `from`), and a `harness` setting in config |
 | the port | it keeps today's *effects* (ledger, config, git, files written, commands launched); output may change, deliberately. Each command is tested by `yo-core` unit tests on its plan, with a fake `Sys`, and was compared with `scripts/yo` by hand while porting, since bash `yo` went about a day after the Rust one ran. See [testing the port](#testing-the-port) |
-| daemon | optional for the CLI and the TUI; started on demand by what needs it (`yo app`, status pushed from background sessions). The relay's inbox doesn't need it (#178). Listens only on a Unix socket unless TCP is turned on. A launchd agent can come later |
+| daemon | phase 7, for a phone and the hub: nothing before needs it. Not background sessions or the relay (#156), the relay's inbox (#178), nor the app (#194). Optional for the CLI, the TUI and the app; started on demand. Listens only on a Unix socket unless TCP is turned on. A launchd agent can come later |
 | how it's built | gates cheapest first, everything CI runs can run locally (`cargo xtask`), review skills by hand, and only the maintainer loosens a gate; see [how it's built](#how-its-built) |
 | "latest focus" | raw: the last prompt and the last tool used. A summary can come later |
-| phone | Claude's Remote Control for Claude sessions, for now; for every harness later, the same web UI over the daemon's opt-in HTTP, on a tailnet |
+| phone | Claude's Remote Control for Claude sessions, for now; for every harness later (phase 7), the same web UI over the daemon's opt-in HTTP, on a tailnet |
 | iTerm automation | keep shelling out to `osascript` |
 | distribution | a Homebrew formula (`mmobeus/tap/yo`) from release binaries, or `cargo install` from a checkout; then `yo setup` installs a harness's files (`Harness::bundle`) from copies built into yo, with a manifest so a rerun or `--uninstall` knows its own copies, and every command says when an upgrade left them stale (#34) |
 | git, gh | keep shelling out to the `git` and `gh` CLIs, not a git library: same behavior as today, same auth, same config |
@@ -144,62 +145,330 @@ events and glue. Rust wins here for reasons specific to how yo is built:
 
 ## The app: Tauri
 
-`yo app` is a Tauri app around one web UI (`web/`). Serving that UI from the
-daemon to a browser was the alternative. Tauri is the main path because:
+`yo app` is a Tauri app around one web UI. Serving that UI from the daemon to
+a browser was the alternative. Tauri is the main path because:
 
-- **The daemon needs no open port.** A browser can't talk to a Unix socket, so
-  a browser UI means the daemon listens on localhost, where every page in every
-  browser on the machine can try to reach it. That needs `Origin` and `Host`
-  checks, and a way to hand the browser a token. In the app, the UI calls the
-  app's Rust side, which talks to the daemon over its socket (mode `0600`). No
-  port is open at all, which removes that class of attack rather than
-  defending against it.
+- **No open port.** A browser can't talk to a Unix socket, so a browser UI
+  means something listens on localhost, where every page in every browser on
+  the machine can try to reach it. That needs `Origin` and `Host` checks, and
+  a way to hand the browser a token. In the app, the UI calls the app's Rust
+  side, which calls the yo API in a `yo` it started, over a pipe. No port is
+  open at all, which
+  removes that class of attack rather than defending against it.
 - **Tauri's own security model** adds defense in depth: the UI can call only
   the native commands the app grants it.
 - **Native features that suit yo:** a menu bar icon with how many sessions
   need you, native notifications for "needs me", a global shortcut to bring yo
-  forward, the daemon's token kept in the Keychain, and `yo://` links.
+  forward, and `yo://` links.
 
 Rules for the app:
 
-- **It holds no yo logic.** Its Rust side forwards requests to the daemon and
-  provides the native features above, nothing more. Logic in the app would
-  duplicate the daemon, and the CLI, TUI and phone would not have it.
+- **It holds no yo logic.** Its Rust side calls the yo API (`yo-proto`'s
+  `Api`, through `yo-client`) and provides the native features above,
+  nothing more. Logic in the app would be missing from the CLI and the TUI.
 - **Least privilege.** The UI is granted only the Tauri commands it uses.
-- **One UI, one transport layer.** The UI reaches the daemon through a small
-  adapter: Tauri's bridge to the socket inside the app, HTTP everywhere else.
-  Nothing else in the UI knows which it's using.
+- **One UI, one transport layer.** The UI reaches the API through a small
+  adapter: Tauri's bridge inside the app, the daemon's HTTP for a browser
+  once there is one (phase 7). Nothing else in the UI knows which it's using.
 
-Where the browser path is still used:
+Where the browser path is still used, from phase 7:
 
-- **A phone, and other machines.** These need the daemon reachable over the
+- **A phone, and other machines.** These need a daemon reachable over the
   network (a tailnet) anyway, so the daemon serves the same UI there, over its
   opt-in HTTP. Claude sessions can also use Remote Control.
-- **UI development:** a dev server in a browser, against the daemon's HTTP on
-  localhost, turned on for that.
+- **UI development** in a browser, against that HTTP on localhost. Until
+  then the UI is developed in the app itself.
 
 Costs, accepted:
 
-- **Signing.** Builds for yourself can be signed ad hoc. Shipping to others
-  needs an Apple Developer ID and notarization on each release. The CLI
-  doesn't: a Homebrew formula's download isn't quarantined, and arm64
-  builds are signed ad hoc by the linker.
+- **Signing.** yo pays for nothing, so the app has no Apple Developer ID and
+  no notarization: it's signed ad hoc, and installed by Homebrew's formula
+  rather than downloaded (see [distribution](#distribution)).
 - **One engine.** On macOS Tauri uses the system's WebKit, so the UI is tested
   against WebKit, not Chrome.
 
 Wails was considered and rejected.
 
+### The app, planned (phase 6)
+
+Researched for #194 against Claude Code 2.1.335, Codex 0.172.0 and Tauri
+2.13.0, with a throwaway spike: a Tauri window and menu bar icon listing
+`yo sessions` through `yo-local`, built with `cargo build` only, and a
+`PermissionRequest` hook answering a Claude prompt. Both were removed
+afterwards.
+
+#### What's shipped since
+
+- **Claude Code:**
+  - `claude agents --json` is documented as the supported way to read
+    session state from outside. It's polled; nothing pushes it.
+  - The agent view can reply to a background session, but can't answer a
+    permission prompt there: that needs `claude attach`.
+  - A `PermissionRequest` hook can answer a prompt (`decision.behavior`
+    `allow` or `deny`). It runs for 600 seconds by default, and fires for
+    background sessions too. Tried by hand in a tab (2.1.335):
+    - the terminal's dialog is shown while the hook runs, so a hook waiting
+      on yo hides nothing;
+    - an answer from the hook dismisses the dialog ("Allowed by
+      PermissionRequest hook"), and one in the terminal goes ahead
+      without the hook;
+    - but a hook left waiting isn't stopped then: it runs on until its
+      timeout or the session ends, so yo's hook has to notice the prompt
+      was answered.
+
+    It also has `type: "http"` hooks, which yo doesn't need.
+  - **Channels** (MCP servers that push events into a session) can relay
+    permission prompts, with the terminal's dialog live beside them. They're
+    a research preview, though: one that isn't on Anthropic's allowlist needs
+    `--dangerously-load-development-channels`, whose confirmation is
+    interactive, and Team and Enterprise organizations turn channels off
+    unless an admin enables them. Not used; looked at again in later phases.
+  - Remote Control has push notifications for prompts, on claude.ai and the
+    phone only, with no local API.
+- **Codex:**
+  - Its TUI and `codex agents` share a background daemon by default
+    (yo's sessions don't: they're started with `--no-daemon`).
+  - `codex remote-control` and a desktop app (`codex app`) exist. Neither
+    gives another program status or approvals.
+  - App-server threads send approvals to every client subscribed to the
+    thread (`item/commandExecution/requestApproval`,
+    `item/fileChange/requestApproval`, `item/permissions/requestApproval`).
+    The first answer wins, and a client that joins later with
+    `thread/resume` gets the pending ones replayed.
+  - The `PermissionRequest` hook can answer too (`allow` or `deny` only;
+    `updatedInput` and `updatedPermissions` are reserved), and it runs in
+    core, so in a tab and in an app-server thread alike. Codex's source runs
+    the hooks before it routes the approval, so its own prompt may not show
+    until the hook returns: checked first by the approvals step.
+  - `notify` (one program per finished turn) is marked legacy.
+- **Neither** pushes status to another program, so yo still reads session
+  files, rollouts and its event log, as phase 3 does.
+
+#### The daemon, looked at again
+
+The app doesn't need it. The spike ran `yo-local` inside Tauri's Rust side,
+as the TUI runs it, and listed the real sessions; the menu bar count came
+from the same call. What a daemon would add:
+
+- **Status pushed as it changes**, for several readers at once. The app is
+  one reader, and can look every 2 seconds as the TUI does (or watch the
+  files itself, later). Neither harness pushes its status, so a daemon would
+  be polling too.
+- **A held connection to Codex's app-server.** Not needed: yo connects per
+  request, and an approval can be answered by joining the thread when the
+  person answers, since pending approvals are replayed to a client that
+  joins.
+- **One place to answer approvals.** The app is that place while it runs
+  (see [approvals](#approvals)).
+- **Being reachable over a network**, for a phone, a browser or the hub.
+  That's phase 7.
+
+So the daemon and `yo serve` move to phase 7, with the opt-in HTTP that's
+their real reason. This reverses "the app talks to the daemon over its Unix
+socket".
+
+The app doesn't link `yo-local` itself, though, as the spike did: the
+architecture rule that it may use only `yo-client` and `yo-proto` stays.
+Instead the app starts **`yo _api`**, a hidden command that runs `yo-local`
+(built as `yo tui` builds it) and serves the yo API as JSON lines on its
+stdin and stdout, one request and one response at a time. `yo-client` is
+the API over that pipe: its first transport, with the daemon's socket added
+in phase 7. So:
+
+- the app never links `yo-core`, and its workspace depends only on
+  `yo-proto` and `yo-client`;
+- the `yo` it runs is the one shipped beside it, so the two are the same
+  version;
+- the TUI's tests run against `yo-client` (over a `yo _api` it starts) as
+  well as `yo-local`, from phase 6 as planned (PR #183), and every new API
+  call is tested both ways;
+- the app opens no port, and the pipe is its own.
+
+#### The app's shape
+
+- **Where it lives:** `app/`, a workspace of its own (its own `Cargo.lock`
+  and `deny.toml`), with the Tauri crate (`yo-app`, a binary) and the web UI
+  in `app/web/`. It depends on `yo-proto` and `yo-client` by path. A workspace
+  of its own because Tauri brings about 220 crates on macOS (about 310 on
+  Linux), nine of them in two versions, and two licenses yo's `deny.toml`
+  doesn't allow (`MPL-2.0`, from `cssparser` and `selectors` through
+  `tauri-utils`, and `BSD-3-Clause`). In yo's workspace they'd loosen its
+  gates for every crate; in `app/`, they loosen only the app's, and
+  `cargo xtask ci`'s cost is unchanged. `crates/yo-app`, today a placeholder,
+  moves there.
+- **Tauri v2** (2.13), with the `tray-icon` feature and
+  `tauri-plugin-notification`. Built with `cargo build` and `tauri-build`
+  alone: no `tauri-cli`, no Node. A release build turns on
+  `tauri/custom-protocol` itself (`tauri-cli` would), or it runs as a dev
+  build. The spike built clean in 22 seconds, debug.
+- **The web UI: plain HTML, CSS and JavaScript modules, with no framework and
+  no build step,** and no npm. The UI is small (a list, a detail pane, a
+  form, a message box), and the words in it already come from yo-core (a
+  `Session`'s state words), so it renders and doesn't decide. No npm means
+  no JavaScript supply chain to review and no second toolchain in CI. If
+  it grows past what plain modules carry, the next step is a small library
+  vendored as files (Preact with `htm`, say), still with no build.
+- **What it calls:** the `Api` it has today, through `yo-client` and a
+  `yo _api` it starts (the `yo` installed beside the bundle, else the first
+  on `PATH`), started again if it exits. The API runs on a thread of its own,
+  as in the TUI, and the app looks every 2 seconds.
+- **Testing:** `tauri-driver` doesn't run on macOS, so there are no
+  end-to-end UI tests. The app's commands are plain functions over an
+  `Api`, tested against a fake one. `yo _api` and `yo-client` are tested
+  through the TUI's tests, run both ways. The UI is kept thin enough that
+  its check is by hand, listed in the PR.
+- **The first version** shows and does what `yo tui` does: the session list
+  with needs-you first, a detail pane, focus, send, resume, down (previewed),
+  start (the brief in a text box, which ends the brief's shell quoting), and
+  `yo messages`. Sweep can wait.
+- **The menu bar icon:** a menu-bar-only app (no Dock icon:
+  `ActivationPolicy::Accessory` and `LSUIElement`), its title the number
+  of sessions that need you. Clicking it shows the window. The spike's title
+  updated from the listing.
+- **Notifications:** the app sends the needs-you notification while it runs,
+  and clicking one focuses that session (the plugin reports clicks on
+  desktop from 2.6.0). yo's own (`osascript`, `notify-send`), sent by the
+  hook, are skipped while the app runs, so there's one per event. Off,
+  they're as now. The plugin borrows Terminal's identity when the app isn't
+  a bundle LaunchServices knows, so notifications need the `.app`, not the
+  bare binary.
+- **Launching:** `yo app` opens the `.app` (`open`, macOS), started on
+  demand and left running. Starting at login can come later.
+- **Linux costs:** Tauri needs WebKitGTK 4.1, and the tray needs
+  `libayatana-appindicator`. The tray's title shows only beside an icon, and
+  GNOME shows tray icons only with an extension. The release's static musl
+  binaries can't link WebKitGTK, so a Linux app needs a glibc build per
+  distribution, or building from source. macOS first; Linux later, from
+  source first.
+
+#### Approvals
+
+Answering a permission prompt from the app is possible for every harness
+and runner, through the harnesses' `PermissionRequest` hooks:
+
+| session | how the app answers |
+| --- | --- |
+| Claude in a tab | yo's `PermissionRequest` hook asks the app and waits. Tried: the dialog stays in the terminal, and whichever answers first wins |
+| Claude in the background (`--bg`) | the same hook; the docs say it fires for background sessions (checked first) |
+| Codex on yo's app-server | the app joins the thread (`thread/resume`) when the person answers, gets the pending approval replayed, answers it and leaves |
+| Codex in a tab | the same hook, if Codex shows its own prompt while the hook runs (checked first). If it doesn't, the hook mustn't wait, and the app focuses the tab instead |
+
+How it works:
+
+- **The app listens** on a Unix socket in the state directory (`0600`, in
+  the `0700` directory), while it runs, for approval requests only. It's not
+  the yo API.
+- **yo's hook** (`yo _hook`, given a `PermissionRequest`) connects to it.
+  With no app running, it returns at once with no decision, as now. With
+  one, it sends the session, the tool and its whole input, and waits for an
+  answer on that connection, up to a deadline under the harness's timeout.
+- **The app** shows the request with the tool's input as it is (not only the
+  model's description of it), and notifies. Allow or deny, once: never
+  "always", since a rule is the person's to write in the harness, as yo
+  never writes a Codex approval.
+- **Answered in the terminal:** the app sees the session isn't waiting any
+  more (its status), withdraws the request and closes the connection, so the
+  hook ends. Quitting the app closes them all.
+- **What's yo's, and what's the app's:** the request and answer are
+  `yo-proto` types, and answering a Codex background session (joining its
+  thread) and telling whether a session still waits are yo-core's, through
+  the API. The app holds the socket and shows the requests, nothing more.
+- **Only the app answers.** No CLI command, no TUI key and no MCP tool can,
+  since a session allowed to run `yo` could otherwise approve its own
+  prompts. An answer travels only on the connection the hook opened to the
+  app, so another process would have to be the app (hold its socket) to
+  forge one, and the app holds a lock for it. This is the one hook that may
+  wait; every other still never hangs.
+
+Doing it for only some is acceptable: every session still shows "needs you",
+and where the app can't answer it brings the tab forward, as `yo NAME` does
+today.
+
+#### The MCP server
+
+A fit, as a small step of its own that needs neither the app nor a daemon:
+
+- **`yo mcp`,** a stdio MCP server in the `yo` binary, over `yo-local`, with
+  tools for what sessions do with yo now: `sessions`, `messages`, `start`,
+  `send`, `down`.
+- **What it fixes:**
+  - a brief or message is a JSON string, not a quoted shell argument;
+  - a session reads `sessions` as data, not by parsing a table;
+  - each harness's own per-tool permissions apply (`sessions` allowed, `start`
+    asked);
+  - one integration serves Claude and Codex alike, both MCP clients.
+- **What it doesn't do:** anything the CLI can't. It never answers approvals.
+- **Installed by `yo setup`,** as a user-scope server for Claude
+  (`mcpServers` in `~/.claude.json`, which yo edits already) and for Codex
+  (`[mcp_servers.yo]`), asked as the hooks are.
+- **Built by hand,** as the WebSocket client was: a few JSON-RPC methods over
+  stdin and stdout, synchronous. `rmcp`, the official crate, needs tokio
+  (about 70 crates). The protocol is moving (its 2026-07-28 revision drops
+  `initialize`), so the step picks the revision both harnesses speak.
+- **Later:** a channel would let yo deliver messages into a Claude session
+  without typing, and relay prompts, once channels leave preview.
+
+#### Distribution
+
+- **No Developer ID.** Without one there's no notarization, and since macOS
+  15 a downloaded unnotarized app needs "Open Anyway" in System Settings.
+  Homebrew 5 deprecated `--no-quarantine`, and casks are quarantined, so a
+  cask hits that too.
+- **So the formula ships it.** A formula's download isn't quarantined
+  (that's how `yo` itself runs). The macOS release tarball carries `yo.app`
+  beside `yo`, signed ad hoc, and the formula installs both. One formula
+  and one version, for the reason `yo tui` isn't a second binary: two would
+  have to be released, found and kept at the same version. `yo app` finds
+  the bundle beside its own binary.
+- **The bundle** is assembled by `cargo xtask` (`Contents/MacOS`, an
+  `Info.plist` with its identifier and `LSUIElement`, an icon), with no
+  `tauri-cli`. It adds about 5MB to the macOS tarball.
+- **Checked first:** that a bundle in Homebrew's Cellar gets its own
+  notification identity once opened, and that clicking a notification
+  reaches it.
+- **Linux:** not released in phase 6.
+
+#### Gates
+
+- **`cargo xtask app`:** fmt, clippy, tests and `cargo deny` for `app/`,
+  and `cargo xtask arch`'s rule for `yo-app` (only `yo-client` and
+  `yo-proto`), unchanged, run on `app/`'s workspace. `cargo xtask ci` runs it
+  where it can build the app.
+- **CI:** CI runs only on Linux today, for macOS runners' cost. Two ways:
+  a macOS job for the app (macOS has WebKit, and standard runners are free
+  for a public repository), or the Linux job installing WebKitGTK's
+  packages first. The first app step proposes the macOS job; the maintainer
+  chooses.
+- **`app/deny.toml`** has yo's licenses, plus `MPL-2.0` and `BSD-3-Clause`,
+  and skips Tauri's duplicate versions. That's loosening a gate, so the
+  first app step lists it under "Gates loosened" for the maintainer.
+- **The review skills** already name the app (least privilege). The
+  approvals step adds its socket and the hook's wait to the security
+  checklist.
+
+#### Steps (proposed on #194)
+
+1. **The app: look.** `yo _api` and `yo-client` over it (the TUI's tests
+   run both ways), `app/` and its gates, the menu bar icon with the
+   needs-you count, the session list and detail pane, and focus. `yo app`
+   opens a bundle built locally.
+2. **The app: act.** Send, resume, down, start, `yo messages`, and the
+   app's notifications.
+3. **Approvals,** as above.
+4. **Distribution:** `yo.app` in the macOS release and the formula.
+5. **`yo mcp`.**
+
 ## Shape
 
 ```
-     yo (CLI)        yo tui        yo app (Tauri)     phone browser
+     yo (CLI)        yo tui        yo app (Tauri)     phone browser (phase 7)
          \             |                 |                  |
           \      the yo API (trait) -----+                  |
            \      |            \                            |
-           \   in process    yo-client (Unix socket)   opt-in HTTP
-            \     |               \                         |
+           \   in process    yo-client: a `yo _api`'s   opt-in HTTP
+            \     |            pipe; socket (7) \          |
              \    |           yo serve (daemon, async) -----+
-             \    |           API · event tailer · background status
+             \    |           API · event tailer · reach (phase 7)
               \   |                 |
               +------------ yo-core (sync) ---------------------------+
               | config · registry (repos, profiles, agents, homes)    |
@@ -213,29 +482,33 @@ Wails was considered and rejected.
 ```
 
 - The CLI calls `yo-core` directly and works with no daemon running, as
-  today. For what only a daemon has (status pushed as it changes), it
-  starts one or asks the running one, through `yo-client`.
+  today.
 - The TUI and the app use **the yo API**: one trait, with its types in
   `yo-proto`, and two implementations.
   - **In process,** over `yo-core` and the event log files, with no daemon.
-    The TUI uses it from phase 4, before the daemon exists, and whenever
-    none is running.
-  - **Over `yo-client`,** talking to the daemon on this machine through its
-    Unix socket. The app always uses it, and the TUI does once a daemon is
-    running, since only the daemon pushes status as it changes.
+    The TUI uses it from phase 4.
+  - **Over `yo-client`:** from phase 6, to a `yo _api` it started, over that
+    process's stdin and stdout. The app uses it (see
+    [the daemon, looked at again](#the-daemon-looked-at-again)). From
+    phase 7, also to a daemon through its Unix socket, for a phone and the
+    hub.
 
   Nothing above the trait knows which implementation it has.
-- **The daemon is local; sessions needn't be.** The TUI and app talk to this
-  machine's daemon. Once the hub exists, that daemon is how they reach every
-  machine's sessions, so nothing in the TUI or app assumes a session is on
-  this machine.
+- **Sessions needn't be local.** Once the hub exists, this machine's
+  daemon is how the TUI and app reach every machine's sessions, so nothing
+  in the TUI or app assumes a session is on this machine.
 - **The browser path** (a phone, UI development) doesn't use `yo-client`,
   which is Rust: the web UI talks to the daemon's opt-in HTTP directly.
-- There is one binary, `yo`, with `yo serve` and `yo tui` among its
-  subcommands. No `--mode=` flag: `mode` already means in place vs worktree.
+- There is one CLI binary, `yo`, with `yo tui` (and later `yo serve`) among
+  its subcommands. No `--mode=` flag: `mode` already means in place vs
+  worktree.
   Ratatui adds about 0.45MB to a 2.9MB binary, which isn't worth a binary of
   its own: two would have to be released, found and kept at the same
   version. `yo-tui` is a library, so a split stays cheap if that changes.
+  The app is the exception: Tauri is about 220 crates and a webview, too
+  much for every CLI user, so `yo.app` is a second binary. It's shipped in
+  the same macOS tarball and formula, so it's released, found and versioned
+  with `yo` all the same.
 
 As built in phase 4 (#120, #121, #122), the yo API is what the
 TUI calls, and grows with it:
@@ -303,12 +576,12 @@ A Cargo workspace:
 | `yo-cli` | bin `yo` | clap commands, flags, output rendering, prompts. Thin over `yo-core` |
 | `yo-proto` | lib | the yo API: its trait and types (requests, responses, the event stream), shared by daemon and clients; an OpenAPI spec is generated from them. Types only |
 | `yo-local` | lib | the yo API in process, over `yo-core` and the event log files: what the TUI uses with no daemon |
-| `yo-client` | lib | the yo API over this machine's daemon's Unix socket, used by the TUI, the app and the CLI. Later, also over HTTPS, for daemons reaching the hub and each other |
-| `yo-daemon` | lib, async | `yo serve`: the API, the event tailer, listening to background sessions' servers (Codex's) |
+| `yo-client` | lib | the yo API over a pipe to a `yo _api` it started (phase 6, for the app), then over this machine's daemon's Unix socket (phase 7). Later, also over HTTPS, for daemons reaching the hub and each other |
+| `yo-daemon` | lib, async | phase 7: `yo serve`, the API over a socket and opt-in HTTP, and the event tailer |
 | `yo-tui` | lib | `yo tui` |
-| `yo-app` | bin, Tauri | `yo app`: the Tauri shell around `web/`. Forwards to the daemon through `yo-client`; tray, notifications, shortcut, Keychain. No yo logic |
+| `yo-app` | bin, Tauri | `yo app`: the Tauri shell around `web/`, in `app/`, a workspace of its own (from phase 6; a placeholder in `crates/` until then). Calls the yo API through `yo-client`, in a `yo _api` it starts; tray, notifications, approvals' socket, shortcut. No yo logic |
 | `xtask` | bin, dev | the gates, run the same way locally and in CI (`cargo xtask ci`); see [how it's built](#how-its-built) |
-| `web/` | not Rust | the web UI: inside `yo-app`, and served by the daemon's opt-in HTTP |
+| `app/web/` | not Rust | the web UI: plain HTML, CSS and JavaScript modules, no build. Inside `yo-app`, and from phase 7 served by the daemon's opt-in HTTP |
 
 Inside `yo-core`:
 
@@ -2044,8 +2317,8 @@ session's own subagent are the hook's test fixtures.
 
 The inbox doesn't need it. Its hook writes events, readers scan the log as
 they do now, and the inbox process is started on demand and left running,
-as Codex's app-server is. `yo serve` stays in phase 6, for the app and
-status pushed as it changes.
+as Codex's app-server is. `yo serve` waits for phase 7 (see
+[the daemon](#the-daemon)).
 
 #### Privacy
 
@@ -2282,27 +2555,25 @@ works without it. It stays small. Phase 5's research (#156) found that
 starting, reaching and stopping background sessions, and the relay's sends,
 don't: Claude's supervisor holds its background sessions, yo starts Codex's
 app-server detached, and the relay is a `claude -p` per message. Step 5's
-research (#178) found the relay's inbox doesn't either: it's a `claude -p`
-yo starts detached, whose hook writes events (see
-[seeing messages, and the inbox](#seeing-messages-and-the-inbox)). What
-does:
+research (#178) found the relay's inbox doesn't either. Phase 6's (#194)
+found the app doesn't: it runs the yo API in process, looks every 2 seconds
+as the TUI does, and answers approvals itself while it runs (see
+[the daemon, looked at again](#the-daemon-looked-at-again)). What does:
 
-- status pushed as it changes, for the TUI and the app, rather than looked
-  at every 2 seconds;
-- the app (phase 6).
+- being reached over a network: a phone, a browser, the hub (phase 7);
+- status pushed as it changes to several readers, which can come with it.
 
-So it lands with the app, in phase 6.
-
+So it lands in phase 7, with the opt-in HTTP. What follows is the plan for
+then.
 
 - **Started on demand** by whatever needs it, and left running. One per
   machine: a pid file and a lock in the state directory.
-- **What it holds:** connections to background sessions' servers (Codex's),
-  the event tailer, and the API.
+- **What it holds:** the event tailer and the API.
 - **API:** versioned JSON over HTTP semantics (`/v1/...`), with server-sent
   events for the event stream, and an OpenAPI spec generated from `yo-proto`.
   Mostly the core's plan and execute functions, made remote.
-- **Listening:** on a Unix socket (mode `0600`) only, by default. The CLI, the
-  TUI and the app all use it. TCP is opt-in, for a phone, the hub or UI
+- **Listening:** on a Unix socket (mode `0600`) only, by default. The TUI
+  and the app use it when it runs. TCP is opt-in, for a phone, the hub or UI
   development, and bound to localhost or a tailnet address, never all
   interfaces.
 - **Security:**
@@ -2406,13 +2677,15 @@ This replaces the phase list in #9. Each phase is useful on its own.
    [seeing messages, and the inbox](#seeing-messages-and-the-inbox).
    The timeline was built (#182); `yo-inbox` waits until replies to the
    relay are wanted.
-6. **`yo app` and the daemon:** the Tauri app: the web UI, the menu bar
-   icon, notifications. Maybe the MCP server. With it [the daemon](#the-daemon)
-   (`yo serve`) and `yo-client`, which the app needs, and status pushed as
-   it changes (the TUI uses `yo-client` when a daemon is running).
-7. **Reach:** a phone (Remote Control for Claude sessions; for any harness,
-   the same UI over the daemon's opt-in HTTP on a tailnet), then the hub and
-   remote workers.
+6. **`yo app`:** the Tauri app over the yo API (`yo-client`, to a `yo _api`
+   it starts): the web UI, the
+   menu bar icon, notifications, approvals from the app, and `yo mcp`, an
+   MCP server. Planned in #194; see [the app, planned](#the-app-planned-phase-6).
+   The daemon isn't in it: nothing in phase 6 needs one.
+7. **Reach:** [the daemon](#the-daemon) (`yo serve`), `yo-client` over its
+   socket, and status pushed as it changes; a phone (Remote Control for Claude sessions; for any harness,
+   the same UI over the daemon's opt-in HTTP on a tailnet), then the hub
+   and remote workers.
 
 ## Testing the port
 
@@ -2545,8 +2818,9 @@ Two rules shape it:
 - **Linux as well as macOS.** `osascript`, `ps` and the harnesses are faked,
   so the default gates don't need a Mac. CI runs only on Linux, because
   macOS runners cost too much, especially for Rust builds. `yo-app`
-  stays an empty crate without Tauri until phase 6, so the workspace builds
-  without WebKit's system libraries until then.
+  stays an empty crate without Tauri until phase 6, and then moves to
+  `app/`, a workspace of its own, so yo's workspace never needs WebKit's
+  system libraries.
 - **The review skills already run locally,** and so does setting the
   `yo-review` status. If they ever move into CI, CI calls the same skills.
 
@@ -2573,7 +2847,7 @@ it.
 | `yo-core` stays synchronous and light | `cargo xtask arch` fails if `yo-core` depends, other than for dev, on tokio, axum, the ACP crate (unused so far: kept out for a harness run over ACP later), ratatui or Tauri, directly or not |
 | the app holds no yo logic | the same check fails if `yo-app` depends on `yo-core`, `yo-local` or `yo-daemon`, directly or not; it may use only `yo-client` and `yo-proto` |
 | the TUI sees only the yo API | the same check fails if `yo-tui` depends on `yo-core`, `yo-local`, `yo-client` or `yo-daemon`, or `yo-proto` on `yo-core`: `yo-cli` hands the TUI an implementation of the trait |
-| the TUI and app don't care which yo API they have | the TUI's tests run against both `yo-local` and `yo-client` (with a test daemon), from phase 6 on |
+| the TUI and app don't care which yo API they have | the TUI's tests run against both `yo-local` and `yo-client` (over a `yo _api` they start), from phase 6 on |
 | the core never prints | `clippy::print_stdout`, `clippy::print_stderr` and `clippy::dbg_macro` denied in `yo-core` |
 | every outside effect goes through `Sys` | `clippy::disallowed-methods` (`crates/yo-core/clippy.toml`) bans `std::process::Command::new`, the system clock, randomness, new uuids, reading the environment and `home_dir` in `yo-core` outside `sys.rs` |
 | the fake `Sys` is for tests | `cargo xtask arch` fails if a crate turns on `yo-core`'s `fake` feature other than as a dev-dependency |
@@ -2675,6 +2949,19 @@ as a PR.
 
 These stay open. Nothing in the design depends on how they're answered.
 
+Answered by phase 6's research (#194; see
+[the app, planned](#the-app-planned-phase-6)):
+
+- **Approvals in yo's UI:** yes, from the app only, through each harness's
+  `PermissionRequest` hook, which asks the app over its socket while it
+  runs, and through Codex's app-server for its background sessions.
+  Allow or deny once, never a rule.
+- **An MCP server:** yes, `yo mcp`, a stdio server in `yo` over `yo-local`,
+  as phase 6's last step. It never answers approvals.
+- **Does the app need the daemon?** No. The daemon moves to phase 7, and
+  the app reaches the yo API through `yo-client` over a pipe to a `yo _api`
+  it starts.
+
 Answered by phase 5's research (#156; see
 [background sessions](#background-sessions)):
 
@@ -2719,5 +3006,12 @@ Still open:
   `agent_message_board` and `wake_on_agent_messages` are under development.
   Look again when they're stable.
 - **The hub:** self-hosted, on a home machine, or hosted. Phase 7.
-- **An MCP server:** coordinating sessions calling yo as tools rather than
-  shelling out. It would sit on the yo API, like the TUI.
+- **Codex's prompt while a hook runs:** whether Codex 0.172.0 shows its
+  approval prompt while a `PermissionRequest` hook is still running. If not,
+  the app can't answer Codex in a tab (phase 6's approvals step checks
+  first).
+- **The app's notifications from Homebrew's Cellar:** whether an ad-hoc
+  signed `yo.app` there gets its own identity once opened (phase 6's
+  distribution step checks first).
+- **Claude's channels:** a channel could deliver messages without typing
+  and relay prompts. Looked at again when they leave research preview.

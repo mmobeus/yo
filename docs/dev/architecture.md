@@ -12,7 +12,7 @@ fixing, now or in a follow-up.
 
 - **The right crate.** Site logic goes in `yo-core`. `yo-cli` parses,
   renders and prompts, and holds no decisions. `yo-proto` holds only types
-  and the API trait. `yo-app` forwards to the daemon and holds no yo logic.
+  and the API trait. `yo-app` calls the yo API through `yo-client` and holds no yo logic.
   `yo-local` and `yo-client` implement the same trait and behave the same.
   See "Crates" in the design.
 - **`yo-core` stays synchronous.** No async, no background threads, no

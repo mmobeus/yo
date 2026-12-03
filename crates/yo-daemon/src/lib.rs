@@ -1,1 +1,1 @@
-//! yo serve: the API, the event tailer, background sessions' status and the relay's inbox.
+//! yo serve (phase 7): the API over a socket and opt-in HTTP, and the event tailer.
