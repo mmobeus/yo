@@ -1,0 +1,33 @@
+# yo app: a workspace of its own, so Tauri's crates (and the licenses and
+# duplicate versions they bring) loosen only app/deny.toml, never yo's.
+# See "The app, planned (phase 6)" in docs/design/core.md.
+[workspace]
+
+[package]
+name = "yo-app"
+description = "yo app: the Tauri shell. Talks to yo through yo-client; holds no yo logic."
+version = "0.0.0-dev"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "MIT"
+
+[dependencies]
+yo-client = { path = "../crates/yo-client" }
+yo-proto = { path = "../crates/yo-proto" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2.13", default-features = false, features = ["wry", "tray-icon"] }
+
+[build-dependencies]
+tauri-build = { version = "2.8", default-features = false }
+
+[features]
+# What tauri-cli turns on for a release build: the UI served from the
+# binary rather than a dev server. `cargo xtask app` builds with it.
+custom-protocol = ["tauri/custom-protocol"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

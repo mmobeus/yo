@@ -6,7 +6,7 @@ below, and calls `cargo xtask <gate>`.
 
 ```
 cargo xtask ci          # every default gate, in CI's order
-cargo xtask <gate>      # one gate: lint, arch, deny, test
+cargo xtask <gate>      # one gate: lint, arch, deny, test, app
 cargo xtask advisories  # needs the network
 cargo xtask dist        # this machine's release tarballs (see release.md)
 cargo xtask help
@@ -14,7 +14,13 @@ cargo xtask help
 
 The default gates need no secrets, and nothing from the network beyond
 fetching crates, so `cargo xtask ci` works on a fresh clone. They run on Linux
-and macOS; CI uses Linux.
+and macOS; CI uses Linux, and a macOS job for `app`.
+
+`app` checks the app (`app/`, a workspace of its own, with its own
+`Cargo.lock` and `deny.toml`): fmt, clippy, its arch rule, cargo-deny and
+its tests. Then it builds it and assembles `target/debug/yo.app` beside
+`target/debug/yo`, so `target/debug/yo app` opens it. It runs on macOS
+only, and says it skipped elsewhere.
 
 ## Tools
 

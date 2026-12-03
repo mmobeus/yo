@@ -157,6 +157,21 @@ fn go(
             )))?;
             return Ok(0);
         }
+        Some(Command::App) => {
+            let exe = sys.exe();
+            let open = yo_core::app::open(&*sys, &exe)?;
+            let ran = sys.cmd().run(&open)?;
+            if !ran.success() {
+                return Err(format!(
+                    "open couldn't open {}: {}",
+                    yo_core::app::bundle(&exe).display(),
+                    String::from_utf8_lossy(&ran.stderr).trim()
+                )
+                .into());
+            }
+            writeln!(out, "==> opened {}", yo_core::app::bundle(&exe).display())?;
+            return Ok(0);
+        }
         Some(Command::Messages(m)) => return messages(&loaded(sys, cwd, false)?, m, out),
         Some(Command::Sessions(s)) if s.watch => {
             // Each look learns the ids itself.

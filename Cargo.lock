@@ -946,14 +946,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "yo-app"
-version = "0.0.0-dev"
-dependencies = [
- "yo-client",
- "yo-proto",
-]
-
-[[package]]
 name = "yo-cli"
 version = "0.0.0-dev"
 dependencies = [

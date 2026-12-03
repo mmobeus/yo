@@ -3483,3 +3483,15 @@ fn the_api_with_a_config_it_cant_load_says_so_on_stderr_only() {
     assert_eq!((got.code, got.out.as_str()), (1, ""));
     assert!(got.err.starts_with("yo _api: "), "{}", got.err);
 }
+
+#[test]
+fn app_with_no_bundle_beside_yo_says_how_to_build_one_and_opens_nothing() {
+    let (t, sys) = sandbox(None);
+    let got = yo(&sys, t.path(), &["app"]);
+    assert_eq!((got.code, got.out.as_str()), (1, ""));
+    assert_eq!(
+        got.err,
+        "yo: no app at /opt/yo/bin/yo.app: `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo\n"
+    );
+    assert!(sys.calls().is_empty());
+}

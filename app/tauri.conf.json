@@ -1,0 +1,27 @@
+{
+  "productName": "yo",
+  "version": "0.0.0",
+  "identifier": "com.github.mmobeus.yo",
+  "build": {
+    "frontendDist": "web"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "yo",
+        "width": 760,
+        "height": 520,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost",
+      "capabilities": ["main"]
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

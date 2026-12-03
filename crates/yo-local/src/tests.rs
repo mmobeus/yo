@@ -205,6 +205,19 @@ fn sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by(way: W
         })
         .unwrap();
     assert_eq!(needs_me.rows.len(), 1);
+    // How many need you is every record's, whatever the filter: `a`
+    // needs you, though the filter keeps only `b`.
+    let codex = local
+        .sessions(&Filter {
+            harness: Some("codex".into()),
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(codex.rows.len(), 1);
+    assert_eq!(
+        (all.needs_you, codex.needs_you, needs_me.needs_you),
+        (1, 1, 1)
+    );
 }
 both!(sessions_are_yo_sessions_rows_filtered_with_what_there_is_to_filter_by);
 
