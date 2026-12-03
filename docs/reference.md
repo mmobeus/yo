@@ -27,6 +27,7 @@ as `--flag=value` or `--flag value`.
 | `yo messages [SESSION] [--from=SESSION] [-o json] [--watch]` | the messages between sessions, oldest first: who sent each to whom, how, and whether yo could confirm who sent it ([`yo messages`](#yo-messages)) |
 | `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
 | `yo app` | open the menu bar app, macOS only: how many sessions need you, the sessions, and focus ([`yo app`](#yo-app)) |
+| `yo mcp` | serve yo's tools (sessions, messages, start, send, down) to Claude or Codex over MCP, on stdin and stdout; `yo setup` registers it ([`yo mcp`](#yo-mcp)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a Claude [background session](#background-sessions) starts again in the background (a Codex one needs nothing: it starts again when taken over or sent to); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
 | `yo title ["T"]` | retitle the session this runs in; bare, reset every yo tab's name |
@@ -38,7 +39,7 @@ as `--flag=value` or `--flag value`.
 | `yo config path` | the config file's path |
 | `yo config edit` | open it in `$EDITOR`, then validate |
 | `yo config add-repo <dir\|url\|owner/repo> [--profile=P] [--key=K]` | list a repo, cloning it first unless it's a directory |
-| `yo setup [--dry-run] [--uninstall] [--link=CHECKOUT] [--merge-settings] [--no-iterm] [--force] [--hooks]` | install what yo needs besides its binary ([`yo setup`](#yo-setup)) |
+| `yo setup [--dry-run] [--uninstall] [--link=CHECKOUT] [--merge-settings] [--no-iterm] [--force] [--hooks] [--mcp]` | install what yo needs besides its binary ([`yo setup`](#yo-setup)) |
 | `yo help` | yo's guide, and what's configured |
 | `yo --version` | yo's version (`0.0.0-dev` when built from a checkout) |
 
@@ -309,6 +310,42 @@ iTerm which tabs are open, as `yo sessions` does from a terminal), and the
 app shows nothing until that's answered. A locally built app is signed ad
 hoc, so a rebuilt one may be asked again.
 
+### `yo mcp`
+
+An MCP server, over stdin and stdout, that a harness starts for each of its
+sessions once [`yo setup`](#yo-setup) has registered it. A session that
+coordinates others calls its tools rather than running `yo` in a shell: a
+brief or a message is a JSON string, not a quoted argument, and the sessions
+come back as data, not a table. Each tool does what the command does, through
+the same code as [`yo tui`](#yo-tui), and refuses what it refuses; each call
+reads the config and ledger afresh. A tool's answer is JSON text; a refusal
+comes back to the model as the tool's error.
+
+| tool | what it does | as |
+| --- | --- | --- |
+| `sessions` | the sessions, those that need you first, each with its `key`, state, name, title, repo, harness, branch, PR, latest activity and `startedBy`. Arguments `needsMe`, `repo`, `harness`, `from` filter them | `yo sessions -o json` |
+| `messages` | the messages between sessions, oldest first. `session` and `from` as the command's | `yo messages -o json` |
+| `start` | starts a session: `brief` (required), `name` (or an issue's or PR's URL), `repo`, `profile`, `harness`, `model`, `title`, `background`, and `from`, the session it reports back to (usually the caller's own name). With no repo or profile, the repo is the one the harness runs the server in. A repo that isn't registered is refused, as `yo tui` refuses it, and a question a launch would ask at a terminal (Codex's trust for a worktree) is answered no, so Codex asks it in the tab | `yo [flags] NAME 'brief'` |
+| `send` | sends `text` to `session`: typed into it if it's running, else it's resumed with it | `yo NAME --no-focus 'text'` |
+| `down` | tears down `session`, or with `children` the sessions it started, as `yo down NAME --yes` (or `--children --yes`) does: what's still working, or has uncommitted work, is refused (or skipped). It answers with the plan and what was done | `yo down NAME --yes` |
+
+A `session` is a session's key (from `sessions`), or its name or id when
+only one session has it.
+
+The tools are marked for the harness's permissions: `sessions` and
+`messages` only read, and `down` is destructive. Each harness asks before a
+call as its own settings say: Claude asks for each tool until it's allowed
+(its "don't ask again" allows it from then on); Codex runs the read-only
+and the non-destructive ones, and asks before `down` (`codex exec`, which
+can't ask, refuses it).
+
+There's no tool for permission prompts, and never will be: a session that
+could answer them could approve its own.
+
+It speaks MCP's revisions 2024-11-05 to 2025-11-25, answering in the
+client's when it's one of those (Claude Code 2.1 asks for 2025-11-25, Codex
+0.172 for 2025-06-18).
+
 ### `yo setup`
 
 Installs the skills, the settings layer and the statusline from copies built
@@ -347,6 +384,17 @@ saying in the question what to do there: at "Hooks need review", choose
 "Trust all and continue" (or "Review hooks" to trust only yo's two), then
 `/quit` to come back to setup, which then says whether they're approved.
 
+For each harness that's installed, setup offers to register
+[`yo mcp`](#yo-mcp) as one of its MCP servers, named `yo`, running this yo's
+binary: in Claude's `~/.claude.json` (`mcpServers.yo`, a user-scope server,
+for every project) and in Codex's `$CODEX_HOME/config.toml`
+(`[mcp_servers.yo]`, appended), each file backed up first. It's there for
+every session of the harness, yo's or not, so at a terminal setup asks, and
+`--mcp` adds it without asking. Once it's there, every run keeps its command
+this yo's, and `--uninstall` takes it out. A server named `yo` that isn't
+yo's (other arguments, or in Codex a table with more than yo writes) is
+left alone, with a warning.
+
 What it installed is recorded in `~/.local/state/yo/setup.json`. When a newer
 yo has different copies, every other command says to run `yo setup` again.
 
@@ -359,6 +407,7 @@ yo has different copies, every other command says to run `yo setup` again.
 | `--no-iterm` | leave iTerm2's workgroups alone (off macOS, they're always left alone). Otherwise iTerm2 sees yo's workgroup (or, uninstalling, its going) after it restarts (the old workgroups are saved to `~/.config/yo/iterm-workgroups.bak-<time>.json`) |
 | `--force` | replace links that point somewhere unexpected |
 | `--hooks` | add yo's hooks to `~/.codex/hooks.json` without asking |
+| `--mcp` | register `yo mcp` with each installed harness without asking |
 
 ### INPUT
 
