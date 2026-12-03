@@ -71,6 +71,9 @@ pub enum Command {
     /// Install yo's skills, settings layer and statusline (run again after
     /// upgrading yo).
     Setup(Setup),
+    /// Serve yo's tools (sessions, messages, start, send, down) to a
+    /// harness over MCP, on stdin and stdout. `yo setup` registers it.
+    Mcp,
     /// The harness's hook, run with its payload on stdin: keeps the ledger
     /// current and logs the event. The harness is named by Codex's hook;
     /// Claude's names none. `_session-hook` is its older name, which
@@ -454,6 +457,10 @@ pub struct Setup {
     /// terminal, setup asks).
     #[arg(long, conflicts_with = "uninstall")]
     pub hooks: bool,
+    /// Add yo's MCP server (yo mcp) to Claude and Codex without asking
+    /// (at a terminal, setup asks).
+    #[arg(long, conflicts_with = "uninstall")]
+    pub mcp: bool,
 }
 
 fn nonempty(v: &str) -> Result<String, String> {

@@ -80,6 +80,10 @@ pub struct Filter {
     pub needs_me: bool,
     pub repo: Option<String>,
     pub harness: Option<String>,
+    /// Only the sessions started to report back to this one (by name or
+    /// id), as `yo sessions --from` lists them.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// One look at the sessions.
@@ -281,6 +285,9 @@ pub struct Start {
     pub input: Option<String>,
     /// Its first message. After a URL's own, as `yo URL 'extra'` adds it.
     pub brief: String,
+    /// `--from`: the session it reports back to.
+    #[serde(default)]
+    pub from: Option<String>,
 }
 
 /// One call to the [`Api`], as it travels to an implementation in another

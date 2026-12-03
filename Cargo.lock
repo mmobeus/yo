@@ -950,10 +950,12 @@ name = "yo-cli"
 version = "0.0.0-dev"
 dependencies = [
  "clap",
+ "serde",
  "serde_json",
  "yo-client",
  "yo-core",
  "yo-local",
+ "yo-proto",
  "yo-tui",
 ]
 

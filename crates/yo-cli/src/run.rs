@@ -172,7 +172,8 @@ fn go(
         }
         Some(_) => {}
     }
-    // `_hook` and `_usage` are run before this (main reads their payload).
+    // `_hook`, `_usage` and `mcp` are run before this (main gives them
+    // stdin).
     let Some(name) = read_only(cli.command.as_ref()) else {
         return Ok(0);
     };

@@ -119,6 +119,7 @@ fn every_call_reaches_the_api_and_its_answer_comes_back() {
         needs_me: true,
         repo: Some("api".into()),
         harness: None,
+        from: None,
     };
     let listing = c.sessions(&filter).unwrap();
     assert_eq!(

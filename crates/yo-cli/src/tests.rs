@@ -1656,6 +1656,49 @@ fn setup_dry_run_updates_an_older_yo_workgroup() {
     assert!(!sys.calls().iter().any(|c| c.program == "defaults"));
 }
 
+/// yo mcp: offered for each installed harness, added with --mcp, kept,
+/// and taken out.
+#[test]
+fn setup_and_yo_mcp() {
+    let (t, sys) = setup_sandbox();
+    sys.answer_ok("claude", &["--version"], "2.1.335");
+    let out = yo(&sys, t.path(), &["setup", "--dry-run", "--no-iterm"]);
+    assert!(
+        out.out.contains(
+            "    not added: yo mcp, for claude (setup asks at a terminal; --mcp adds it)\n"
+        ),
+        "{}",
+        out.out
+    );
+    let out = yo(&sys, t.path(), &["setup", "--no-iterm", "--mcp"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(
+            "  mcp     ~/.claude.json (yo mcp among claude's MCP servers; the rest kept)\n"
+        ),
+        "{}",
+        out.out
+    );
+    assert!(
+        !out.out.contains("codex"),
+        "codex isn't installed: {}",
+        out.out
+    );
+    let out = yo(&sys, t.path(), &["setup", "--no-iterm"]);
+    assert!(
+        out.out.contains("  ok      ~/.claude.json (has yo mcp)\n"),
+        "{}",
+        out.out
+    );
+    let out = yo(&sys, t.path(), &["setup", "--uninstall", "--no-iterm"]);
+    assert!(
+        out.out
+            .contains("  unmcp   ~/.claude.json (dropping yo mcp from claude)\n"),
+        "{}",
+        out.out
+    );
+}
+
 /// yo's Codex hook: offered when Codex is installed, shown in dry runs,
 /// added with --hooks (still to be approved), kept, and taken out.
 #[test]
@@ -1683,7 +1726,19 @@ fn setup_and_codex_hook() {
     ] {
         assert!(out.out.contains(want), "{want}\n{}", out.out);
     }
-    assert!(!out.out.contains("not added"), "{}", out.out);
+    // The hooks are added; yo mcp, not asked for, is still to offer.
+    assert!(
+        !out.out.contains("not added: yo's codex hooks"),
+        "{}",
+        out.out
+    );
+    assert!(
+        out.out.contains(
+            "    not added: yo mcp, for codex (setup asks at a terminal; --mcp adds it)\n"
+        ),
+        "{}",
+        out.out
+    );
     assert!(
         !t.path().join(".codex").exists(),
         "a dry run writes nothing"

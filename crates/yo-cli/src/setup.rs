@@ -7,7 +7,8 @@ use std::sync::Arc;
 use yo_core::paths::Paths;
 use yo_core::plan::Note;
 use yo_core::setup::{
-    Approve, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved, hook_offers, plan,
+    Approve, Kept, Removed, SetupOpts, Step, Wrote, execute, hook_approved, hook_offers,
+    mcp_offers, plan,
 };
 use yo_core::sys::Sys;
 
@@ -30,6 +31,7 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
         force: s.force,
         link: s.link.as_ref().map(|l| cwd.join(l)),
         hooks: s.hooks,
+        mcp: s.mcp,
     };
     let asking = yo_core::harness::can_ask(&*sys);
     let offers = if s.uninstall || s.hooks {
@@ -37,10 +39,20 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
     } else {
         hook_offers(&*sys)
     };
+    let mcp_offers = if s.uninstall || s.mcp {
+        Vec::new()
+    } else {
+        mcp_offers(&*sys)
+    };
     if asking && !s.dry_run {
         for o in &offers {
             writeln!(out, "{}", o.what)?;
             opts.hooks |= crate::run::ask_yes(&format!("Add yo's {} hooks?", o.harness), false);
+        }
+        for o in &mcp_offers {
+            writeln!(out, "{}", o.what)?;
+            opts.mcp |=
+                crate::run::ask_yes(&format!("Add yo's MCP server to {}?", o.harness), false);
         }
     }
     let p = plan(&*sys, &paths, &opts)?;
@@ -77,6 +89,13 @@ pub fn setup(sys: Arc<dyn Sys>, s: &Setup, cwd: &Path, out: &mut dyn Write) -> R
             writeln!(
                 out,
                 "    not added: yo's {} hooks (setup asks at a terminal; --hooks adds them)",
+                o.harness
+            )?;
+        }
+        for o in mcp_offers.iter().filter(|_| !opts.mcp) {
+            writeln!(
+                out,
+                "    not added: yo mcp, for {} (setup asks at a terminal; --mcp adds it)",
                 o.harness
             )?;
         }
@@ -170,6 +189,7 @@ fn line(t: &Tilde<'_>, step: &Step) -> String {
                 Kept::Config => row("ok", format!("{p} (your config, left alone)")),
                 Kept::Merged => row("ok", format!("{p} (already merged)")),
                 Kept::Hooked => row("ok", format!("{p} (has yo's hooks)")),
+                Kept::Served => row("ok", format!("{p} (has yo mcp)")),
                 Kept::Edited => row("kept", format!("{p} (changed since yo installed it)")),
                 Kept::Foreign { to } => row(
                     "kept",
@@ -218,6 +238,13 @@ fn line(t: &Tilde<'_>, step: &Step) -> String {
                 }
                 Wrote::Unhook { harness } => {
                     row("unhook", format!("{p} (dropping yo's {harness} hooks)"))
+                }
+                Wrote::Mcp { harness } => row(
+                    "mcp",
+                    format!("{p} (yo mcp among {harness}'s MCP servers; the rest kept)"),
+                ),
+                Wrote::Unmcp { harness } => {
+                    row("unmcp", format!("{p} (dropping yo mcp from {harness})"))
                 }
             }
         }

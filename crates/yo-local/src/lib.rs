@@ -117,6 +117,7 @@ impl Api for Local {
         // Every row, for the repos and harnesses there are to choose from;
         // then the core's filter.
         let want = Want {
+            from: filter.from.clone(),
             branches: true,
             focus: true,
             prs: true,
@@ -382,6 +383,7 @@ impl Api for Local {
             model: given(&s.model),
             title: given(&s.title),
             background: s.background,
+            from: given(&s.from),
             args: vec![input.clone(), s.brief.clone()],
             ..CreateRequest::default()
         };

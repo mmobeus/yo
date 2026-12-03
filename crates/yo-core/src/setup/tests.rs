@@ -128,6 +128,8 @@ fn said(t: &T, p: &SetupPlan) -> Vec<String> {
                     Wrote::Unmerged { .. } => "unmerged",
                     Wrote::Hook { .. } => "hook",
                     Wrote::Unhook { .. } => "unhook",
+                    Wrote::Mcp { .. } => "mcp",
+                    Wrote::Unmcp { .. } => "unmcp",
                 }
             ),
             Step::Runner(SetupStep::Iterm(iterm::SetupStep::Workgroup { change, .. })) => {
@@ -866,4 +868,104 @@ fn a_misshapen_codex_hooks_file_is_warned_about_and_left_alone() {
         said(&t, &p)
     );
     assert!(p.approve.is_empty());
+}
+
+const CLAUDE_JSON: &str = ".claude.json";
+const CODEX_TOML: &str = ".codex/config.toml";
+
+/// `yo mcp` goes into each installed harness's config only when asked,
+/// is kept current once there, and comes out on uninstall, the rest of
+/// each file kept.
+#[test]
+fn yo_mcp_only_when_asked_and_only_for_installed_harnesses() {
+    let t = T::new();
+    t.sys.answer_ok("claude", &["--version"], "2.1.335");
+    t.sys
+        .answer("codex", &["--version"], crate::fake::failed(127));
+    let claude = r#"{"numStartups":3,"mcpServers":{"mine":{"command":"x"}}}"#;
+    t.write(CLAUDE_JSON, claude);
+    let offered: Vec<String> = mcp_offers(&t.sys).into_iter().map(|o| o.harness).collect();
+    assert_eq!(offered, ["claude"]);
+    let p = t.run(&copy());
+    let s = said(&t, &p);
+    assert!(
+        !s.iter().any(|s| s.contains(CLAUDE_JSON)),
+        "not asked: {s:?}"
+    );
+
+    let asked = SetupOpts {
+        mcp: true,
+        ..copy()
+    };
+    let p = t.run(&asked);
+    let s = said(&t, &p);
+    assert!(
+        s.contains(&format!("backup {CLAUDE_JSON} copy=true")),
+        "{s:?}"
+    );
+    assert!(s.contains(&format!("write {CLAUDE_JSON} mcp")), "{s:?}");
+    // Codex isn't installed: its config isn't made.
+    assert!(!t.p(CODEX_TOML).exists(), "{s:?}");
+    let exe = t.sys.exe().display().to_string();
+    let v = OValue::parse(&t.read(CLAUDE_JSON)).unwrap();
+    assert_eq!(
+        v.get("mcpServers").unwrap().to_compact(),
+        format!(
+            r#"{{"mine":{{"command":"x"}},"yo":{{"type":"stdio","command":{},"args":["mcp"],"env":{{}}}}}}"#,
+            serde_json::to_string(&exe).unwrap()
+        )
+    );
+    assert!(mcp_offers(&t.sys).is_empty(), "in place: nothing to offer");
+
+    // Codex installed since, with its server there from an older yo: kept
+    // current without asking, as Claude's is.
+    t.sys
+        .answer_ok("codex", &["--version"], "codex-cli 0.172.0");
+    let toml = "model = \"x\"\n\n[mcp_servers.yo]\ncommand = \"/old/yo\"\nargs = [\"mcp\"]\n";
+    t.write(CODEX_TOML, toml);
+    let p = t.run(&copy());
+    let s = said(&t, &p);
+    assert!(s.contains(&format!("keep {CLAUDE_JSON} Served")), "{s:?}");
+    assert!(s.contains(&format!("write {CODEX_TOML} mcp")), "{s:?}");
+    assert_eq!(
+        t.read(CODEX_TOML),
+        format!(
+            "model = \"x\"\n\n[mcp_servers.yo]\ncommand = {}\nargs = [\"mcp\"]\n",
+            serde_json::to_string(&exe).unwrap()
+        )
+    );
+
+    let p = t.run(&SetupOpts {
+        uninstall: true,
+        ..copy()
+    });
+    let s = said(&t, &p);
+    assert!(s.contains(&format!("write {CLAUDE_JSON} unmcp")), "{s:?}");
+    assert!(s.contains(&format!("write {CODEX_TOML} unmcp")), "{s:?}");
+    assert_eq!(
+        OValue::parse(&t.read(CLAUDE_JSON)).unwrap(),
+        OValue::parse(claude).unwrap()
+    );
+    assert_eq!(t.read(CODEX_TOML), "model = \"x\"\n");
+}
+
+#[test]
+fn someone_elses_server_named_yo_is_warned_about_and_left_alone() {
+    let t = T::new();
+    t.sys.answer_ok("claude", &["--version"], "2.1.335");
+    let claude = r#"{"mcpServers":{"yo":{"command":"theirs","args":["serve"]}}}"#;
+    t.write(CLAUDE_JSON, claude);
+    assert!(mcp_offers(&t.sys).is_empty());
+    let p = t.run(&SetupOpts {
+        mcp: true,
+        ..copy()
+    });
+    assert!(p.notes.iter().any(|n| matches!(n,
+        Note::Warn(s) if s.contains("has an MCP server named yo that isn't yo's"))));
+    let p = t.run(&SetupOpts {
+        uninstall: true,
+        ..copy()
+    });
+    assert!(!said(&t, &p).iter().any(|s| s.contains(CLAUDE_JSON)));
+    assert_eq!(t.read(CLAUDE_JSON), claude);
 }
