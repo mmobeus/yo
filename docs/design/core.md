@@ -1127,9 +1127,9 @@ runner](#linux-beyond-the-runner) for how):
   Claude background session runs from Claude's versioned binary
   (`~/.local/share/claude/versions/2.1.335`), so it showed as `2.1.335`
   and was never live; macOS gives the whole path, which says `claude`.
-- Releases are `aarch64-apple-darwin` and `x86_64-apple-darwin` only:
-  `cargo xtask dist` refuses to run off macOS, the release job runs on
-  `macos-latest`, and the tap carries darwin checksums only.
+- Releases were `aarch64-apple-darwin` and `x86_64-apple-darwin` only:
+  `cargo xtask dist` refused to run off macOS, the release job ran on
+  `macos-latest`, and the tap carried darwin checksums only.
 
 **Cosmetic:** comments that say iTerm, and "iTerm2 tab" in the skills yo
 installs. They get runner-neutral words when a second runner lands. Done

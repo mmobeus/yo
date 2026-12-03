@@ -190,9 +190,9 @@ const TARGETS: &[Target] = &[
     },
 ];
 
-/// The targets this machine builds.
-fn host_targets() -> Vec<&'static Target> {
-    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+/// The targets a machine of `os` and `arch` (as `std::env::consts` says
+/// them) builds.
+fn host_targets(os: &str, arch: &str) -> Vec<&'static Target> {
     TARGETS
         .iter()
         .filter(|t| t.os == os && (os == "macos" || t.arch == arch))
@@ -221,8 +221,7 @@ impl Built {
     }
 }
 
-/// The version `dist` builds: the release tag's (`YO_RELEASE_TAG`, as the
-/// release workflow's build jobs set it), else `YO_VERSION`, else none.
+/// The version `dist` builds, from `YO_RELEASE_TAG` and `YO_VERSION`.
 fn dist_version() -> Result<Option<String>, String> {
     let var = |k: &str| {
         std::env::var(k)
@@ -230,10 +229,17 @@ fn dist_version() -> Result<Option<String>, String> {
             .or_else(|| dotenv(k))
             .filter(|v| !v.is_empty())
     };
-    if let Some(tag) = var("YO_RELEASE_TAG") {
-        return Ok(Some(tag_version(&tag)?.0.to_string()));
+    pick_version(var("YO_RELEASE_TAG"), var("YO_VERSION"))
+}
+
+/// The release tag's version (as the release workflow's build jobs set
+/// `YO_RELEASE_TAG`), else `version`, else none. A tag that isn't a
+/// release tag is an error, not a fallback.
+fn pick_version(tag: Option<String>, version: Option<String>) -> Result<Option<String>, String> {
+    match tag {
+        Some(tag) => Ok(Some(tag_version(&tag)?.0.to_string())),
+        None => Ok(version),
     }
-    Ok(var("YO_VERSION"))
 }
 
 /// Builds `yo` for each of this machine's targets and packs it, with the
@@ -242,7 +248,7 @@ fn dist_version() -> Result<Option<String>, String> {
 /// time); without one, it says Cargo.toml's placeholder.
 #[allow(clippy::print_stderr)]
 fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
-    let targets = host_targets();
+    let targets = host_targets(std::env::consts::OS, std::env::consts::ARCH);
     if targets.is_empty() {
         return Err(format!(
             "no release target builds on {} {}",
@@ -707,8 +713,36 @@ fn load_dotenv(path: &Path) -> Result<Vec<(String, String)>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Built, parse_version, sums, tag_version};
+    use super::{Built, host_targets, parse_version, pick_version, sums, tag_version};
     use std::path::PathBuf;
+
+    #[test]
+    fn each_machine_builds_its_targets() {
+        let triples = |os, arch| {
+            host_targets(os, arch)
+                .iter()
+                .map(|t| t.triple)
+                .collect::<Vec<_>>()
+        };
+        let mac = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+        assert_eq!(triples("macos", "aarch64"), mac);
+        assert_eq!(triples("macos", "x86_64"), mac);
+        assert_eq!(triples("linux", "aarch64"), ["aarch64-unknown-linux-musl"]);
+        assert_eq!(triples("linux", "x86_64"), ["x86_64-unknown-linux-musl"]);
+        assert!(triples("windows", "x86_64").is_empty());
+    }
+
+    #[test]
+    fn the_tag_gives_dist_its_version_before_yo_version() {
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(
+            pick_version(s("v0.3.0-rc.1"), s("9.9.9")),
+            Ok(s("0.3.0-rc.1"))
+        );
+        assert_eq!(pick_version(None, s("9.9.9")), Ok(s("9.9.9")));
+        assert_eq!(pick_version(None, None), Ok(None));
+        assert!(pick_version(s("0.3.0"), s("9.9.9")).is_err());
+    }
 
     #[test]
     fn checksums_file() {
