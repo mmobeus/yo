@@ -265,17 +265,18 @@ read the config, it keeps no text.
 #### Notifications
 
 When a Claude session yo launched stops to ask you something (a permission
-prompt, a question, a sign-in), yo raises a macOS notification: `yo: NAME
+prompt, a question, a sign-in), yo raises a notification: `yo: NAME
 needs you`, with what it's waiting for and the session's title, never prompt
 text. It comes from the same `Notification` hook, so it comes when Claude
 Code's own does, about 6 seconds after the prompt appears, and not while you
 type. It's on unless `defaults.notify` is `false` (or `YO_NOTIFY=false` in the
 session's environment); if the hook can't read the config, there's none.
 
-It's shown through `osascript`, so macOS lists it under Script Editor:
-allow Script Editor's notifications in System Settings if none appear.
-Clicking one opens Script Editor rather than the session; `yo NAME` brings
-the session forward. Claude Code can notify you itself too
+On macOS it's shown through `osascript`, so macOS lists it under Script
+Editor: allow Script Editor's notifications in System Settings if none
+appear. Clicking one opens Script Editor rather than the session; `yo NAME`
+brings the session forward. Elsewhere it's shown through `notify-send`
+(libnotify), where that's installed; without it, there's none. Claude Code can notify you itself too
 (`preferredNotifChannel`), so you may get two.
 
 ### `yo setup`
@@ -325,7 +326,7 @@ yo has different copies, every other command says to run `yo setup` again.
 | `--uninstall` | take out what setup installed: its copies (unless edited since) and links into a yo checkout, and yo's iTerm2 workgroup (unless `--no-iterm`). The config and yo itself stay |
 | `--link=CHECKOUT` | link the files into a yo checkout instead of copying them, so edits there are live (for working on yo) |
 | `--merge-settings` | also merge yo's Claude settings into `~/.claude/settings.json`, for every claude session: yo's keys win, objects merge key by key, the rest of the file stays (backed up first). With `--uninstall`, its top-level keys are taken back out |
-| `--no-iterm` | leave iTerm2's workgroups alone. Otherwise iTerm2 sees yo's workgroup (or, uninstalling, its going) after it restarts (the old workgroups are saved to `~/.config/yo/iterm-workgroups.bak-<time>.json`) |
+| `--no-iterm` | leave iTerm2's workgroups alone (off macOS, they're always left alone). Otherwise iTerm2 sees yo's workgroup (or, uninstalling, its going) after it restarts (the old workgroups are saved to `~/.config/yo/iterm-workgroups.bak-<time>.json`) |
 | `--force` | replace links that point somewhere unexpected |
 | `--hooks` | add yo's hooks to `~/.codex/hooks.json` without asking |
 
@@ -730,7 +731,7 @@ What each harness gets:
 | settings layer, shared memory | yes | no |
 | process | the session's own `claude` | the session's own `codex`: yo passes `--no-daemon`, unless `harnesses.codex` has it or `--remote`. See "Codex's shared daemon" below |
 | trust | a worktree of a trusted repo is pre-trusted | Codex asks once per repo (its main clone), and its worktrees inherit that. For a worktree of a trusted repo it hasn't trusted, yo asks at a terminal and on a yes adds the clone to `~/.codex/config.toml`; otherwise it warns that Codex will ask in the tab |
-| running or not | `~/.claude/sessions` | the thread lock a running `codex` holds (`~/.codex/thread-writer-locks`), found with `lsof` |
+| running or not | `~/.claude/sessions` | the thread lock a running `codex` holds (`~/.codex/thread-writer-locks`), found through `/proc` on Linux, `lsof` on macOS |
 | quit deliberately | `/exit` marks it ended | with yo's hooks (`yo setup` adds them, when asked, and Codex approves them), `/quit` and ctrl-d mark it ended. Without them, a quit session stays ready, so `resume-all` brings it back |
 | working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook |
 | usage | cost and context, from yo's status line | context, from its rollout; no cost |

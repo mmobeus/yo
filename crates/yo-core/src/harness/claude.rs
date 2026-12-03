@@ -136,11 +136,7 @@ impl Harness for Claude {
                 continue;
             };
             let Some(s) = session(&d) else { continue };
-            if sys
-                .procs()
-                .comm(s.pid)
-                .is_some_and(|c| c.contains("claude"))
-            {
+            if super::runs(sys, s.pid, NAME) {
                 out.push(s);
             }
         }
@@ -930,14 +926,27 @@ mod tests {
             17,
             r#"{"pid":"17","sessionId":"s17","cwd":"/w/g"}"#,
         );
+        // background, run from its versioned binary: on Linux it's named
+        // after that file, and only its command line says claude
+        write(
+            t.path(),
+            21,
+            r#"{"pid":21,"sessionId":"s21","cwd":"/w/k","kind":"bg","jobId":"s21"}"#,
+        );
+        // a pid reused by a program only given a file named claude
+        write(t.path(), 22, r#"{"pid":22,"sessionId":"s22","cwd":"/w/l"}"#);
         fs::write(t.path().join(".claude/sessions/16.json"), "not json").unwrap();
         for pid in [10, 11, 12, 15, 17, 18, 19, 20] {
             sys.add_process(pid, "claude", None);
         }
         sys.add_process(14, "vim", None);
+        sys.add_process(21, "2.1.335", None);
+        sys.set_command(21, "claude bg-spare --bg-spare /tmp/x.claim.sock");
+        sys.add_process(22, "vim", None);
+        sys.set_command(22, "vim /w/claude");
         let live = Claude.live(&sys);
         let ids: Vec<&str> = live.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["s10", "s15", "s17", "8c7538c7-3f60"]);
+        assert_eq!(ids, ["s10", "s15", "s17", "8c7538c7-3f60", "s21"]);
         assert_eq!(live[0].background, None);
         assert_eq!(live[3].background.as_deref(), Some("8c7538c7"));
         assert_eq!(

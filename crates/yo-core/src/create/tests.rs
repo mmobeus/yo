@@ -185,7 +185,7 @@ fn a_new_branch_from_the_base() {
     // The record that gets the tab it opens in, naming the runner that
     // opens it.
     assert_eq!(l.record, Some(record(&p).key.clone()));
-    assert_eq!(l.runner, outside_tmux());
+    assert_eq!(l.runner, RunnerKind::Iterm);
     assert_eq!(r.runner, Some(l.runner));
     assert_eq!(l.argv.command, "claude --permission-mode auto");
     // After the settings layer (`--settings FILE`).
@@ -193,19 +193,11 @@ fn a_new_branch_from_the_base() {
     assert!(l.argv.args[6].starts_with("do it (FYI, your codename"));
 }
 
-/// The runner a session launches on with nothing set, outside tmux.
-fn outside_tmux() -> RunnerKind {
-    if cfg!(target_os = "macos") {
-        RunnerKind::Iterm
-    } else {
-        RunnerKind::Tmux
-    }
-}
-
 #[test]
 fn the_runner_is_the_flag_the_setting_or_tmux_around_yo() {
-    let runner = |extra: &str, inside: bool, flag: Option<RunnerKind>| {
+    let on = |os: &'static str, extra: &str, inside: bool, flag: Option<RunnerKind>| {
         let t = T::new(extra);
+        t.sys.set_os(os);
         if inside {
             t.sys.set_env("TMUX", "/tmp/tmux-501/default,1,0");
             t.sys.set_env("TMUX_PANE", "%1");
@@ -220,7 +212,10 @@ fn the_runner_is_the_flag_the_setting_or_tmux_around_yo() {
         assert_eq!(record(&p).record.runner, Some(launch(&p).runner));
         launch(&p).runner
     };
-    assert_eq!(runner("", false, None), outside_tmux());
+    let runner = |extra: &str, inside: bool, flag| on("macos", extra, inside, flag);
+    assert_eq!(runner("", false, None), RunnerKind::Iterm);
+    // Off macOS, tmux.
+    assert_eq!(on("linux", "", false, None), RunnerKind::Tmux);
     assert_eq!(runner("", true, None), RunnerKind::Tmux);
     let iterm = r#", "defaults": {"runner": "iterm"}"#;
     assert_eq!(runner(iterm, true, None), RunnerKind::Iterm);
@@ -1195,7 +1190,7 @@ fn in_the_background() {
     assert_eq!(e.record.session_id, None);
     assert_eq!(e.record.background, None);
     // Where it's taken over.
-    assert_eq!(e.record.runner, Some(outside_tmux()));
+    assert_eq!(e.record.runner, Some(RunnerKind::Iterm));
 }
 
 #[test]

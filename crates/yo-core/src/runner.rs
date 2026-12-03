@@ -826,6 +826,7 @@ impl SetupStep {
 
 /// What `yo setup` does for each runner (with `uninstall`: takes out what
 /// it put in), saving what it replaces in `backups`, named for `stamp`.
+/// iTerm2's steps only on macOS, where it runs.
 pub fn setup(
     sys: &dyn Sys,
     uninstall: bool,
@@ -836,6 +837,7 @@ pub fn setup(
     let mut steps = Vec::new();
     for kind in RunnerKind::ALL {
         match kind {
+            RunnerKind::Iterm if sys.os() != "macos" => {}
             RunnerKind::Iterm => steps.extend(
                 iterm::setup(sys, uninstall, backups, stamp, notes)
                     .into_iter()
@@ -884,9 +886,11 @@ pub(crate) fn when_free(sys: &dyn Sys, pid: u32, idle: &dyn Fn() -> bool) -> boo
     }
 }
 
-/// How many lines the terminal yo is on shows, if it can be asked.
+/// How many lines the terminal yo is on shows, if it can be asked. `stty`
+/// reads its input's terminal, which BSD's and GNU's `stty` agree on
+/// (they name a terminal with `-f` and `-F`, respectively).
 pub fn terminal_rows(sys: &dyn Sys) -> Option<usize> {
-    let spec = CommandSpec::new("stty").args(["-f", "/dev/tty", "size"]);
+    let spec = CommandSpec::new("sh").args(["-c", "stty size </dev/tty"]);
     let out = sys.cmd().run(&spec).ok().filter(|o| o.success())?;
     out.text()
         .split_whitespace()

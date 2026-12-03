@@ -12,8 +12,9 @@
 //!   message, so yo always gives one.
 //! - **Live sessions:** a running TUI holds a lock on
 //!   `~/.codex/thread-writer-locks/<id>.lock`, removed when it exits (and
-//!   left, unlocked, by a crash). `lsof` names the process holding it, and
-//!   that process's directory. Codex has no status command or pid files.
+//!   left, unlocked, by a crash). The process table names the process
+//!   holding it, and that process's directory (`/proc` on Linux, `lsof` on
+//!   macOS). Codex has no status command or pid files.
 //! - **What a session is doing:** the end of its rollout ([`rollout`]): a
 //!   turn started (`working`) or done (`idle`), when it last wrote, and its
 //!   context from `token_count` (Codex reports no cost). Undocumented, so
@@ -78,7 +79,7 @@ use crate::ojson::OValue;
 use crate::paths::Paths;
 use crate::plan::{Action, Note};
 use crate::registry::Mode;
-use crate::sys::{CommandSpec, Sys};
+use crate::sys::Sys;
 use crate::{Ctx, Error, Result};
 
 mod background;
@@ -190,19 +191,15 @@ impl Harness for Codex {
             return Vec::new();
         }
         locks.sort();
-        let held = lsof(
-            sys,
-            CommandSpec::new("lsof")
-                .args(["-F", "pn", "--"])
-                .args(locks.iter().map(|(_, p)| p.to_string_lossy().into_owned())),
-        );
+        let paths: Vec<PathBuf> = locks.iter().map(|(_, p)| p.clone()).collect();
+        let held = sys.procs().holders(&paths);
         let ours = server::server_pid(sys);
         let mut out: Vec<LiveSession> = Vec::new();
         for (id, path) in &locks {
-            let Some((pid, _)) = held.iter().find(|(_, n)| Path::new(n) == path) else {
+            let Some((pid, _)) = held.iter().find(|(_, n)| n == path) else {
                 continue;
             };
-            if !sys.procs().comm(*pid).is_some_and(|c| c.contains("codex")) {
+            if !super::runs(sys, *pid, "codex") {
                 continue;
             }
             out.push(LiveSession {
@@ -224,21 +221,12 @@ impl Harness for Codex {
         if out.is_empty() {
             return out;
         }
-        let mut pids: Vec<u32> = out.iter().map(|l| l.pid).collect();
-        pids.sort_unstable();
-        pids.dedup();
-        let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-        let cwds = lsof(
-            sys,
-            CommandSpec::new("lsof").args(["-a", "-d", "cwd", "-F", "pn", "-p", &pids.join(",")]),
-        );
         for l in &mut out {
             let rollout = rollout_path(sys, &l.id);
-            // A daemon's directory is wherever it was started.
-            l.cwd = cwds
-                .iter()
-                .find(|(p, _)| *p == l.pid && l.shared.is_none() && l.background.is_none())
-                .map(|(_, c)| PathBuf::from(c))
+            // A server's directory is wherever it was started.
+            l.cwd = (l.shared.is_none() && l.background.is_none())
+                .then(|| sys.procs().cwd(l.pid))
+                .flatten()
                 .or_else(|| {
                     let r = rollout.as_deref()?;
                     read_meta(r).filter(|m| m.id == l.id).map(|m| m.cwd)
@@ -685,25 +673,6 @@ fn codex_home(sys: &dyn Sys) -> PathBuf {
     sys.env_nonempty("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| sys.home().join(".codex"))
-}
-
-/// `lsof -F pn` output as (pid, name) pairs: a `p` line starts a process,
-/// and each `n` line after it is one of its files.
-fn lsof(sys: &dyn Sys, spec: CommandSpec) -> Vec<(u32, String)> {
-    let Ok(out) = sys.cmd().run(&spec) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut pid = None;
-    let mut found = Vec::new();
-    for line in text.lines() {
-        if let Some(p) = line.strip_prefix('p') {
-            pid = p.parse().ok();
-        } else if let (Some(n), Some(p)) = (line.strip_prefix('n'), pid) {
-            found.push((p, n.to_string()));
-        }
-    }
-    found
 }
 
 /// A rollout's first line.

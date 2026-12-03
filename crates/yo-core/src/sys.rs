@@ -40,6 +40,11 @@ pub trait Sys: Send + Sync {
     fn exe(&self) -> PathBuf;
     /// The pid of the yo that's running.
     fn pid(&self) -> u32;
+    /// The system yo runs on, as Rust names it (`macos`, `linux`): what
+    /// it's built for, and only a fake says otherwise.
+    fn os(&self) -> &'static str {
+        std::env::consts::OS
+    }
     /// Waits (iTerm loading a profile yo just wrote).
     fn sleep(&self, d: Duration);
     /// Whether yo's stdin and stdout are a terminal, so a question can be
@@ -178,6 +183,12 @@ pub trait ProcessTable: Send + Sync {
     fn command(&self, pid: u32) -> Option<String>;
     /// Its parent's pid, while it's running.
     fn ppid(&self, pid: u32) -> Option<u32>;
+    /// Its working directory, while it's running and it's ours to see.
+    fn cwd(&self, pid: u32) -> Option<PathBuf>;
+    /// Of `files`, each one a running process of ours holds open, with
+    /// that process's pid: from `/proc` where there is one (Linux), else
+    /// `lsof` (macOS).
+    fn holders(&self, files: &[PathBuf]) -> Vec<(u32, PathBuf)>;
     /// The process leading terminal `tty`'s (`/dev/ttys003`) foreground
     /// group: the one being typed to.
     fn foreground(&self, tty: &str) -> Option<u32>;
@@ -412,6 +423,51 @@ impl ProcessTable for RealSys {
         ps_field(pid, "ppid=").and_then(|p| p.parse().ok())
     }
 
+    fn cwd(&self, pid: u32) -> Option<PathBuf> {
+        if proc_fs() {
+            return std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+        }
+        let p = pid.to_string();
+        let out = lsof(&["-a", "-d", "cwd", "-F", "pn", "-p", &p]);
+        out.into_iter()
+            .find(|(q, _)| *q == pid)
+            .map(|(_, d)| PathBuf::from(d))
+    }
+
+    fn holders(&self, files: &[PathBuf]) -> Vec<(u32, PathBuf)> {
+        if files.is_empty() {
+            return Vec::new();
+        }
+        // Each file as the system names it (`/proc`'s links, and `lsof`,
+        // give the resolved path), beside the path it was asked by.
+        let real: Vec<(PathBuf, &PathBuf)> = files
+            .iter()
+            .map(|f| (std::fs::canonicalize(f).unwrap_or_else(|_| f.clone()), f))
+            .collect();
+        let asked = |name: &Path| {
+            real.iter()
+                .find(|(r, _)| r == name)
+                .map(|(_, f)| (*f).clone())
+        };
+        let mut out: Vec<(u32, PathBuf)> = if proc_fs() {
+            proc_open_files()
+                .into_iter()
+                .filter_map(|(pid, name)| Some((pid, asked(&name)?)))
+                .collect()
+        } else {
+            let mut args = vec!["-F".to_string(), "pn".to_string(), "--".to_string()];
+            args.extend(real.iter().map(|(r, _)| r.to_string_lossy().into_owned()));
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            lsof(&args)
+                .into_iter()
+                .filter_map(|(pid, name)| Some((pid, asked(Path::new(&name))?)))
+                .collect()
+        };
+        out.sort();
+        out.dedup();
+        out
+    }
+
     fn foreground(&self, tty: &str) -> Option<u32> {
         let name = tty.strip_prefix("/dev/").unwrap_or(tty);
         let out = Command::new("ps")
@@ -545,6 +601,63 @@ fn ps_field(pid: u32, field: &str) -> Option<String> {
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// Whether processes are read from `/proc` (Linux) rather than `lsof`.
+fn proc_fs() -> bool {
+    Path::new("/proc/self/fd").is_dir()
+}
+
+/// Every file each process of ours has open, from `/proc/PID/fd`: another
+/// user's processes can't be read, and are left out.
+fn proc_open_files() -> Vec<(u32, PathBuf)> {
+    let Ok(procs) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in procs.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Ok(fds) = std::fs::read_dir(e.path().join("fd")) else {
+            continue;
+        };
+        out.extend(
+            fds.flatten()
+                .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+                .map(|f| (pid, f)),
+        );
+    }
+    out
+}
+
+/// `lsof ARGS`, its `-F pn` output as (pid, name) pairs. Nothing when it
+/// isn't installed.
+fn lsof(args: &[&str]) -> Vec<(u32, String)> {
+    let Ok(out) = Command::new("lsof")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    parse_lsof(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `lsof -F pn` output as (pid, name) pairs: a `p` line starts a process,
+/// and each `n` line after it is one of its files.
+fn parse_lsof(text: &str) -> Vec<(u32, String)> {
+    let mut pid = None;
+    let mut found = Vec::new();
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            pid = p.parse().ok();
+        } else if let (Some(n), Some(p)) = (line.strip_prefix('n'), pid) {
+            found.push((p, n.to_string()));
+        }
+    }
+    found
+}
+
 /// Of `ps -o pid=,tpgid=` for one terminal, the process leading its
 /// foreground group: the one whose pid is that group's.
 fn foreground_leader(ps: &str) -> Option<u32> {
@@ -600,6 +713,39 @@ mod tests {
         // The leader has gone (a pipeline's first command), or nothing.
         assert_eq!(foreground_leader("  101   102\n  103   102\n"), None);
         assert_eq!(foreground_leader(""), None);
+    }
+
+    #[test]
+    fn lsof_output_is_each_process_and_its_files() {
+        let out = "p10\nf46\nn/a/x.lock\nn/a/y.lock\np20\nfcwd\nn/w\n";
+        assert_eq!(
+            parse_lsof(out),
+            [
+                (10, "/a/x.lock".to_string()),
+                (10, "/a/y.lock".to_string()),
+                (20, "/w".to_string())
+            ]
+        );
+        assert!(parse_lsof("n/orphan\n").is_empty());
+    }
+
+    #[test]
+    fn a_file_held_open_is_found_with_its_holder_and_its_directory() {
+        let t = crate::fake::TempDir::new().unwrap();
+        let held = t.path().join("held.lock");
+        let other = t.path().join("other.lock");
+        let _open = File::create(&held).unwrap();
+        File::create(&other).unwrap();
+        let me = std::process::id();
+        let got = RealSys.procs().holders(&[held.clone(), other]);
+        assert_eq!(got, [(me, held)]);
+        assert_eq!(
+            RealSys
+                .procs()
+                .cwd(me)
+                .map(|d| std::fs::canonicalize(d).unwrap()),
+            Some(std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap())
+        );
     }
 
     #[test]

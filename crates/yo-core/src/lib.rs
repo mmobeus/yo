@@ -215,7 +215,7 @@ impl Ctx {
                 .is_some_and(|p| p.runner == runner::RunnerKind::Tmux)
             {
                 runner::RunnerKind::Tmux
-            } else if cfg!(target_os = "macos") {
+            } else if self.sys.os() == "macos" {
                 runner::RunnerKind::Iterm
             } else {
                 runner::RunnerKind::Tmux

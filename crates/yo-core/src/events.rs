@@ -410,9 +410,14 @@ const NOTIFY: &str = "on run argv\n\
     display notification (item 2 of argv) with title (item 1 of argv)\n\
     end run\n";
 
-/// A macOS notification that a session needs a person, for `why`: its yo
-/// name and title from its ledger record `rec`, where it has one, and no
-/// prompt text. Best effort: without `osascript` (not on a Mac), nothing.
+/// How long `notify-send` may take: with no notification service to
+/// answer it, it can wait, and the hook mustn't.
+const NOTIFY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A notification that a session needs a person, for `why`: its yo name
+/// and title from its ledger record `rec`, where it has one, and no prompt
+/// text. On macOS through `osascript`; elsewhere through `notify-send`
+/// (libnotify). Best effort: where it isn't installed, nothing.
 fn notify(sys: &dyn Sys, rec: Option<&crate::ledger::Record>, why: &str) {
     let field = |f: fn(&crate::ledger::Record) -> &Option<String>| {
         rec.and_then(|r| f(r).as_deref())
@@ -427,9 +432,15 @@ fn notify(sys: &dyn Sys, rec: Option<&crate::ledger::Record>, why: &str) {
     if let Some(t) = field(|r| &r.title) {
         body = format!("{body} · {t}");
     }
-    let spec = crate::sys::CommandSpec {
-        stdin: Some(NOTIFY.as_bytes().to_vec()),
-        ..crate::sys::CommandSpec::new("osascript").args(["-".to_string(), title, body])
+    let spec = if sys.os() == "macos" {
+        crate::sys::CommandSpec {
+            stdin: Some(NOTIFY.as_bytes().to_vec()),
+            ..crate::sys::CommandSpec::new("osascript").args(["-".to_string(), title, body])
+        }
+    } else {
+        crate::sys::CommandSpec::new("notify-send")
+            .args(["--app-name=yo".to_string(), "--".to_string(), title, body])
+            .timeout(NOTIFY_WAIT)
     };
     let _ = sys.cmd().run(&spec);
 }

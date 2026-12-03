@@ -556,7 +556,7 @@ fn watch_fits_the_terminal_and_needs_one() {
     assert!(err.contains("-o json"), "{err}");
 
     // Five lines (a header and four sessions) on a four-row terminal.
-    sys.answer_ok("stty", &["-f", "/dev/tty", "size"], "4 80\n");
+    sys.answer_ok("sh", &["-c", "stty size </dev/tty"], "4 80\n");
     let (_, seen, _) = watch(&sys, &home, &["sessions", "--watch", "--columns=name"], 1);
     assert_eq!(
         seen,
@@ -600,7 +600,7 @@ fn messages_watch_shows_the_newest_that_fit() {
     }
     // A header and the two newest on a four-row terminal (the last row is
     // the cursor's), with no legend.
-    sys.answer_ok("stty", &["-f", "/dev/tty", "size"], "4 80\n");
+    sys.answer_ok("sh", &["-c", "stty size </dev/tty"], "4 80\n");
     let (code, seen, err) = watch(&sys, t.path(), &["messages", "--watch"], 1);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
@@ -763,12 +763,9 @@ fn runner_flag_is_checked_recorded_and_always_creates() {
     let err = Cli::from_args(["yo", "--runner=kitty", "feat"]).unwrap_err();
     assert!(err.to_string().contains("one of tmux, iterm"), "{err}");
 
-    // The runner that isn't this OS's default, so a dropped flag shows.
-    let other = if cfg!(target_os = "macos") {
-        "tmux"
-    } else {
-        "iterm"
-    };
+    // The runner that isn't the default (the fake is macOS), so a dropped
+    // flag shows.
+    let other = "tmux";
     let (t, sys, api) = with_clone();
     sys.set_env("YO_DRY_LAUNCH", "1");
     let out = yo(&sys, &api, &[&format!("--runner={other}"), "--here", "-"]);

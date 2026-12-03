@@ -38,6 +38,7 @@ pub struct FakeSys {
     interactive: Mutex<bool>,
     answers: Mutex<VecDeque<String>>,
     server: Arc<FakeServer>,
+    os: Mutex<&'static str>,
 }
 
 impl FakeSys {
@@ -57,7 +58,14 @@ impl FakeSys {
             slept: Mutex::new(Vec::new()),
             on_sleep: Mutex::new(Vec::new()),
             server: Arc::new(FakeServer::default()),
+            os: Mutex::new("macos"),
         }
+    }
+
+    /// The system yo runs on ([`Sys::os`]): macOS until it's set, wherever
+    /// the tests run.
+    pub fn set_os(&self, os: &'static str) {
+        *lock(&self.os) = os;
     }
 
     /// A fake app-server (JSON-RPC, as Codex's) listening on `path`: each
@@ -166,15 +174,38 @@ impl FakeSys {
         }
     }
 
-    /// A running process whose parent is `ppid`.
+    /// Running process `pid`'s working directory; `None`: one that can't
+    /// be read.
+    pub fn set_cwd(&self, pid: u32, dir: Option<&Path>) {
+        if let Some(p) = lock(&self.procs.table).get_mut(&pid) {
+            p.cwd = dir.map(Path::to_path_buf);
+        }
+    }
+
+    /// Running process `pid` holds `file` open.
+    pub fn hold_open(&self, pid: u32, file: &Path) {
+        if let Some(p) = lock(&self.procs.table).get_mut(&pid) {
+            p.open.push(file.to_path_buf());
+        }
+    }
+
+    /// A running process whose parent is `ppid`. Given again, it keeps
+    /// the files it holds and its directory.
     pub fn add_child(&self, pid: u32, comm: &str, tty: Option<&str>, ppid: u32) {
-        lock(&self.procs.table).insert(
+        let mut table = lock(&self.procs.table);
+        let (cwd, open) = table
+            .remove(&pid)
+            .map(|p| (p.cwd, p.open))
+            .unwrap_or_default();
+        table.insert(
             pid,
             Proc {
                 comm: comm.to_string(),
                 tty: tty.map(str::to_string),
                 ppid,
                 command: None,
+                cwd,
+                open,
             },
         );
     }
@@ -234,6 +265,10 @@ pub fn failed(code: i32) -> Output {
 impl Sys for FakeSys {
     fn now(&self) -> SystemTime {
         *lock(&self.now)
+    }
+
+    fn os(&self) -> &'static str {
+        *lock(&self.os)
     }
 
     fn new_session_id(&self) -> String {
@@ -394,6 +429,9 @@ struct Proc {
     ppid: u32,
     /// Its command line, when it's more than `comm`.
     command: Option<String>,
+    cwd: Option<PathBuf>,
+    /// The files it holds open.
+    open: Vec<PathBuf>,
 }
 
 #[derive(Default)]
@@ -421,6 +459,21 @@ impl ProcessTable for FakeProcs {
 
     fn ppid(&self, pid: u32) -> Option<u32> {
         lock(&self.table).get(&pid).map(|p| p.ppid)
+    }
+
+    fn cwd(&self, pid: u32) -> Option<PathBuf> {
+        lock(&self.table).get(&pid).and_then(|p| p.cwd.clone())
+    }
+
+    fn holders(&self, files: &[PathBuf]) -> Vec<(u32, PathBuf)> {
+        let table = lock(&self.table);
+        let mut out: Vec<(u32, PathBuf)> = table
+            .iter()
+            .flat_map(|(pid, p)| p.open.iter().map(move |f| (*pid, f.clone())))
+            .filter(|(_, f)| files.contains(f))
+            .collect();
+        out.sort();
+        out
     }
 
     fn foreground(&self, tty: &str) -> Option<u32> {
@@ -545,46 +598,19 @@ impl FakeCodex<'_> {
         f
     }
 
-    /// Sessions `(id, pid, cwd)` running: their thread locks, their
-    /// processes, and what `lsof` says about them. Give every running
-    /// session in one call, after any [`FakeCodex::stale_lock`]: `lsof` is
-    /// asked about every lock at once.
+    /// Sessions `(id, pid, cwd)` running: their thread locks, held open
+    /// by their processes, in their directories.
     pub fn running(&self, live: &[(&str, u32, &Path)]) {
         let locks = self.sys.home().join(".codex/thread-writer-locks");
         std::fs::create_dir_all(&locks).unwrap();
         std::fs::write(locks.join(".coordination.lock"), "").unwrap();
-        let mut held = String::new();
-        let mut cwds = String::new();
-        let mut ids: Vec<&(&str, u32, &Path)> = live.iter().collect();
-        ids.sort();
-        for (id, pid, cwd) in &ids {
+        for (id, pid, cwd) in live {
             let f = locks.join(format!("{id}.lock"));
             std::fs::write(&f, "").unwrap();
             self.sys.add_process(*pid, "codex", Some("ttys020"));
-            held.push_str(&format!("p{pid}\nf46\nn{}\n", f.display()));
-            cwds.push_str(&format!("p{pid}\nfcwd\nn{}\n", cwd.display()));
+            self.sys.hold_open(*pid, &f);
+            self.sys.set_cwd(*pid, Some(cwd));
         }
-        // Every lock, stale ones too, in the harness's order: by id.
-        let mut files: Vec<String> = std::fs::read_dir(&locks)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".lock") && !n.starts_with('.'))
-            .collect();
-        files.sort();
-        let files: Vec<String> = files
-            .iter()
-            .map(|n| locks.join(n).to_string_lossy().into_owned())
-            .collect();
-        let mut args = vec!["-F", "pn", "--"];
-        args.extend(files.iter().map(String::as_str));
-        self.sys.answer_ok("lsof", &args, &held);
-        let mut pids: Vec<u32> = ids.iter().map(|(_, p, _)| *p).collect();
-        pids.sort();
-        let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-        let pids = pids.join(",");
-        self.sys
-            .answer_ok("lsof", &["-a", "-d", "cwd", "-F", "pn", "-p", &pids], &cwds);
     }
 
     /// A lock a crashed session left behind: no process holds it.

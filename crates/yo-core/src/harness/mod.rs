@@ -647,6 +647,23 @@ pub struct LiveFocus {
 /// Whether `id` looks like a session id yo can pass on: letters, digits,
 /// `-` and `_`, at most 128 of them. It ends up on command lines
 /// (`--resume <id>`), so anything else is no id at all.
+/// Whether running process `pid` is `program` (`claude`, `codex`): by its
+/// command name, or else by the program its command line starts with.
+/// Linux names a process after the file it runs, so Claude run from its
+/// versioned binary (as its background sessions are) shows as `2.1.335`,
+/// while its command line still starts `claude`. macOS gives the whole
+/// path, which names it either way.
+pub fn runs(sys: &dyn Sys, pid: u32, program: &str) -> bool {
+    let procs = sys.procs();
+    procs.comm(pid).is_some_and(|c| c.contains(program))
+        || procs.command(pid).is_some_and(|c| {
+            c.split_whitespace()
+                .next()
+                .and_then(|w| w.rsplit('/').next())
+                == Some(program)
+        })
+}
+
 pub fn valid_session_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
