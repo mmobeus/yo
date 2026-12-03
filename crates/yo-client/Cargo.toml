@@ -1,6 +1,6 @@
 [package]
 name = "yo-client"
-description = "The yo API over the daemon's Unix socket."
+description = "The yo API over a pipe to a yo _api it starts (phase 6), then over the daemon's Unix socket (phase 7)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

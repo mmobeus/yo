@@ -33,7 +33,10 @@ something less safe than it was is.
 - **New inputs.** A new flag, config key, hook payload field, ledger field,
   event, API request or ACP message is validated where it enters. The hook
   never fails or hangs on a malformed payload, because it runs at every
-  `claude` start and exit.
+  `claude` start and exit. The one planned exception (phase 6's approvals) is the
+  `PermissionRequest` hook waiting on the app: its wait is bounded, and it
+  talks only to a socket and peer that are the app's (see "Approvals" in
+  the design).
 - **The event log.** Newlines and control characters in any text can't
   break the JSON lines format.
 - **The daemon's boundary.** It listens on a Unix socket only, unless TCP is

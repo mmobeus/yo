@@ -1,6 +1,6 @@
 [package]
 name = "yo-app"
-description = "yo app: the Tauri shell. Talks to the daemon through yo-client; holds no yo logic."
+description = "yo app: the Tauri shell. Talks to yo through yo-client; holds no yo logic."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
