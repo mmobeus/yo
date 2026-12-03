@@ -125,9 +125,141 @@ fn it_lists_its_five_tools_and_none_answers_a_permission_prompt() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert_eq!(read_only, ["sessions", "messages"]);
-    for t in tools {
-        assert_eq!(t["inputSchema"]["type"], "object");
+    // What Codex asks about: every tool that changes anything reaches
+    // beyond yo or destroys, so it doesn't run unasked.
+    let asked: Vec<&str> = tools
+        .iter()
+        .filter(|t| {
+            t["annotations"]["openWorldHint"] == true || t["annotations"]["destructiveHint"] == true
+        })
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["start", "send", "down"]);
+}
+
+/// Each tool's schema, the model's side, says what its arguments' struct,
+/// the server's side, takes: every property is one it reads, and the
+/// required ones are those it can't do without.
+#[test]
+fn each_tools_schema_is_what_its_arguments_take() {
+    fn takes(name: &str, args: Value) -> Result<(), String> {
+        match name {
+            "sessions" => parse::<SessionsArgs>(args).map(drop),
+            "messages" => parse::<MessagesArgs>(args).map(drop),
+            "start" => parse::<StartArgs>(args).map(drop),
+            "send" => parse::<SendArgs>(args).map(drop),
+            "down" => parse::<DownArgs>(args).map(drop),
+            _ => panic!("no struct for {name}"),
+        }
     }
+    let tools = tools();
+    for t in tools.as_array().unwrap() {
+        let name = t["name"].as_str().unwrap();
+        let schema = &t["inputSchema"];
+        assert_eq!(schema["type"], "object", "{name}");
+        assert_eq!(schema["additionalProperties"], false, "{name}");
+        let props = schema["properties"].as_object().unwrap();
+        let sample = |ty: &Value| match ty.as_str().unwrap() {
+            "string" => json!("x"),
+            "boolean" => json!(true),
+            other => panic!("{name}: a {other} property"),
+        };
+        let all: serde_json::Map<String, Value> = props
+            .iter()
+            .map(|(k, v)| (k.clone(), sample(&v["type"])))
+            .collect();
+        takes(name, Value::Object(all.clone())).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .map(|r| r.iter().map(|v| v.as_str().unwrap()).collect())
+            .unwrap_or_default();
+        let only: serde_json::Map<String, Value> = all
+            .iter()
+            .filter(|(k, _)| required.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        takes(name, Value::Object(only.clone())).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for r in &required {
+            let mut without = only.clone();
+            without.remove(*r);
+            assert!(
+                takes(name, Value::Object(without)).is_err(),
+                "{name}: {r} is required, but its struct does without it"
+            );
+        }
+    }
+}
+
+/// `send` and `down` take a session's name or id where only one session
+/// has it, and turn it into its key before asking the API.
+#[test]
+fn send_and_down_take_a_name_for_its_key() {
+    let (t, sys) = home(&[
+        ("k1", "alpha", "s-1"),
+        ("k2", "twin", "s-2"),
+        ("k3", "twin", "s-3"),
+    ]);
+    let replies = talk(
+        sys,
+        t.path(),
+        &[
+            // Sent first: the down tears it down.
+            call(1, "send", json!({"session": "s-1", "text": "hi"})),
+            call(2, "down", json!({"session": "alpha"})),
+            call(3, "down", json!({"session": "twin"})),
+        ],
+    );
+    for r in &replies[..2] {
+        let (out, _) = text(r);
+        assert!(!out.contains("no session"), "{out}");
+    }
+    assert_eq!(
+        text(&replies[2]),
+        ("no session 'twin' in the ledger".into(), true)
+    );
+}
+
+/// `messages` hands its `session` and `from` to `yo messages`' own
+/// selection: to or from one session, or one and those it started.
+#[test]
+fn messages_select_by_session_and_by_who_it_started() {
+    let (t, sys) = home(&[("k1", "alpha", "s-1"), ("k2", "beta", "s-2")]);
+    // `child` reports to alpha.
+    let ledger = t.path().join(".local/state/yo/sessions");
+    let rec = json!({"worktree": t.path().join("child"), "sessionId": "s-3", "name": "child",
+                     "harness": "claude", "from": "alpha"});
+    fs::write(ledger.join("k3.json"), rec.to_string()).unwrap();
+    let ctx = Ctx::load(sys.clone(), t.path()).unwrap();
+    for to in ["alpha", "beta", "child"] {
+        yo_core::events::delivered(&ctx, to, yo_core::events::Via::Typed, &format!("to {to}"));
+    }
+    let replies = talk(
+        sys,
+        t.path(),
+        &[
+            call(1, "messages", json!({"session": "alpha"})),
+            call(2, "messages", json!({"from": "alpha"})),
+            call(3, "messages", json!({"to": "alpha"})),
+        ],
+    );
+    let tos = |r: &Value| {
+        let (out, err) = text(r);
+        assert!(!err, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        v["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["to"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tos(&replies[0]), ["alpha"]);
+    assert_eq!(tos(&replies[1]), ["alpha", "child"]);
+    let (out, err) = text(&replies[2]);
+    assert!(
+        err && out.starts_with("bad arguments: unknown field `to`"),
+        "{out}"
+    );
 }
 
 #[test]

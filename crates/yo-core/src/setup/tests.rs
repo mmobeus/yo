@@ -917,6 +917,19 @@ fn yo_mcp_only_when_asked_and_only_for_installed_harnesses() {
     );
     assert!(mcp_offers(&t.sys).is_empty(), "in place: nothing to offer");
 
+    // An older yo's Claude server: kept current without asking.
+    let older =
+        r#"{"mcpServers":{"yo":{"type":"stdio","command":"/old/yo","args":["mcp"],"env":{}}}}"#;
+    t.write(CLAUDE_JSON, older);
+    let p = t.run(&copy());
+    let s = said(&t, &p);
+    assert!(s.contains(&format!("write {CLAUDE_JSON} mcp")), "{s:?}");
+    let v = OValue::parse(&t.read(CLAUDE_JSON)).unwrap();
+    let yo = v.get("mcpServers").and_then(|m| m.get("yo")).unwrap();
+    assert_eq!(yo.get("command"), Some(&OValue::String(exe.clone())));
+    t.write(CLAUDE_JSON, claude);
+    t.run(&asked);
+
     // Codex installed since, with its server there from an older yo: kept
     // current without asking, as Claude's is.
     t.sys

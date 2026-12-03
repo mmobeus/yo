@@ -493,6 +493,11 @@ As built (#200):
   app-server's threads share one process.
 - **Names:** a tool's `session` is a ledger key, or a name or id that only
   one session has.
+- **`send` with nobody watching:** `yo-local` built `unattended` refuses to
+  type into a session yo can't tell isn't at a prompt (at planning and
+  again just before typing), where the CLI and the TUI type with its tab
+  brought forward for the person to see. Otherwise a model's "y" could
+  answer another session's permission prompt.
 - **`down`:** the harness's permission prompt before the call is the
   person's yes, so it's planned as `--yes` plans it: the preview, then the
   teardown of what the preview found (with `children`, only those), refused
@@ -502,16 +507,19 @@ As built (#200):
   `initialize` with 2025-11-25. Codex 0.172.0 asks for 2025-06-18. The server
   answers 2024-11-05 to 2025-11-25 in the client's revision.
 - **Permissions, as tried:** the tools carry MCP's hints (`readOnlyHint` on
-  `sessions` and `messages`, `destructiveHint` on `down`). Codex runs the
-  others and asks before `down` (`codex exec` refuses it). Claude asks for
-  each until it's allowed. yo doesn't pre-allow the read-only two in its
+  `sessions` and `messages`, `openWorldHint` on `start` and `send`,
+  `destructiveHint` on `down`). Codex 0.172 runs the read-only two unasked
+  and asks before the other three (`codex exec` refuses them); without
+  `openWorldHint` it ran `start` and `send` unasked, so a model in Codex's
+  sandbox could start an unsandboxed session. Claude asks for each until
+  it's allowed. In a mode that asks nothing, every tool runs unasked. yo doesn't pre-allow the read-only two in its
   Claude settings layer: `--merge-settings` replaces a key's array, and
   `--uninstall` takes the whole key out, so a `permissions` there would
   overwrite or drop the person's own.
 - **Registering:** Claude's `mcpServers.yo` in `~/.claude.json`, a user-scope
   server; Codex's `[mcp_servers.yo]`, appended to `config.toml` by the same
-  append-only module as trust, and taken out only when the table holds just
-  what yo writes. Both run `sys.exe()` with `mcp`, kept current on every
+  module as trust, which otherwise only appends; it takes the table out (or
+  replaces it, at the end) only when it holds exactly what yo writes. Both run `sys.exe()` with `mcp`, kept current on every
   `yo setup` as the Codex hooks are.
 
 #### Distribution

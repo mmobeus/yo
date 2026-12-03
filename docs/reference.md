@@ -326,18 +326,24 @@ comes back to the model as the tool's error.
 | `sessions` | the sessions, those that need you first, each with its `key`, state, name, title, repo, harness, branch, PR, latest activity and `startedBy`. Arguments `needsMe`, `repo`, `harness`, `from` filter them | `yo sessions -o json` |
 | `messages` | the messages between sessions, oldest first. `session` and `from` as the command's | `yo messages -o json` |
 | `start` | starts a session: `brief` (required), `name` (or an issue's or PR's URL), `repo`, `profile`, `harness`, `model`, `title`, `background`, and `from`, the session it reports back to (usually the caller's own name). With no repo or profile, the repo is the one the harness runs the server in. A repo that isn't registered is refused, as `yo tui` refuses it, and a question a launch would ask at a terminal (Codex's trust for a worktree) is answered no, so Codex asks it in the tab | `yo [flags] NAME 'brief'` |
-| `send` | sends `text` to `session`: typed into it if it's running, else it's resumed with it | `yo NAME --no-focus 'text'` |
+| `send` | sends `text` to `session`: typed into it if it's running, else it's resumed with it. Refused when the session waits on a prompt, and, unlike the command, when yo can't tell whether it does (the command types it with the tab brought forward, for you to see; here nobody's there to) | `yo NAME --no-focus 'text'` |
 | `down` | tears down `session`, or with `children` the sessions it started, as `yo down NAME --yes` (or `--children --yes`) does: what's still working, or has uncommitted work, is refused (or skipped). It answers with the plan and what was done | `yo down NAME --yes` |
 
 A `session` is a session's key (from `sessions`), or its name or id when
 only one session has it.
 
 The tools are marked for the harness's permissions: `sessions` and
-`messages` only read, and `down` is destructive. Each harness asks before a
-call as its own settings say: Claude asks for each tool until it's allowed
-(its "don't ask again" allows it from then on); Codex runs the read-only
-and the non-destructive ones, and asks before `down` (`codex exec`, which
-can't ask, refuses it).
+`messages` only read, `start` and `send` reach beyond yo (a new session,
+another session's input), and `down` is destructive. Each harness asks
+before a call as its own settings say: Claude asks for each tool until it's
+allowed (its "don't ask again" allows it from then on); Codex runs
+`sessions` and `messages`, and asks before `start`, `send` and `down`
+(`codex exec`, which can't ask, refuses them). In a mode that asks nothing
+(Claude's `bypassPermissions`, or a tool allowed for good; Codex's
+`--dangerously-bypass-approvals-and-sandbox`, or `approval_policy` set not
+to ask), the model calls every tool unasked, `down` included: what `down`
+refuses (work still going, uncommitted changes) is all that stands in its
+way.
 
 There's no tool for permission prompts, and never will be: a session that
 could answer them could approve its own.

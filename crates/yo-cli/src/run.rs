@@ -374,6 +374,7 @@ fn up(
         message: message.as_deref(),
         background: up.no_focus,
         via,
+        unattended: false,
     };
     let commands = crate::cli::command_names();
     let found = resolve(
@@ -541,6 +542,7 @@ fn agent(
             window: window(&a.window),
             background: a.no_focus,
             via: a.via.unwrap_or_default(),
+            unattended: false,
         },
     )?;
     let launches = plan

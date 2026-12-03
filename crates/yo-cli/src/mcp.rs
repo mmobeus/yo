@@ -12,7 +12,8 @@
 //! TUI's requests do, so it can't do anything the CLI can't.
 //!
 //! It never answers a permission prompt: there's no tool for it, since a
-//! session could otherwise approve its own.
+//! session could otherwise approve its own, and `send` types nothing into
+//! a session that might be at one (`yo-local`, built unattended).
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -148,7 +149,7 @@ impl Server {
             _ => args,
         };
         let runners = crate::run::runners(&ctx);
-        let mut api = yo_local::Local::new(ctx, runners, self.cwd.clone());
+        let mut api = yo_local::Local::new(ctx, runners, self.cwd.clone()).unattended();
         on_api(&mut api, name, args)
     }
 }
@@ -355,14 +356,15 @@ fn tools() -> Value {
                 "required": ["brief"],
                 "additionalProperties": false,
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true },
         },
         {
             "name": "send",
             "title": "Send a message to a yo session",
             "description": "Sends a message to a session, as `yo NAME --no-focus 'text'` does: \
                 typed into it if it's running, else it's resumed with the message as its next \
-                prompt.",
+                prompt. Refused while the session waits on a person (a permission prompt, a \
+                question), or when yo can't tell whether it does: only a person answers those.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -372,7 +374,7 @@ fn tools() -> Value {
                 "required": ["session", "text"],
                 "additionalProperties": false,
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true },
         },
         {
             "name": "down",

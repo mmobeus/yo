@@ -500,7 +500,9 @@ asking), and every session of theirs then has the tools.
 
 Each harness's own permissions apply to each tool. Claude asks the first
 time a session uses each one, and "don't ask again" allows it from then on;
-Codex asks before `down`. Pass your own session's name as `from` to `start`,
+Codex asks before `start`, `send` and `down`. A session running in a mode
+that asks nothing calls them all unasked, so a session you let tear down
+sessions can tear down any of them that are done. Pass your own session's name as `from` to `start`,
 as `--from` above, and the worker reports back to you. No tool answers a
 permission prompt: only you do. See [`yo mcp`](reference.md#yo-mcp).
 

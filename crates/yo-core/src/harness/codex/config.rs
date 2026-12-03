@@ -1,14 +1,19 @@
 //! Codex's `config.toml`, read for the few tables yo looks at, and
-//! appended to. yo never rewrites what's there (comments and all), and
-//! leaves a file it can't follow alone.
+//! appended to. yo rewrites nothing else that's there (comments and all):
+//! the one table it ever takes out (or replaces, by taking it out and
+//! appending it again) is its own `[mcp_servers.yo]`, and only when that
+//! holds exactly what yo writes. It leaves a file it can't follow alone.
 //!
 //! This isn't a TOML parser. It knows table headers (`[a."b"]`,
 //! `[[a]]`), `key = value` lines with string values, and skips multi-line
 //! strings and arrays. Anything else marks the file as one yo doesn't
-//! append to. A misreading costs at most a question asked when it needn't
-//! be, never Codex's own reading of the file.
+//! change. A misreading costs at most a question asked when it needn't
+//! be, or a table left alone, never Codex's own reading of the rest of the
+//! file.
 
 use std::path::Path;
+
+use crate::harness::MCP_ARGS;
 
 /// One key the file defines: its full path (the table's, then the key's),
 /// and its value when that's a plain string.
@@ -190,9 +195,16 @@ pub struct Mcp {
 /// The table yo writes for its server, run as `exe`.
 fn mcp_table(exe: &str) -> String {
     format!(
-        "[mcp_servers.yo]\ncommand = {}\nargs = [\"mcp\"]\n",
-        super::toml_string(exe)
+        "[mcp_servers.yo]\ncommand = {}\nargs = {}\n",
+        super::toml_string(exe),
+        mcp_args()
     )
+}
+
+/// `["mcp"]`: yo's server's arguments ([`MCP_ARGS`]), as yo writes them.
+fn mcp_args() -> String {
+    let args: Vec<String> = MCP_ARGS.iter().map(|a| super::toml_string(a)).collect();
+    format!("[{}]", args.join(", "))
 }
 
 /// Finds yo's server in `text`.
@@ -245,7 +257,7 @@ pub fn mcp(text: &str) -> Mcp {
         }
         if !(l.is_empty() || l.starts_with('#')) {
             let squashed: String = l.chars().filter(|c| !c.is_whitespace()).collect();
-            if squashed == "args=[\"mcp\"]" {
+            if squashed == format!("args={}", mcp_args().replace(' ', "")) {
                 // yo's arguments, as it writes them.
             } else if let Some((s, rest)) = l
                 .strip_prefix("command")
