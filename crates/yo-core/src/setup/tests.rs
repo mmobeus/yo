@@ -217,6 +217,21 @@ fn planning_changes_nothing() {
     }
 }
 
+#[test]
+fn off_macos_iterm_is_left_alone() {
+    let t = T::new();
+    t.workgroups(r#"[{"uniqueIdentifier": "builtin.claudeCode", "sessions": []}]"#);
+    t.sys.set_os("linux");
+    let opts = SetupOpts {
+        runners: true,
+        ..copy()
+    };
+    let p = t.plan(&opts);
+    assert!(workgroup(&p.steps).is_none(), "{:?}", said(&t, &p));
+    assert!(p.notes.is_empty(), "{:?}", p.notes);
+    assert!(t.sys.calls().iter().all(|c| c.program != "osascript"));
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir).unwrap() {

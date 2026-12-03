@@ -199,13 +199,16 @@ fn usage_written_out_of_order_keeps_the_latest() {
     assert_eq!((f.cost_usd, f.context_pct), (Some(0.5), Some(20.0)));
 }
 
+/// Each notification raised, as its title and text: through `osascript`,
+/// as on macOS (the fake's system).
 fn notifications(sys: &FakeSys) -> Vec<Vec<String>> {
     sys.calls()
         .into_iter()
         .filter(|c| c.program == "osascript")
         .map(|c| {
             assert_eq!(c.stdin.as_deref(), Some(NOTIFY.as_bytes()));
-            c.args
+            assert_eq!(c.args[0], "-");
+            c.args[1..].to_vec()
         })
         .collect()
 }
@@ -237,11 +240,7 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
     );
     assert_eq!(
         notifications(&sys),
-        [[
-            "-",
-            "yo: my-fix needs you",
-            "permission prompt · [api] Fix it"
-        ]]
+        [["yo: my-fix needs you", "permission prompt · [api] Fix it"]]
     );
     assert_eq!(lines(&paths)[0]["kind"], "needs_input");
 
@@ -251,11 +250,7 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
     hook(sys.clone(), None, &ASKS.replace(r#""s""#, r#""s2""#));
     assert_eq!(
         notifications(&sys)[1],
-        [
-            "-",
-            "yo: my-fix needs you",
-            "permission prompt · [api] Fix it"
-        ]
+        ["yo: my-fix needs you", "permission prompt · [api] Fix it"]
     );
 
     // A session the ledger doesn't hold.
@@ -263,7 +258,7 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
     hook(sys.clone(), None, ASKS);
     assert_eq!(
         notifications(&sys),
-        [["-", "yo: a session needs you", "permission prompt"]]
+        [["yo: a session needs you", "permission prompt"]]
     );
 
     for (file, env) in [
@@ -283,6 +278,33 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
         // Still logged.
         assert_eq!(lines(&paths)[0]["kind"], "needs_input");
     }
+}
+
+#[test]
+fn off_macos_the_notification_goes_through_notify_send() {
+    let (_t, sys, _paths) = sandbox();
+    sys.set_os("linux");
+    hook(sys.clone(), None, ASKS);
+    let sent: Vec<_> = sys
+        .calls()
+        .into_iter()
+        .filter(|c| c.program != "git")
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].program.as_str(), &sent[0].args[..]),
+        (
+            "notify-send",
+            &[
+                "--app-name=yo".to_string(),
+                "--".into(),
+                "yo: a session needs you".into(),
+                "permission prompt".into()
+            ][..]
+        )
+    );
+    // Without a notification service to answer, it doesn't hold the hook.
+    assert_eq!(sent[0].timeout, Some(NOTIFY_WAIT));
 }
 
 #[test]
@@ -449,7 +471,7 @@ fn codex_s_hooks_act_only_on_yo_s_sessions() {
     );
     assert_eq!(
         notifications(&sys),
-        [["-", "yo: feat needs you", "permission prompt"]]
+        [["yo: feat needs you", "permission prompt"]]
     );
     // Anything else of Codex's isn't logged.
     hook(
@@ -589,7 +611,7 @@ fn a_codex_prompt_is_yo_s_before_the_id_only_from_its_launch() {
     );
     assert_eq!(
         notifications(&sys),
-        [["-", "yo: feat needs you", "permission prompt"]]
+        [["yo: feat needs you", "permission prompt"]]
     );
 }
 

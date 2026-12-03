@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::fake::{FakeCodex, FakeSys, TempDir};
-use crate::sys::RealSys;
+use crate::sys::{CommandSpec, RealSys};
 
 fn spec(first: Option<&str>) -> SessionSpec {
     SessionSpec {
@@ -145,7 +145,7 @@ fn live_sessions_are_the_locks_codex_holds() {
     let t = TempDir::new().unwrap();
     let sys = FakeSys::new(t.path());
     assert!(Codex.live(&sys).is_empty(), "no ~/.codex at all");
-    assert!(sys.calls().is_empty(), "and no lsof run for nothing");
+    assert!(sys.calls().is_empty(), "and nothing run for nothing");
     let fake = FakeCodex { sys: &sys };
     // A crash leaves a lock nobody holds; a pid that's no longer codex
     // doesn't count.
@@ -156,12 +156,6 @@ fn live_sessions_are_the_locks_codex_holds() {
         ("ccc", 30, Path::new("/w/c")),
     ]);
     sys.add_process(30, "zsh", Some("ttys021"));
-    // So only the other two are asked where they are.
-    sys.answer_ok(
-        "lsof",
-        &["-a", "-d", "cwd", "-F", "pn", "-p", "10,20"],
-        "p10\nfcwd\nn/w/a\np20\nfcwd\nn/w/b\n",
-    );
     let got: Vec<(String, u32, PathBuf)> = Codex
         .live(&sys)
         .into_iter()
@@ -177,7 +171,7 @@ fn live_sessions_are_the_locks_codex_holds() {
 }
 
 #[test]
-fn a_live_session_without_a_cwd_from_lsof_takes_its_rollouts() {
+fn a_live_session_whose_directory_cant_be_read_takes_its_rollouts() {
     let t = TempDir::new().unwrap();
     let sys = FakeSys::new(t.path());
     let fake = FakeCodex { sys: &sys };
@@ -190,8 +184,8 @@ fn a_live_session_without_a_cwd_from_lsof_takes_its_rollouts() {
         "cli",
         "Plucky Gary",
     );
-    // lsof can't say where the process is.
-    sys.answer_ok("lsof", &["-a", "-d", "cwd", "-F", "pn", "-p", "10"], "");
+    // The process table can't say where the process is.
+    sys.set_cwd(10, None);
     assert_eq!(Codex.live(&sys)[0].cwd, PathBuf::from("/w/r"));
 }
 
