@@ -21,7 +21,10 @@ yo setup --dry-run     # see the plan
 yo setup               # skills, settings layer, statusline, a starting config
 ```
 
-Upgrade with `brew upgrade yo`, then `yo setup` again. To build it yourself
+It's the same on Linux, with [Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux)
+(x86_64 or arm64), which brings tmux along. Upgrade with `brew upgrade yo`,
+then `yo setup` again. Each release also has the binaries as tarballs, with
+a `SHA256SUMS`, on [its GitHub page](https://github.com/mmobeus/yo/releases). To build it yourself
 instead, install from source with Rust ([rustup](https://rustup.rs)):
 
 ```sh

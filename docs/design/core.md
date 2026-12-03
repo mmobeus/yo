@@ -1034,7 +1034,7 @@ pub struct LaunchSpec {
 - **Other terminals** (tmux first) and yo on Linux: researched in #145, in
   [runners: beyond iTerm](#runners-beyond-iterm). The runner seam (#148,
   #149), the tmux runner (#150, PRs #160 and #163) and Linux portability
-  (#151) are built; Linux releases (#152) aren't.
+  (#151) are built, and so are Linux releases (#152).
 
 ## Runners: beyond iTerm
 
@@ -1110,7 +1110,7 @@ behind the trait first:
   it is: only the iTerm runner reads it.
 
 **OS-specific.** These broke on Linux whatever the runner; all but
-releases are done in #151 (see [Linux beyond the
+releases are done in #151, and releases in #152 (see [Linux beyond the
 runner](#linux-beyond-the-runner) for how):
 
 - `terminal_rows` ran `stty -f /dev/tty size`, which is BSD; GNU `stty`
@@ -1127,9 +1127,9 @@ runner](#linux-beyond-the-runner) for how):
   Claude background session runs from Claude's versioned binary
   (`~/.local/share/claude/versions/2.1.335`), so it showed as `2.1.335`
   and was never live; macOS gives the whole path, which says `claude`.
-- Releases are `aarch64-apple-darwin` and `x86_64-apple-darwin` only:
-  `cargo xtask dist` refuses to run off macOS, the release job runs on
-  `macos-latest`, and the tap carries darwin checksums only.
+- Releases were `aarch64-apple-darwin` and `x86_64-apple-darwin` only:
+  `cargo xtask dist` refused to run off macOS, the release job ran on
+  `macos-latest`, and the tap carried darwin checksums only.
 
 **Cosmetic:** comments that say iTerm, and "iTerm2 tab" in the skills yo
 installs. They get runner-neutral words when a second runner lands. Done
@@ -1292,7 +1292,7 @@ someone uses it without tmux, so none is proposed yet.
 
 ### Linux beyond the runner
 
-Done in #151, and checked by hand on Ubuntu (arm64, in an OrbStack
+Done in #151 (releases in #152), and checked by hand on Ubuntu (arm64, in an OrbStack
 machine) under tmux 3.6, with Claude Code 2.1.335 and Codex 0.173.0 (npm's):
 
 - **Finding sessions:** Claude's session files give pids as now, and their
@@ -1318,9 +1318,15 @@ machine) under tmux 3.6, with Claude Code 2.1.335 and Codex 0.173.0 (npm's):
   Linux too (not `$XDG_RUNTIME_DIR`), `0600` in a `0700` directory, so the
   socket check passes as on macOS.
 - **Releases:** Linux targets (`x86_64` and `aarch64`, `-unknown-linux-musl`
-  for one static binary), built on Linux runners; `cargo xtask dist` per
-  target; the tap's formula gains `on_linux` blocks, which Homebrew on
-  Linux installs the same way.
+  for one static binary), each built by `cargo xtask dist` on a Linux
+  runner of its arch (no cross linker), the macOS pair on macOS; a last job
+  runs `cargo xtask release` over all four tarballs and a `SHA256SUMS`. The
+  tap's formula has `on_linux` blocks (with `depends_on "tmux"`, yo's only
+  Linux runner), which Homebrew on Linux installs the same way, and its
+  `update-formula` sets each checksum by its tarball's name. Homebrew was
+  chosen over the other ways to ship on Linux (an install script, crates.io,
+  .deb/.rpm or an apt repo, AUR, Nix) in #152; the tarballs' names (`linux`,
+  `amd64`/`arm64`) also let mise or ubi install them from the release.
 - **CI** already runs on Linux. The tmux runner is tested as the iTerm one
   is, through `Sys` with its commands checked, and tried by hand.
 
@@ -1348,7 +1354,7 @@ machine) under tmux 3.6, with Claude Code 2.1.335 and Codex 0.173.0 (npm's):
    its terminal.
 3. **Linux portability:** `terminal_rows`, notifications, `/proc` for
    Codex, checked on a Linux machine with tmux. Done (#151).
-4. **Linux releases** and Homebrew on Linux.
+4. **Linux releases** and Homebrew on Linux. Done (#152).
 
 Phase 5 can start once the seam is in, beside the tmux runner. Other
 terminals wait until someone asks for one.
