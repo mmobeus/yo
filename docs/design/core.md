@@ -2866,7 +2866,8 @@ Two rules shape it:
   binary crate in the workspace, run with `cargo`, so it needs no extra tool.
   `cargo xtask ci` runs every gate CI runs, in the same order, and each gate
   also has its own subcommand (`cargo xtask lint`, `cargo xtask arch`,
-  `cargo xtask deny`, `cargo xtask test`). How to run
+  `cargo xtask deny`, `cargo xtask test`, and `cargo xtask app`, the
+  app's, which runs on macOS only and says it skipped elsewhere). How to run
   them, and the tools they need, is in `docs/dev/env.md`.
 - **Workflows are thin.** A GitHub Actions job checks out the code, installs
   the toolchain, sets the environment, and calls `cargo xtask <gate>`. If a
@@ -2884,11 +2885,12 @@ Two rules shape it:
   needs when they're missing. So far that's `cargo xtask advisories`, which
   downloads the RustSec database. CI runs it on every PR and weekly.
 - **Linux as well as macOS.** `osascript`, `ps` and the harnesses are faked,
-  so the default gates don't need a Mac. CI runs only on Linux, because
-  macOS runners cost too much, especially for Rust builds. `yo-app`
-  stays an empty crate without Tauri until phase 6, and then moves to
-  `app/`, a workspace of its own, so yo's workspace never needs WebKit's
-  system libraries.
+  so yo's own gates don't need a Mac, and CI runs them on Linux. The app
+  is the exception: `yo-app` is in `app/`, a workspace of its own (from
+  phase 6), so yo's workspace never needs WebKit's system libraries, and
+  its gate, `cargo xtask app`, runs on macOS only. CI runs it in a macOS
+  job of its own (standard runners are free for a public repository); the
+  Linux job's `cargo xtask ci` skips it.
 - **The review skills already run locally,** and so does setting the
   `yo-review` status. If they ever move into CI, CI calls the same skills.
 
@@ -2901,6 +2903,7 @@ Two rules shape it:
 | tests: unit, architecture, security | behavior, and the rules below | `cargo xtask test`: locally, and every PR in CI |
 | `cargo-deny` | licenses, duplicate crates, new dependencies (`bans.allow` in `deny.toml` lists every crate allowed), sources | `cargo xtask deny`: locally, and every PR in CI |
 | `cargo-deny` advisories | known vulnerabilities, yanked crates | `cargo xtask advisories`: needs the network; every PR in CI, and weekly |
+| the app's gates | in `app/`: the same lint, arch rule (`yo-app`'s), `cargo-deny` (with `app/deny.toml`) and tests, then `yo.app` assembled | `cargo xtask app`: locally on macOS (part of `cargo xtask ci` there), and every PR in CI's macOS job |
 | review skills (`review-pr`) | what can't be checked mechanically | by hand; sets the `yo-review` commit status |
 | the maintainer | everything else, and any loosened gate | before merging |
 

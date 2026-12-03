@@ -40,10 +40,28 @@ pub fn bundle(exe: &Path) -> PathBuf {
     exe.with_file_name("yo.app")
 }
 
-/// How `yo app` opens the app beside the `yo` at `exe`: `open`, with the
-/// environment it passes on. Opened while it runs, the app shows its
-/// window, and the environment it started with stays.
-pub fn open(sys: &dyn Sys, exe: &Path) -> Result<CommandSpec> {
+/// Opens the app beside the `yo` at `exe` (`open`, with the environment
+/// it passes on), and says where it was. Opened while it runs, the app
+/// shows its window, and the environment it started with stays.
+pub fn open(sys: &dyn Sys, exe: &Path) -> Result<PathBuf> {
+    let cmd = command(sys, exe)?;
+    let ran = sys
+        .cmd()
+        .run(&cmd)
+        .map_err(|e| Error::Failed(format!("open: {e}")))?;
+    let bundle = bundle(exe);
+    if !ran.success() {
+        return Err(Error::Failed(format!(
+            "open couldn't open {}: {}",
+            bundle.display(),
+            String::from_utf8_lossy(&ran.stderr).trim()
+        )));
+    }
+    Ok(bundle)
+}
+
+/// How [`open`] opens it.
+fn command(sys: &dyn Sys, exe: &Path) -> Result<CommandSpec> {
     if sys.os() != "macos" {
         return Err(Error::Refused("yo app runs on macOS only, for now".into()));
     }
@@ -90,7 +108,7 @@ mod tests {
         sys.set_env("CLAUDE_CODE_SESSION_ID", "s-1");
         sys.set_env("ITERM_SESSION_ID", "w0t0p0:x");
         sys.set_env("TMUX", "/tmp/tmux-1/default,1,0");
-        let cmd = open(&sys, &exe).unwrap();
+        let cmd = command(&sys, &exe).unwrap();
         assert_eq!(cmd.program, "open");
         let bundle = t.path().join("bin/yo.app").display().to_string();
         let passed: Vec<&str> = cmd
@@ -120,9 +138,28 @@ mod tests {
         let t = TempDir::new().unwrap();
         let sys = FakeSys::new(t.path());
         let exe = t.path().join("bin/yo");
-        let err = open(&sys, &exe).unwrap_err().to_string();
+        let err = command(&sys, &exe).unwrap_err().to_string();
         assert!(err.starts_with("no app at "), "{err}");
         assert!(err.contains("cargo xtask app"), "{err}");
+    }
+
+    #[test]
+    fn it_runs_open_and_says_where_or_why_open_failed() {
+        let t = TempDir::new().unwrap();
+        let exe = built(&t);
+        let sys = FakeSys::new(t.path());
+        let cmd = command(&sys, &exe).unwrap();
+        let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
+        // Unanswered, the fake's `open` fails.
+        let err = open(&sys, &exe).unwrap_err().to_string();
+        let bundle = t.path().join("bin/yo.app");
+        assert!(
+            err.starts_with(&format!("open couldn't open {}: ", bundle.display())),
+            "{err}"
+        );
+        sys.answer_ok("open", &args, "");
+        assert_eq!(open(&sys, &exe).unwrap(), bundle);
+        assert_eq!(sys.calls().last(), Some(&cmd));
     }
 
     #[test]
@@ -131,7 +168,7 @@ mod tests {
         let exe = built(&t);
         let sys = FakeSys::new(t.path());
         sys.set_os("linux");
-        let err = open(&sys, &exe).unwrap_err().to_string();
+        let err = command(&sys, &exe).unwrap_err().to_string();
         assert_eq!(err, "yo app runs on macOS only, for now");
     }
 }

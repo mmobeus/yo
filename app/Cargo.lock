@@ -4054,6 +4054,7 @@ name = "yo-app"
 version = "0.0.0-dev"
 dependencies = [
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "yo-client",

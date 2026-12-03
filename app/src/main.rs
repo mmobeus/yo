@@ -16,6 +16,9 @@ use yo_proto::Done;
 
 mod worker;
 
+#[cfg(test)]
+mod tests;
+
 use worker::{Look, Worker};
 
 /// How often it looks at the sessions, as `yo tui` does.
