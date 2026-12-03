@@ -67,6 +67,41 @@ fn delivered_only_as_asked() {
         check(&stream("feat", "hi", true, ""), "feat", TEXT),
         Err("the relay didn't send your text exactly: what it sent arrived, changed".to_string())
     );
+    // Whitespace at its ends doesn't count: the model drops or adds it.
+    for sent in [
+        format!("{TEXT}\n"),
+        format!("  {TEXT}   "),
+        format!("\n{TEXT}"),
+    ] {
+        assert_eq!(
+            check(&stream("feat", &sent, true, ""), "feat", TEXT),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        check(
+            &stream("feat", TEXT, true, ""),
+            "feat",
+            &format!("{TEXT} \n")
+        ),
+        Ok(())
+    );
+    // Anywhere else, it does; and so does what the old prompt's marker
+    // made the model add.
+    for sent in [
+        TEXT.replace('\n', "\n\n"),
+        TEXT.replace(' ', "  "),
+        format!("{TEXT}\nMESSAGE-0b9e7f3c-1d2a-4c5b-8e6f-7a8b9c0d1e2f"),
+    ] {
+        assert_eq!(
+            check(&stream("feat", &sent, true, ""), "feat", TEXT),
+            Err(
+                "the relay didn't send your text exactly: what it sent arrived, changed"
+                    .to_string()
+            ),
+            "{sent:?}"
+        );
+    }
     // Changed, and failed: the failure says most.
     assert_eq!(
         check(
@@ -162,9 +197,7 @@ fn to(name: &str, command: &str) -> RelayTo {
 #[test]
 fn the_text_never_reaches_a_command_line() {
     let t = TempDir::new().unwrap();
-    let (c, sys) = ctx(&t, "{}");
-    const ID: &str = "0b9e7f3c-1d2a-4c5b-8e6f-7a8b9c0d1e2f";
-    sys.push_ids([ID]);
+    let (c, _sys) = ctx(&t, "{}");
     let text = "it's `$(rm -rf ~)`; done";
     let cmd = command(
         &c,
@@ -201,7 +234,7 @@ fn the_text_never_reaches_a_command_line() {
     assert!(!line.contains("feat") && !line.contains("rm -rf"), "{line}");
     assert_eq!(
         String::from_utf8(cmd.stdin.clone().unwrap()).unwrap(),
-        format!("Session: feat\nMarker: MESSAGE-{ID}\n<<<MESSAGE-{ID}\n{text}\nMESSAGE-{ID}>>>\n")
+        format!("Session: feat\nMessage:\n{text}")
     );
     assert_eq!(cmd.cwd.as_deref(), Some(c.paths.state.as_path()));
     // It can't hold yo for longer than its deadline.

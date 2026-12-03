@@ -449,7 +449,8 @@ session's: Claude Code never counts such a message as its person's consent,
 and a session set to hold or refuse messages from other sessions may do
 that (`crossSessionInbound`). yo reads the relay's stream-json and counts
 the message delivered only if it made exactly one `SendMessage` call, to
-that session's name, with exactly the text given, and the tool said it
+that session's name, with exactly the text given (whitespace at its start
+and end aside), and the tool said it
 succeeded. Anything else is a failed delivery: yo says why and exits 1,
 saying too if the relay sent something elsewhere or changed. It costs one
 short Haiku turn per message. With `YO_DRY_LAUNCH`, yo only says what it
