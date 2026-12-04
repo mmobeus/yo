@@ -92,8 +92,10 @@ fn only_the_app_beside_this_yo_is_asked() {
     let t = TempDir::new().unwrap();
     let (sys, paths, _l) = sandbox(t.path());
     // Something else holds the socket: another program, or another yo's app.
+    // A path that's nowhere, so no system resolves it to another (Linux's
+    // /usr/bin/python3 is a link).
     sys.add_process(APP, "python3", None);
-    sys.set_exe(APP, Path::new("/usr/bin/python3"));
+    sys.set_exe(APP, Path::new("/opt/other/python3"));
     sys.app_listen(
         &paths.app_socket(),
         APP,
@@ -103,7 +105,7 @@ fn only_the_app_beside_this_yo_is_asked() {
         panic!("asked another program");
     };
     assert!(
-        why.contains("is held by process 80 (/usr/bin/python3)"),
+        why.contains("is held by process 80 (/opt/other/python3)"),
         "{why}"
     );
     sys.set_exe(APP, Path::new("/other/yo.app/Contents/MacOS/yo-app"));

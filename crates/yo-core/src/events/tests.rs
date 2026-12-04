@@ -268,7 +268,7 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
     assert!(notifications(&sys).is_empty());
     assert_eq!(lines(&paths)[0]["kind"], "needs_input");
     // Something else on its socket isn't the app: the hook notifies.
-    sys.set_exe(80, Path::new("/usr/bin/python3"));
+    sys.set_exe(80, Path::new("/opt/other/python3"));
     hook(sys.clone(), None, ASKS);
     assert_eq!(notifications(&sys).len(), 1);
     // Gone, its socket removed: the hook notifies.
