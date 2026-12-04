@@ -514,10 +514,11 @@ As built (#200):
   afresh (the server lives as long as its session) and goes through
   `yo-local`; a tool's answer is JSON text, and a refusal is the tool's
   error, which the model sees.
-- **`messages` isn't on the yo API yet:** the tool calls `yo-core`'s
-  `messages::list` directly, so the API (and the wire the app's step 1 adds)
-  didn't change for it. The app's step 2, which shows messages, puts it on
-  the API, and the tool moves there.
+- **`messages` from the core:** the tool calls `yo-core`'s
+  `messages::list` directly. The app's step 2 put `messages` on the yo API
+  (see [step 2, as built](#step-2-as-built)), but the tool still reads the
+  core, since its output keeps the session ids the API's `Message` leaves
+  out.
 - **`from`:** `Filter` and `Start` gained it, for `sessions --from` and a
   started session's report-back. It's an argument, as `--from` is: the
   server doesn't guess its caller from the environment, since a Codex
