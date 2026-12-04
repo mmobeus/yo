@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "The window: the session list, focus, the actions on a session (send, resume, down, start), the messages, and the listing pushed to it. Nothing else.",
+  "description": "The window: the session list, focus, the actions on a session (send, resume, down, start), the messages, the approval requests and their answers, and what is pushed to it (the listing, the requests). Nothing else.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -13,6 +13,8 @@
     "allow-down",
     "allow-options",
     "allow-start",
-    "allow-messages"
+    "allow-messages",
+    "allow-approvals",
+    "allow-answer"
   ]
 }

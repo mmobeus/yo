@@ -22,7 +22,17 @@ fn the_window_is_granted_only_the_apps_commands_and_listening_for_its_looks() {
     assert_eq!(
         COMMANDS,
         [
-            "look", "focus", "send", "resume", "preview", "down", "options", "start", "messages"
+            "look",
+            "focus",
+            "send",
+            "resume",
+            "preview",
+            "down",
+            "options",
+            "start",
+            "messages",
+            "approvals",
+            "answer"
         ]
     );
 }

@@ -1,8 +1,8 @@
 //! The app's socket, `<state>/app/app.sock`, its path from `yo app`
 //! (`YO_APP_SOCKET`, yo-core's `Paths::app_socket`): while the app listens
 //! on it, yo's hook leaves notifying to the app
-//! (`yo_core::approvals::app_runs`). Phase 6's approvals take it over for
-//! their requests; for now each connection is accepted and closed.
+//! (`yo_core::approvals::app_runs`), and hands it the permission prompts
+//! it waits on (approvals.rs serves them).
 
 use std::fs;
 use std::io;
@@ -53,14 +53,4 @@ pub fn bind(sock: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(sock)?;
     fs::set_permissions(sock, fs::Permissions::from_mode(0o600))?;
     Ok(listener)
-}
-
-/// Accepts each connection and closes it, on a thread of its own, for as
-/// long as the app runs.
-pub fn serve(listener: UnixListener) {
-    std::thread::spawn(move || {
-        for conn in listener.incoming() {
-            drop(conn);
-        }
-    });
 }

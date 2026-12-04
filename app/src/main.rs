@@ -3,14 +3,15 @@
 //! A menu bar app (no Dock icon): its title is how many sessions need you,
 //! a click shows the window (the session list, a detail pane, and focus),
 //! and its menu quits. The window acts on a session too (send, resume, down,
-//! start) and lists the messages between them (actions.rs). The yo API is
+//! start) and lists the messages between them (actions.rs), and answers
+//! the permission prompts yo's hook hands it (approvals.rs). The yo API is
 //! in a `yo _api` it starts; the UI can call only the commands in
 //! commands.rs (capabilities/main.json). While it runs it listens on its
-//! socket (listen.rs), and sends the needs-you notifications yo's hook
-//! sends otherwise (notify.rs).
+//! socket (listen.rs) for those prompts, and sends the needs-you
+//! notifications yo's hook sends otherwise (notify.rs).
 
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -19,6 +20,7 @@ use yo_client::Client;
 use yo_proto::Done;
 
 mod actions;
+mod approvals;
 mod listen;
 mod notify;
 mod worker;
@@ -33,7 +35,7 @@ const EVERY: Duration = Duration::from_secs(2);
 
 /// The latest look, for a window that's just opened.
 #[derive(Default)]
-struct Latest(Mutex<Look>);
+pub(crate) struct Latest(pub(crate) Mutex<Look>);
 
 /// The thread with the API.
 pub(crate) struct Link(Worker);
@@ -80,6 +82,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .manage(Latest::default())
+        .manage(Arc::new(approvals::Desk::default()))
         .invoke_handler(tauri::generate_handler![
             look,
             focus,
@@ -89,7 +92,9 @@ fn main() {
             actions::down,
             actions::options,
             actions::start,
-            actions::messages
+            actions::messages,
+            approvals::approvals,
+            approvals::answer
         ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
@@ -121,7 +126,7 @@ fn main() {
             // when yo's hook leaves it to: otherwise there'd be two, or none.
             let holds = match listen::socket().map(|s| listen::bind(&s)) {
                 Some(Ok(listener)) => {
-                    listen::serve(listener);
+                    approvals::serve(app.handle().clone(), listener);
                     notify::on_click(app.handle());
                     true
                 }
@@ -132,12 +137,23 @@ fn main() {
             let mut seen: Option<yo_proto::Listing> = None;
             let worker = Worker::start(api, EVERY, move |look| {
                 if let Some(listing) = &look.listing {
+                    let desk = handle.state::<Arc<approvals::Desk>>();
                     for n in worker::notes(seen.as_ref(), listing, holds) {
-                        notify::send(&handle, &n.title, &n.body, &n.key);
+                        // One waiting on an approval was notified of that,
+                        // when it came.
+                        if !desk.holds(&n.key) {
+                            notify::send(&handle, &n.title, &n.body, &n.key);
+                        }
                     }
                     seen = Some(listing.clone());
                 }
                 let _ = tray.set_title(Some(look.title()));
+                if handle
+                    .state::<Arc<approvals::Desk>>()
+                    .looked(&look, Instant::now())
+                {
+                    approvals::changed(&handle);
+                }
                 let _ = handle.emit_to("main", "look", &look);
                 if let Ok(mut latest) = handle.state::<Latest>().0.lock() {
                     *latest = look;

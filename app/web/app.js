@@ -1,11 +1,13 @@
 // yo app's window: the session list, the selected one's detail, and focus;
-// the actions on it (actions.js) and the messages (messages.js). It renders
+// the actions on it (actions.js), the messages (messages.js), and the
+// permission prompts waiting on the person (approvals.js). It renders
 // what the app's Rust side hands it and decides nothing: the words (a
 // session's state, why focus was refused) are yo's. Every string from yo
 // goes in as text, never as HTML.
 
 import { $, ago, call, say, sayDone, typing } from "./ui.js";
 import * as actions from "./actions.js";
+import * as approvals from "./approvals.js";
 import * as messages from "./messages.js";
 
 const { listen } = window.__TAURI__.event;
@@ -136,3 +138,4 @@ await listen("look", (event) => {
 });
 look = (await call("look")) ?? look;
 render();
+await approvals.setup();
