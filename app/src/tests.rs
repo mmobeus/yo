@@ -19,7 +19,12 @@ fn the_window_is_granted_only_the_apps_commands_and_listening_for_its_looks() {
     want.extend(commands.iter().map(String::as_str));
     want.sort_unstable();
     assert_eq!(granted, want);
-    assert_eq!(COMMANDS, ["look", "focus"]);
+    assert_eq!(
+        COMMANDS,
+        [
+            "look", "focus", "send", "resume", "preview", "down", "options", "start", "messages"
+        ]
+    );
 }
 
 #[test]
@@ -29,6 +34,10 @@ fn the_handler_handles_exactly_the_declared_commands() {
     let main = include_str!("main.rs");
     let at = main.find("generate_handler![").unwrap() + "generate_handler![".len();
     let list = &main[at..at + main[at..].find(']').unwrap()];
-    let handled: Vec<&str> = list.split(',').map(str::trim).collect();
+    // Each by its name, whatever module it's in.
+    let handled: Vec<&str> = list
+        .split(',')
+        .map(|f| f.trim().rsplit("::").next().unwrap())
+        .collect();
     assert_eq!(handled, COMMANDS);
 }

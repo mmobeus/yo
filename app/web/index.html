@@ -11,27 +11,85 @@
     <header>
       <span id="count"></span>
       <span id="error" hidden></span>
+      <span class="grow"></span>
+      <button id="new" type="button">New session…</button>
+      <button id="show-messages" type="button">Messages</button>
     </header>
     <main>
-      <table id="sessions">
-        <thead>
-          <tr>
-            <th>state</th>
-            <th>name</th>
-            <th>repo</th>
-            <th>harness</th>
-            <th>since</th>
-            <th>title</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-      <p id="empty" hidden>No sessions.</p>
-      <section id="detail" hidden>
-        <dl></dl>
-        <button id="focus" type="button">Focus</button>
+      <div id="sessions-view">
+        <table id="sessions">
+          <thead>
+            <tr>
+              <th>state</th>
+              <th>name</th>
+              <th>repo</th>
+              <th>harness</th>
+              <th>since</th>
+              <th>title</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p id="empty" hidden>No sessions.</p>
+        <section id="detail" hidden>
+          <dl></dl>
+          <div class="buttons">
+            <button id="focus" type="button">Focus</button>
+            <button id="resume" type="button">Resume</button>
+            <button id="down" type="button">Down…</button>
+            <button id="down-children" type="button">Down its sessions…</button>
+          </div>
+          <div class="send">
+            <textarea id="message" rows="2" placeholder="A message for this session (⌘↩ sends)"></textarea>
+            <button id="send" type="button">Send</button>
+          </div>
+        </section>
+      </div>
+      <section id="messages" hidden>
+        <label><input id="messages-mine" type="checkbox" /> only the selected session's</label>
+        <table id="messages-list">
+          <thead>
+            <tr>
+              <th>when</th>
+              <th>from</th>
+              <th>to</th>
+              <th>via</th>
+              <th>state</th>
+              <th>text</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p id="messages-none" hidden>No messages.</p>
+        <p id="messages-legend" class="muted" hidden>
+          claimed = only the message says who sent it; confirmed = its sender logged sending it too
+        </p>
       </section>
     </main>
     <footer id="said"></footer>
+
+    <dialog id="down-dialog">
+      <ul id="down-lines"></ul>
+      <div class="buttons">
+        <button id="down-cancel" type="button">Cancel</button>
+        <button id="down-go" type="button" class="danger">Down</button>
+      </div>
+    </dialog>
+
+    <dialog id="start-dialog">
+      <form id="start-form">
+        <label>repo or profile <select id="start-where"></select></label>
+        <label>harness <select id="start-harness"></select></label>
+        <label>name or URL <input id="start-input" placeholder="none: a name of its own" /></label>
+        <label>title <input id="start-title" /></label>
+        <label>model <input id="start-model" placeholder="the harness's default" /></label>
+        <label class="check"><input id="start-bg" type="checkbox" /> in the background</label>
+        <label class="brief">brief <textarea id="start-brief" rows="8"></textarea></label>
+        <div class="buttons">
+          <button id="start-cancel" type="button">Cancel</button>
+          <button type="submit">Start</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

@@ -123,3 +123,111 @@ footer {
   border-top: 1px solid var(--line);
   min-height: 2em;
 }
+
+/* The actions (actions.js) and the messages (messages.js). */
+
+header {
+  align-items: center;
+}
+
+.grow {
+  flex: 1;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+#detail .buttons {
+  justify-content: flex-start;
+  margin-bottom: 8px;
+}
+
+.send {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+textarea,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+.send textarea {
+  flex: 1;
+  resize: vertical;
+}
+
+button.danger {
+  color: var(--bad);
+}
+
+#messages {
+  padding: 8px 0;
+}
+
+#messages > label,
+#messages > p {
+  padding: 0 12px;
+}
+
+#messages-list td.text {
+  white-space: pre-wrap;
+  max-width: none;
+}
+
+#messages-list tr.doubt td:nth-child(5) {
+  color: var(--needs);
+}
+
+dialog {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 420px;
+  max-width: 90vw;
+}
+
+#down-lines {
+  padding-left: 18px;
+  white-space: pre-wrap;
+}
+
+#start-form {
+  display: grid;
+  gap: 8px;
+}
+
+#start-form label {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+#start-form label.check input {
+  justify-self: start;
+}
+
+#start-form label.brief {
+  align-items: start;
+}
+
+#start-form textarea {
+  resize: vertical;
+}
