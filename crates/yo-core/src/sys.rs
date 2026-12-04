@@ -1,6 +1,6 @@
 //! `Sys`: the one place yo-core reaches outside itself (the clock, ids,
 //! randomness, the environment, the process table, running commands, and
-//! connecting to a server's socket).
+//! connecting to a server's socket or the app's).
 //! The real implementation lives here; tests use [`crate::fake`] (built for
 //! yo-core's own tests, and for other crates' tests with the `fake`
 //! feature). The fake lives outside this module, so it doesn't share the
@@ -58,14 +58,6 @@ pub trait Sys: Send + Sync {
     fn read_answer(&self) -> Option<String> {
         None
     }
-    /// Whether something accepts a connection on Unix socket `path`. It's
-    /// closed at once, with nothing sent. Nothing, unless a `Sys` says
-    /// otherwise.
-    fn listening(&self, path: &Path) -> bool {
-        let _ = path;
-        false
-    }
-
     /// A connection to the WebSocket server listening on Unix socket
     /// `path` (Codex's app-server). Refused unless a `Sys` says otherwise.
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
@@ -74,6 +66,27 @@ pub trait Sys: Send + Sync {
             format!("nothing listens on {}", path.display()),
         ))
     }
+    /// A connection to the app listening on Unix socket `path` (see
+    /// [`crate::approvals`]). Refused unless a `Sys` says otherwise.
+    fn connect_app(&self, path: &Path) -> io::Result<Box<dyn AppConn>> {
+        Err(io::Error::new(
+            io::ErrorKind::ConnectionRefused,
+            format!("nothing listens on {}", path.display()),
+        ))
+    }
+}
+
+/// A connection [`Sys::connect_app`] made, to the app's socket: a line of
+/// text each way.
+pub trait AppConn: Send {
+    /// The pid of the process at the other end, as the system has it (not
+    /// as the process says).
+    fn peer_pid(&self) -> io::Result<u32>;
+    fn send_line(&mut self, line: &str) -> io::Result<()>;
+    /// The next line, without its newline, waiting at most `wait`.
+    /// `Ok(None)`: none came in time. The other end closing the connection
+    /// is an error.
+    fn recv_line(&mut self, wait: Duration) -> io::Result<Option<String>>;
 }
 
 /// A connection [`Sys::connect`] made: text messages each way.
@@ -193,6 +206,10 @@ pub trait ProcessTable: Send + Sync {
     fn ppid(&self, pid: u32) -> Option<u32>;
     /// Its working directory, while it's running and it's ours to see.
     fn cwd(&self, pid: u32) -> Option<PathBuf>;
+    /// The program it runs, as the system has it (the file it was started
+    /// from, which it can't rewrite), while it's running: `/proc/PID/exe`
+    /// where there's `/proc` (Linux), else `lsof`'s first `txt` (macOS).
+    fn exe(&self, pid: u32) -> Option<PathBuf>;
     /// Of `files`, each one a running process of ours holds open, with
     /// that process's pid: from `/proc` where there is one (Linux), else
     /// `lsof` (macOS).
@@ -310,16 +327,21 @@ impl Sys for RealSys {
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
     }
 
-    fn listening(&self, path: &Path) -> bool {
-        std::os::unix::net::UnixStream::connect(path).is_ok()
-    }
-
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
         let stream = std::os::unix::net::UnixStream::connect(path)?;
         stream.set_write_timeout(Some(SOCKET_WAIT))?;
         stream.set_read_timeout(Some(SOCKET_WAIT))?;
         let key = random_bytes();
         Ok(Box::new(RealSocket(crate::ws::Conn::open(stream, key)?)))
+    }
+
+    fn connect_app(&self, path: &Path) -> io::Result<Box<dyn AppConn>> {
+        let stream = std::os::unix::net::UnixStream::connect(path)?;
+        stream.set_write_timeout(Some(SOCKET_WAIT))?;
+        Ok(Box::new(RealAppConn {
+            stream,
+            got: Vec::new(),
+        }))
     }
 
     fn read_answer(&self) -> Option<String> {
@@ -334,6 +356,71 @@ impl Sys for RealSys {
 
 /// How long a socket's handshake, or a write, may take.
 const SOCKET_WAIT: Duration = Duration::from_secs(10);
+
+/// The longest line [`AppConn::recv_line`] takes: an answer is a few
+/// dozen bytes.
+const APP_LINE_MAX: usize = 64 << 10;
+
+/// [`Sys::connect_app`]'s connection.
+struct RealAppConn {
+    stream: std::os::unix::net::UnixStream,
+    /// What's been read past the last line.
+    got: Vec<u8>,
+}
+
+impl AppConn for RealAppConn {
+    #[cfg(target_os = "macos")]
+    fn peer_pid(&self) -> io::Result<u32> {
+        use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
+        let pid = getsockopt(&self.stream, LocalPeerPid).map_err(io::Error::from)?;
+        u32::try_from(pid).map_err(|_| io::Error::other("no peer"))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn peer_pid(&self) -> io::Result<u32> {
+        use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+        let cred = getsockopt(&self.stream, PeerCredentials).map_err(io::Error::from)?;
+        u32::try_from(cred.pid()).map_err(|_| io::Error::other("no peer"))
+    }
+
+    fn send_line(&mut self, line: &str) -> io::Result<()> {
+        let mut bytes = line.as_bytes().to_vec();
+        bytes.push(b'\n');
+        self.stream.write_all(&bytes)
+    }
+
+    fn recv_line(&mut self, wait: Duration) -> io::Result<Option<String>> {
+        let by = std::time::Instant::now() + wait;
+        loop {
+            if let Some(i) = self.got.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = self.got.drain(..=i).take(i).collect();
+                return String::from_utf8(line)
+                    .map(Some)
+                    .map_err(|_| io::Error::other("not text"));
+            }
+            if self.got.len() > APP_LINE_MAX {
+                return Err(io::Error::other("a line too long"));
+            }
+            let left = by.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            self.stream.set_read_timeout(Some(left))?;
+            let mut buf = [0u8; 4096];
+            match self.stream.read(&mut buf) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => self.got.extend_from_slice(&buf[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
 
 /// [`Sys::connect`]'s connection: WebSocket over a Unix socket, each frame
 /// masked with fresh random bytes, as a client's must be.
@@ -444,6 +531,17 @@ impl ProcessTable for RealSys {
         out.into_iter()
             .find(|(q, _)| *q == pid)
             .map(|(_, d)| PathBuf::from(d))
+    }
+
+    fn exe(&self, pid: u32) -> Option<PathBuf> {
+        if proc_fs() {
+            return std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+        }
+        let p = pid.to_string();
+        let out = lsof(&["-a", "-d", "txt", "-F", "pn", "-p", &p]);
+        out.into_iter()
+            .find(|(q, _)| *q == pid)
+            .map(|(_, f)| PathBuf::from(f))
     }
 
     fn holders(&self, files: &[PathBuf]) -> Vec<(u32, PathBuf)> {
@@ -758,6 +856,40 @@ mod tests {
                 .map(|d| std::fs::canonicalize(d).unwrap()),
             Some(std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap())
         );
+    }
+
+    #[test]
+    fn the_app_s_connection_knows_its_peer_and_carries_lines() {
+        use std::io::{BufRead, BufReader};
+        let t = crate::fake::TempDir::new().unwrap();
+        let sock = t.path().join("a.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let mut conn = RealSys.connect_app(&sock).unwrap();
+        let (served, _) = l.accept().unwrap();
+        // The peer is this process, and its program is this test's.
+        let me = std::process::id();
+        assert_eq!(conn.peer_pid().unwrap(), me);
+        assert_eq!(
+            RealSys
+                .procs()
+                .exe(me)
+                .map(|p| std::fs::canonicalize(p).unwrap()),
+            Some(std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap())
+        );
+        // Nothing yet: none, in time.
+        let wait = Duration::from_millis(50);
+        assert_eq!(conn.recv_line(wait).unwrap(), None);
+        conn.send_line("{\"ask\":1}").unwrap();
+        let mut got = String::new();
+        BufReader::new(&served).read_line(&mut got).unwrap();
+        assert_eq!(got, "{\"ask\":1}\n");
+        // Two lines in one write come one at a time.
+        (&served).write_all(b"one\ntwo\n").unwrap();
+        assert_eq!(conn.recv_line(wait).unwrap().as_deref(), Some("one"));
+        assert_eq!(conn.recv_line(wait).unwrap().as_deref(), Some("two"));
+        // The other end closing is an error, not a wait.
+        drop(served);
+        assert!(conn.recv_line(Duration::from_secs(5)).is_err());
     }
 
     #[test]

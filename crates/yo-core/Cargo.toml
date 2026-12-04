@@ -13,8 +13,10 @@ license.workspace = true
 fake = []
 
 [dependencies]
+nix = { version = "0.32", default-features = false, features = ["socket"] }
 serde.workspace = true
 serde_json.workspace = true
+yo-proto.workspace = true
 
 [lints]
 workspace = true

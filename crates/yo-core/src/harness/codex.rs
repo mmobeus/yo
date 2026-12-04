@@ -371,6 +371,18 @@ impl Harness for Codex {
         Some((id, kind))
     }
 
+    fn permission_request(&self, payload: &str) -> Option<super::Permission> {
+        super::permission_payload(payload)
+    }
+
+    /// Only a background session's: Codex shows its own prompt only once
+    /// its hooks have returned (checked with 0.172.0), so in a tab a hook
+    /// waiting on the app would hide it. A background session shows its
+    /// prompt to no one until it's taken over.
+    fn waits_for_app(&self, rec: &crate::ledger::Record) -> bool {
+        rec.background().is_some()
+    }
+
     /// Its hooks come from `~/.codex/hooks.json`, for every Codex session.
     fn hooks_every_session(&self) -> bool {
         true

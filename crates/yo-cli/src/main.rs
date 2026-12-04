@@ -29,11 +29,18 @@ fn payload() -> String {
 fn main() {
     let cli = cli::Cli::from_args(std::env::args_os()).unwrap_or_else(|e| e.exit());
     // A hook's or a status line's payload is on stdin. Neither ever fails,
-    // or prints anything (Claude would hand a hook's output to the model):
-    // they must not get in a session's way.
+    // or prints anything but a permission prompt's decision (Claude would
+    // hand a hook's other output to the model): they must not get in a
+    // session's way.
     match &cli.command {
         Some(cli::Command::Hook { harness }) => {
-            yo_core::events::hook(Arc::new(RealSys), harness.as_deref(), &payload());
+            let out = yo_core::events::hook(Arc::new(RealSys), harness.as_deref(), &payload());
+            if let Some(w) = out.warning {
+                eprintln!("{w}");
+            }
+            if let Some(p) = out.print {
+                println!("{p}");
+            }
             return;
         }
         Some(cli::Command::Usage) => {

@@ -128,6 +128,23 @@ pub trait Harness: Send + Sync {
     fn log_event(&self, _payload: &str) -> Option<(String, EventKind)> {
         None
     }
+    /// Its hook's payload as a permission prompt the app may answer (a
+    /// `PermissionRequest`), for a harness with `ledger_hooks`.
+    fn permission_request(&self, _payload: &str) -> Option<Permission> {
+        None
+    }
+    /// Whether its `PermissionRequest` hook may wait on the app for
+    /// session `rec`: only where waiting hides no prompt a person could
+    /// answer instead.
+    fn waits_for_app(&self, _rec: &crate::ledger::Record) -> bool {
+        false
+    }
+    /// Whether it shows its own permission prompt while its
+    /// `PermissionRequest` hook runs, so a person may answer it there
+    /// instead of in the app.
+    fn prompt_beside_hook(&self) -> bool {
+        false
+    }
     /// Whether its hooks run for every one of its sessions, not only yo's
     /// (Codex's come from its own hooks file): the hook then acts only on
     /// sessions in the ledger.
@@ -689,6 +706,34 @@ pub fn runs(sys: &dyn Sys, pid: u32, program: &str) -> bool {
                 .and_then(|w| w.rsplit('/').next())
                 == Some(program)
         })
+}
+
+/// A permission prompt from a harness's `PermissionRequest` hook.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Permission {
+    /// The session's id.
+    pub session: String,
+    pub tool: String,
+    /// The tool's whole input, as JSON text.
+    pub input: String,
+    pub cwd: String,
+}
+
+/// A `PermissionRequest` hook's payload, which Claude and Codex give alike:
+/// `session_id`, `tool_name`, `tool_input` and `cwd`.
+pub(crate) fn permission_payload(payload: &str) -> Option<Permission> {
+    let d: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let s = |k: &str| d.get(k).and_then(serde_json::Value::as_str);
+    if s("hook_event_name")? != "PermissionRequest" {
+        return None;
+    }
+    let input = d.get("tool_input").unwrap_or(&serde_json::Value::Null);
+    Some(Permission {
+        session: s("session_id").filter(|i| valid_session_id(i))?.to_string(),
+        tool: s("tool_name")?.to_string(),
+        input: serde_json::to_string_pretty(input).ok()?,
+        cwd: s("cwd").unwrap_or("").to_string(),
+    })
 }
 
 /// Whether `id` looks like a session id yo can pass on: letters, digits,
