@@ -1,7 +1,9 @@
 // What the selected session was told, under Send: its brief, its prompts
 // (typed in its tab, or sent to it) and the messages to and from it,
-// newest first. Not what it said back: yo doesn't record a session's
-// replies. Looked at again with each look at the sessions.
+// newest first. Its prompts only where its harness's hook logs them
+// (Claude's), said when they aren't. Not what it said back: yo doesn't
+// record a session's replies. Looked at again with each look at the
+// sessions.
 
 import { $, call, ago, el } from "./ui.js";
 
@@ -19,9 +21,9 @@ export async function refresh(key) {
   try {
     while (wanted) {
       const asked = wanted;
-      const list = await call("history", { key: asked });
+      const h = await call("history", { key: asked });
       if (wanted !== asked) continue;
-      if (list) render(asked, list);
+      if (h) render(asked, h);
       break;
     }
     if (!wanted) {
@@ -42,7 +44,9 @@ function who(s) {
   return `${from} → ${m.to}`;
 }
 
-function render(key, list) {
+function render(key, h) {
+  const list = h.said;
+  $("history-no-prompts").hidden = h.prompts;
   const now = Math.floor(Date.now() / 1000);
   // A different session's starts at its newest.
   if (shown !== key) $("history-list").scrollTop = 0;

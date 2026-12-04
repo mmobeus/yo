@@ -1,7 +1,9 @@
 //! A session's history, as the app shows it under Send: what it was told
 //! (its brief, then each prompt, typed in its tab or sent to it) and the
-//! messages to and from it, oldest first. What it said back isn't here: yo
-//! doesn't log a session's replies.
+//! messages to and from it, oldest first. Prompts only where its harness's
+//! hook logs them (Claude's; for Codex, its brief from its record, and its
+//! messages). What it said back isn't here: yo doesn't log a session's
+//! replies.
 
 use crate::Ctx;
 use crate::events::{EventKind, EventLog};
@@ -28,11 +30,27 @@ impl Said {
     }
 }
 
-/// Session `e`'s history, oldest first. Its prompts are the events of its
-/// harness id once it has one (a session started inside it inherits its
-/// key, not its id), else of its key. A prompt that is a message yo
-/// delivered (the same text, close in time) is shown once, as the message.
-pub fn of(ctx: &Ctx, e: &Entry) -> Vec<Said> {
+/// A session's history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct History {
+    /// What was said, oldest first.
+    pub said: Vec<Said>,
+    /// Whether its prompts are listed: its harness's hook logs them
+    /// ([`Capabilities::logs_prompts`]). Without, only its brief (from its
+    /// record) and its messages are.
+    ///
+    /// [`Capabilities::logs_prompts`]: crate::harness::Capabilities::logs_prompts
+    pub prompts: bool,
+}
+
+/// Session `e`'s history. Its prompts are the events of its harness id
+/// once it has one (a session started inside it inherits its key, not its
+/// id), else of its key. A prompt that is a message yo delivered (the same
+/// text, close in time) is shown once, as the message.
+pub fn of(ctx: &Ctx, e: &Entry) -> History {
+    let logs = ctx
+        .harness_of(&e.record)
+        .is_ok_and(|h| h.capabilities().logs_prompts);
     let id = e.record.id();
     let log = EventLog::new(&*ctx.sys, &ctx.paths);
     log.prune();
@@ -63,22 +81,31 @@ pub fn of(ctx: &Ctx, e: &Entry) -> Vec<Said> {
                 .iter()
                 .any(|m| m.text.trim() == text.trim() && (m.ts - ts).abs() <= CLOSE_MS)
     };
-    let has_brief = e
-        .record
-        .brief
-        .as_deref()
-        .is_some_and(|b| !b.trim().is_empty());
+    let brief = e.record.brief.as_deref().filter(|b| !b.trim().is_empty());
     let mut out: Vec<Said> = Vec::new();
-    for (i, (ts, text)) in prompts.into_iter().enumerate() {
-        let brief = has_brief && i == 0;
-        if !brief && delivered(ts, &text) {
-            continue;
+    if logs {
+        for (i, (ts, text)) in prompts.into_iter().enumerate() {
+            let brief = brief.is_some() && i == 0;
+            if !brief && delivered(ts, &text) {
+                continue;
+            }
+            out.push(Said::Prompt { ts, text, brief });
         }
-        out.push(Said::Prompt { ts, text, brief });
+    } else if let Some(b) = brief {
+        // When it was started: its record's.
+        let ts = e.record.created_at.unwrap_or(0).saturating_mul(1000);
+        out.push(Said::Prompt {
+            ts,
+            text: b.to_string(),
+            brief: true,
+        });
     }
     out.extend(msgs.into_iter().map(Said::Message));
     out.sort_by_key(Said::ts);
-    out
+    History {
+        said: out,
+        prompts: logs,
+    }
 }
 
 #[cfg(test)]

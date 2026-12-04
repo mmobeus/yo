@@ -148,7 +148,7 @@ On macOS, `yo app` opens a menu bar app whose title says how many sessions
 need you (`yo 2`). A click shows the same list: Focus takes you to a
 session's tab (or takes over one in the background), and the pane sends
 it a message, resumes it or tears it down (shown first), and lists what it
-was told: its brief, your prompts and its messages. New session starts one with its brief in a text box,
+was told: its brief, its messages and (Claude's) your prompts. New session starts one with its brief in a text box,
 and Messages shows `yo messages`. While it runs, its notifications take
 the place of yo's, and clicking one takes you to the session. A session
 asking permission to run a tool (Claude's, and Codex's in the background)

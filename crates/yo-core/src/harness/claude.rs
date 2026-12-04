@@ -153,6 +153,7 @@ impl Harness for Claude {
             remote_control: true,
             models: true,
             says_waiting: true,
+            logs_prompts: true,
         }
     }
 

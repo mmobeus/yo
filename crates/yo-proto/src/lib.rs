@@ -67,9 +67,10 @@ pub trait Api: Send {
     fn messages(&mut self, select: &MessageFilter) -> Result<Vec<Message>, Error>;
 
     /// What session `key` was told, oldest first: its brief, its prompts
-    /// (typed in its tab or sent to it) and the messages to and from it.
-    /// Not what it said back: yo doesn't log a session's replies.
-    fn history(&mut self, key: &str) -> Result<Vec<Said>, Error>;
+    /// (typed in its tab or sent to it; Claude's only, whose hook logs
+    /// them) and the messages to and from it. Not what it said back: yo
+    /// doesn't log a session's replies.
+    fn history(&mut self, key: &str) -> Result<History, Error>;
 }
 
 /// What went wrong, in words for a person.
@@ -337,6 +338,17 @@ pub struct Message {
     pub text: String,
 }
 
+/// A session's [`history`](Api::history).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    /// What was said, oldest first.
+    pub said: Vec<Said>,
+    /// Whether its prompts are listed: only where its harness's hook logs
+    /// them (Claude's). Without, only its brief and its messages are.
+    pub prompts: bool,
+}
+
 /// One thing in a session's [`history`](Api::history).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -383,7 +395,7 @@ pub enum Reply {
     Sweep(Sweep),
     StartOptions(StartOptions),
     Messages(Vec<Message>),
-    History(Vec<Said>),
+    History(History),
     Error(Error),
 }
 

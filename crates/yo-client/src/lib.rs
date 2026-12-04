@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use yo_proto::{
-    Api, Call, Done, Down, Error, Filter, Listing, Message, MessageFilter, Preview, Reply, Said,
+    Api, Call, Done, Down, Error, Filter, History, Listing, Message, MessageFilter, Preview, Reply,
     Start, StartOptions, Sweep,
 };
 
@@ -222,7 +222,7 @@ impl Api for Client {
         expect!(self.call(&Call::Messages { select }), Messages)
     }
 
-    fn history(&mut self, key: &str) -> Result<Vec<Said>, Error> {
+    fn history(&mut self, key: &str) -> Result<History, Error> {
         let key = key.to_string();
         expect!(self.call(&Call::History { key }), History)
     }

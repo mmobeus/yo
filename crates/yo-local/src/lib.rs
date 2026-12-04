@@ -17,8 +17,8 @@ use yo_core::runner::{LaunchSpec, Launched, Runners, Shown};
 use yo_core::status::{self, Lister, SessionStatus, Status, Want};
 use yo_core::sweep::{self, SweepOpts, plan_sweep};
 use yo_proto::{
-    Api, Done, Down, Error, Filter, Listing, Message, MessageFilter, Pr, Preview, Said, Session,
-    Start, StartOptions, State, Sweep, Verdict, Worktree,
+    Api, Done, Down, Error, Filter, History, Listing, Message, MessageFilter, Pr, Preview, Said,
+    Session, Start, StartOptions, State, Sweep, Verdict, Worktree,
 };
 
 /// The yo API over this machine's ledger, harnesses and runner.
@@ -435,10 +435,12 @@ impl Api for Local {
             .collect())
     }
 
-    fn history(&mut self, key: &str) -> Result<Vec<Said>, Error> {
+    fn history(&mut self, key: &str) -> Result<History, Error> {
         self.ctx.learn_ids();
         let e = entry(&self.ctx, key).map_err(err)?;
-        Ok(yo_core::history::of(&self.ctx, &e)
+        let h = yo_core::history::of(&self.ctx, &e);
+        let said = h
+            .said
             .into_iter()
             .map(|s| match s {
                 yo_core::history::Said::Prompt { ts, text, brief } => Said {
@@ -454,7 +456,11 @@ impl Api for Local {
                     message: Some(message(m)),
                 },
             })
-            .collect())
+            .collect();
+        Ok(History {
+            said,
+            prompts: h.prompts,
+        })
     }
 }
 

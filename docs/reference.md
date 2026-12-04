@@ -319,8 +319,11 @@ The pane acts on the selected session too, through the same calls as
 Under Send, **What it was told** lists the session's brief, its prompts
 (typed in its tab, or sent to it) and the messages to and from it, newest
 first, looked at again with the sessions. A prompt that is a message yo
-delivered is listed once, as the message. What the session said back isn't
-there: yo doesn't record a session's replies.
+delivered is listed once, as the message. Prompts are listed for Claude
+sessions only, whose hook tells yo of each; a Codex session's list has its
+brief and its messages, and says its prompts aren't there. What the
+session said back isn't there either: yo doesn't record a session's
+replies.
 
 **New session…** starts one from a form: the repo or profile, the
 harness, a name or an issue's or PR's URL (none for a name of its own), a

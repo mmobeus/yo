@@ -425,8 +425,13 @@ serve the same calls). So:
   harness id, else of its key before it has one, since a session started
   inside it inherits the key) and the messages to and from it. A prompt
   that is a message yo delivered (the same text, within the pairing
-  window) is listed once, as the message. Not its replies, which yo
-  doesn't log (#211).
+  window) is listed once, as the message. Prompts only where the
+  harness's hook logs them (`Capabilities::logs_prompts`: Claude's
+  `UserPromptSubmit`); Codex's hooks log none, its prompts being only in
+  its rollout, so a Codex session's history is its brief (from its
+  record, at its start) and its messages, and `History::prompts` says so
+  for the window to show. Not its replies, which yo doesn't log; reading
+  either harness's transcript, Codex's prompts with them, is #211.
 - **Background sessions:** focusing a running background session takes it
   over in a tab (`plan_reach`, as `yo NAME` does). The window says so
   rather than surprising anyone: for one, Focus reads "Take over (opens a

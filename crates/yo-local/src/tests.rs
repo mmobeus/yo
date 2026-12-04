@@ -812,9 +812,10 @@ fn a_history_is_what_its_session_was_told(way: Way) {
             "prompt": prompt});
         yo_core::events::hook(sys.clone(), None, &p.to_string());
     }
-    let got: Vec<_> = local
-        .history("a")
-        .unwrap()
+    let history = local.history("a").unwrap();
+    assert!(history.prompts);
+    let got: Vec<_> = history
+        .said
         .into_iter()
         .map(|s| (s.what, s.text, s.message.and_then(|m| m.from)))
         .collect();

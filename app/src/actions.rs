@@ -6,7 +6,7 @@
 
 use tauri::{AppHandle, Manager};
 use yo_proto::{
-    Api, Done, Down, Error, Message, MessageFilter, Preview, Said, Start, StartOptions,
+    Api, Done, Down, Error, History, Message, MessageFilter, Preview, Start, StartOptions,
 };
 
 use crate::Link;
@@ -67,6 +67,6 @@ pub async fn messages(app: AppHandle, select: MessageFilter) -> Result<Vec<Messa
 
 /// What session `key` was told: its brief, its prompts and its messages.
 #[tauri::command]
-pub async fn history(app: AppHandle, key: String) -> Result<Vec<Said>, String> {
+pub async fn history(app: AppHandle, key: String) -> Result<History, String> {
     on_api(&app, move |api| api.history(&key)).await
 }
