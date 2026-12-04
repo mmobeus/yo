@@ -31,6 +31,7 @@ fn the_window_is_granted_only_the_apps_commands_and_listening_for_its_looks() {
             "options",
             "start",
             "messages",
+            "history",
             "approvals",
             "answer"
         ]

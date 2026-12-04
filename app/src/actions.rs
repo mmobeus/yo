@@ -1,11 +1,13 @@
 //! The window's actions on a session, each one call on the yo API (through
 //! the worker's thread), passed through as it is: send, resume, down (its
 //! preview, then the change), start (its options, then the start), and the
-//! messages between sessions. What's refused is refused by yo, in yo's
+//! messages between sessions, and what a session was told. What's refused is refused by yo, in yo's
 //! words; nothing here decides.
 
 use tauri::{AppHandle, Manager};
-use yo_proto::{Api, Done, Down, Error, Message, MessageFilter, Preview, Start, StartOptions};
+use yo_proto::{
+    Api, Done, Down, Error, Message, MessageFilter, Preview, Said, Start, StartOptions,
+};
 
 use crate::Link;
 
@@ -61,4 +63,10 @@ pub async fn start(app: AppHandle, start: Start) -> Result<Done, String> {
 #[tauri::command]
 pub async fn messages(app: AppHandle, select: MessageFilter) -> Result<Vec<Message>, String> {
     on_api(&app, move |api| api.messages(&select)).await
+}
+
+/// What session `key` was told: its brief, its prompts and its messages.
+#[tauri::command]
+pub async fn history(app: AppHandle, key: String) -> Result<Vec<Said>, String> {
+    on_api(&app, move |api| api.history(&key)).await
 }

@@ -1,5 +1,7 @@
-// yo app's window: the session list, the selected one's detail, and focus;
-// the actions on it (actions.js), the messages (messages.js), and the
+// yo app's window: the session list, the selected one's detail, and focus
+// (which takes a background session over, in a tab: asked first, unless
+// its button says so); the actions on it (actions.js), what it was told
+// (history.js), the messages (messages.js), and the
 // permission prompts waiting on the person (approvals.js). It renders
 // what the app's Rust side hands it and decides nothing: the words (a
 // session's state, why focus was refused) are yo's. Every string from yo
@@ -8,6 +10,7 @@
 import { $, ago, call, say, sayDone, typing } from "./ui.js";
 import * as actions from "./actions.js";
 import * as approvals from "./approvals.js";
+import * as history from "./history.js";
 import * as messages from "./messages.js";
 
 const { listen } = window.__TAURI__.event;
@@ -54,10 +57,12 @@ function render() {
         cell(s.title),
       );
       tr.addEventListener("click", () => {
+        const was = picked;
         picked = s.key;
         render();
+        if (picked !== was) history.refresh(picked);
       });
-      tr.addEventListener("dblclick", () => focus(s.key));
+      tr.addEventListener("dblclick", () => focusAsking(s));
       return tr;
     }),
   );
@@ -68,6 +73,8 @@ function render() {
 function detail(s, listing) {
   $("detail").hidden = !s;
   if (!s) return;
+  // Focusing a background session takes it over, in a tab.
+  $("focus").textContent = s.runner === "bg" ? "Take over (opens a tab)" : "Focus";
   const lines = [
     ["title", s.title],
     ["state", s.stateWords],
@@ -102,12 +109,35 @@ async function focus(key) {
   sayDone(await call("focus", { key }));
 }
 
+// The background session to take over, once the person agrees.
+let taking = null;
+
+// Focuses `s`; a background one, which focusing takes over in a tab, only
+// once the person agrees (a double-click or Enter can be meant as a look).
+function focusAsking(s) {
+  if (!s) return;
+  if (s.runner !== "bg") {
+    focus(s.key);
+    return;
+  }
+  taking = s.key;
+  $("take-over-text").textContent =
+    `${s.name ?? s.key} runs in the background. Take it over, in a tab of its own?`;
+  $("take-over-dialog").showModal();
+}
+
+$("take-over-go").addEventListener("click", () => {
+  const key = taking;
+  taking = null;
+  $("take-over-dialog").close();
+  focus(key);
+});
+$("take-over-cancel").addEventListener("click", () => $("take-over-dialog").close());
+$("take-over-dialog").addEventListener("close", () => (taking = null));
+
 $("focus").addEventListener("click", () => focus(picked));
 actions.setup(() => picked);
-messages.setup(() => {
-  const s = rows().find((r) => r.key === picked);
-  return s ? { key: s.key, name: s.name ?? s.key } : null;
-});
+messages.setup(() => rows().flatMap((r) => (r.name ? [r.name] : [])));
 
 document.addEventListener("keydown", (e) => {
   if (typing(e) || messages.showing()) return;
@@ -118,13 +148,14 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "ArrowUp" || e.key === "k") {
     if (at > 0) picked = all[at - 1].key;
   } else if (e.key === "Enter") {
-    focus(picked);
+    focusAsking(all[at]);
     return;
   } else {
     return;
   }
   e.preventDefault();
   render();
+  history.refresh(picked);
 });
 
 // What the app's Rust side says on its own (a notification's session that
@@ -135,7 +166,9 @@ await listen("look", (event) => {
   look = event.payload;
   render();
   messages.refresh();
+  history.refresh(picked);
 });
 look = (await call("look")) ?? look;
 render();
+history.refresh(picked);
 await approvals.setup();

@@ -175,6 +175,49 @@ button.danger {
   color: var(--bad);
 }
 
+/* What the selected session was told (history.js). */
+
+#history h3 {
+  font-size: inherit;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+
+#history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+#history-list li {
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+
+.said-head {
+  display: flex;
+  gap: 8px;
+}
+
+.said-who {
+  font-weight: 600;
+}
+
+.said-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#history-list .doubt {
+  color: var(--needs);
+}
+
+#take-over-text {
+  max-width: 28em;
+}
+
 #messages {
   padding: 8px 0;
 }
