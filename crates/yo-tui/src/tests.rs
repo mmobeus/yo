@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use yo_proto::{
-    Done, Down, Error, Listing, Pr, Preview, Session, Start, StartOptions, State, Sweep, Verdict,
-    Worktree,
+    Done, Down, Error, Listing, Message, MessageFilter, Pr, Preview, Session, Start, StartOptions,
+    State, Sweep, Verdict, Worktree,
 };
 
 use super::*;
@@ -168,6 +168,9 @@ impl Api for Fake {
     }
     fn start(&mut self, s: &Start) -> Result<Done, Error> {
         self.said(format!("start {:?} {:?}", s.input, s.brief))
+    }
+    fn messages(&mut self, _: &MessageFilter) -> Result<Vec<Message>, Error> {
+        Ok(Vec::new())
     }
 }
 

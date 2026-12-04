@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use yo_proto::{
-    Api, Call, Done, Down, Error, Filter, Listing, Preview, Reply, Start, StartOptions, Sweep,
+    Api, Call, Done, Down, Error, Filter, Listing, Message, MessageFilter, Preview, Reply, Start,
+    StartOptions, Sweep,
 };
 
 #[cfg(test)]
@@ -214,5 +215,10 @@ impl Api for Client {
     fn start(&mut self, start: &Start) -> Result<Done, Error> {
         let start = start.clone();
         expect!(self.call(&Call::Start { start }), Done)
+    }
+
+    fn messages(&mut self, select: &MessageFilter) -> Result<Vec<Message>, Error> {
+        let select = select.clone();
+        expect!(self.call(&Call::Messages { select }), Messages)
     }
 }
