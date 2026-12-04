@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use yo_proto::{Done, Down, Message, MessageFilter, Preview, Start, StartOptions, Sweep};
+use yo_proto::{
+    Done, Down, Message, MessageFilter, Preview, Session, Start, StartOptions, State, Sweep,
+};
 
 use super::*;
 
@@ -144,4 +146,71 @@ fn the_yo_it_runs_is_the_one_beside_its_bundle_else_paths() {
     let bare = dir.0.join("a/b/c/yo-app");
     assert_eq!(yo_beside(Some(&bare)), PathBuf::from("yo"));
     assert_eq!(yo_beside(None), PathBuf::from("yo"));
+}
+
+/// A listing of `(key, state)` rows.
+fn listing(rows: &[(&str, State)]) -> Listing {
+    Listing {
+        rows: rows
+            .iter()
+            .map(|(key, state)| Session {
+                key: (*key).into(),
+                state: *state,
+                state_words: format!("{state:?}"),
+                since: None,
+                name: (*key != "anon").then(|| format!("n-{key}")),
+                title: (*key == "a").then(|| "Fix it".into()),
+                brief: None,
+                repo: None,
+                profile: None,
+                harness: "claude".into(),
+                runner: "iterm".into(),
+                branch: None,
+                pr: None,
+                last_prompt: None,
+                last_tool: None,
+                last_tool_summary: None,
+                last_activity: None,
+                cost_usd: None,
+                context_pct: None,
+                worktree: "/w".into(),
+                started_by: None,
+            })
+            .collect(),
+        ..Listing::default()
+    }
+}
+
+#[test]
+fn only_a_session_that_comes_to_need_you_is_notified() {
+    let first = listing(&[("a", State::NeedsYou), ("b", State::Working)]);
+    // The first look: those waiting already aren't news.
+    assert_eq!(newly_waiting(None, &first), []);
+    let next = listing(&[
+        ("a", State::NeedsYou),
+        ("b", State::Stuck),
+        ("c", State::Idle),
+        ("anon", State::NeedsYou),
+    ]);
+    let notes = newly_waiting(Some(&first), &next);
+    let got: Vec<(&str, &str, &str)> = notes
+        .iter()
+        .map(|n| (n.key.as_str(), n.title.as_str(), n.body.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("b", "yo: n-b needs you", "Stuck"),
+            ("anon", "yo: a session needs you", "NeedsYou"),
+        ]
+    );
+    // Answered, then waiting again: notified again.
+    let answered = listing(&[("a", State::Working)]);
+    let again = listing(&[("a", State::NeedsYou)]);
+    let notes = newly_waiting(Some(&answered), &again);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        (notes[0].title.as_str(), notes[0].body.as_str()),
+        ("yo: n-a needs you", "NeedsYou · Fix it")
+    );
 }

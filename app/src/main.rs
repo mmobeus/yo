@@ -5,7 +5,9 @@
 //! and its menu quits. The window acts on a session too (send, resume, down,
 //! start) and lists the messages between them (actions.rs). The yo API is
 //! in a `yo _api` it starts; the UI can call only the commands in
-//! commands.rs (capabilities/main.json).
+//! commands.rs (capabilities/main.json). While it runs it listens on its
+//! socket (listen.rs), and sends the needs-you notifications yo's hook
+//! sends otherwise (notify.rs).
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -17,6 +19,8 @@ use yo_client::Client;
 use yo_proto::Done;
 
 mod actions;
+mod listen;
+mod notify;
 mod worker;
 
 #[cfg(test)]
@@ -62,7 +66,7 @@ fn toggle(app: &AppHandle) {
     }
 }
 
-fn show(app: &AppHandle) {
+pub(crate) fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -74,6 +78,7 @@ fn main() {
     let exe = std::env::current_exe().ok();
     let yo = worker::yo_beside(exe.as_deref());
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(Latest::default())
         .invoke_handler(tauri::generate_handler![
             look,
@@ -112,9 +117,28 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            // The app notifies only while it holds its socket, which is
+            // when yo's hook leaves it to: otherwise there'd be two, or none.
+            let notifies = match listen::state().map(|s| listen::bind(&s)) {
+                Some(Ok(listener)) => {
+                    listen::serve(listener);
+                    notify::on_click(app.handle());
+                    true
+                }
+                _ => false,
+            };
             let handle = app.handle().clone();
             let api = Box::new(Client::spawn(yo.clone()));
+            let mut seen: Option<yo_proto::Listing> = None;
             let worker = Worker::start(api, EVERY, move |look| {
+                if let Some(listing) = &look.listing {
+                    if notifies && listing.notify {
+                        for n in worker::newly_waiting(seen.as_ref(), listing) {
+                            notify::send(&handle, &n.title, &n.body, &n.key);
+                        }
+                    }
+                    seen = Some(listing.clone());
+                }
                 let _ = tray.set_title(Some(look.title()));
                 let _ = handle.emit_to("main", "look", &look);
                 if let Ok(mut latest) = handle.state::<Latest>().0.lock() {

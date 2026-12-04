@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use yo_proto::{Api, Error, Filter, Listing};
+use yo_proto::{Api, Error, Filter, Listing, Session, State};
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +46,46 @@ impl Look {
             (None, None) => "yo".into(),
         }
     }
+}
+
+/// A notification to show: a session that's come to need you.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub key: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// Whether a session is waiting on a person, as the menu bar counts it.
+fn waiting(s: &Session) -> bool {
+    matches!(s.state, State::NeedsYou | State::Stuck)
+}
+
+/// The sessions waiting on a person in `next` that weren't in `before`,
+/// the last listing seen, worded as yo's hook words its notification:
+/// `yo: NAME needs you`, then the state and the title. Nothing for the
+/// first listing, whose waiting sessions were notified of already, or
+/// counted in the title.
+pub fn newly_waiting(before: Option<&Listing>, next: &Listing) -> Vec<Note> {
+    let Some(before) = before else {
+        return Vec::new();
+    };
+    let was = |key: &str| before.rows.iter().any(|s| s.key == key && waiting(s));
+    next.rows
+        .iter()
+        .filter(|s| waiting(s) && !was(&s.key))
+        .map(|s| Note {
+            key: s.key.clone(),
+            title: match &s.name {
+                Some(name) => format!("yo: {name} needs you"),
+                None => "yo: a session needs you".into(),
+            },
+            body: match &s.title {
+                Some(t) => format!("{} · {t}", s.state_words),
+                None => s.state_words.clone(),
+            },
+        })
+        .collect()
 }
 
 type Job = Box<dyn FnOnce(&mut dyn Api) + Send>;
