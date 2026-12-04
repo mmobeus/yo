@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use yo_proto::{Message, MessageFilter, Session, State, Verdict, Worktree};
+use yo_proto::{Message, MessageFilter, Said, Session, State, Verdict, Worktree};
 
 use super::*;
 
@@ -112,6 +112,15 @@ impl Api for Echo {
             text: "line one\nline \"two\"".into(),
         }])
     }
+    fn history(&mut self, key: &str) -> Result<Vec<Said>, Error> {
+        self.asked(format!("history {key}"));
+        Ok(vec![Said {
+            ts: 9000,
+            what: "brief".into(),
+            text: "line one\nline \"two\"".into(),
+            message: None,
+        }])
+    }
 }
 
 /// A [`Client`] over a pipe to `api`, [`serve`]d on a thread.
@@ -168,10 +177,13 @@ fn every_call_reaches_the_api_and_its_answer_comes_back() {
     let messages = c.messages(&select).unwrap();
     assert_eq!(messages[0].text, "line one\nline \"two\"");
     assert_eq!(messages[0].from, None);
+    let history = c.history("a").unwrap();
+    assert_eq!(history[0].what, "brief");
+    assert_eq!(history[0].text, "line one\nline \"two\"");
     drop(c);
     // The end of its input ends the server.
     server.join().unwrap().unwrap();
-    assert_eq!(echo.0.lock().unwrap().len(), 11);
+    assert_eq!(echo.0.lock().unwrap().len(), 12);
 }
 
 #[test]

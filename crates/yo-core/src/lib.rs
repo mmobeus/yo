@@ -26,6 +26,7 @@ pub mod fake;
 pub mod git;
 pub mod github;
 pub mod harness;
+pub mod history;
 pub mod ledger;
 pub mod machine;
 pub mod messages;

@@ -4,7 +4,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use yo_core::fake::{FakeSys, TempDir};
 use yo_proto::{
-    Done, Down, Error, Filter, Listing, Message, MessageFilter, Preview, Start, StartOptions, Sweep,
+    Done, Down, Error, Filter, Listing, Message, MessageFilter, Preview, Said, Start, StartOptions,
+    Sweep,
 };
 
 use super::*;
@@ -348,6 +349,9 @@ impl Api for Rec {
     }
     fn messages(&mut self, _: &MessageFilter) -> Result<Vec<Message>, Error> {
         unreachable!("yo mcp reads messages from the core")
+    }
+    fn history(&mut self, _: &str) -> Result<Vec<Said>, Error> {
+        unreachable!("yo mcp has no history tool")
     }
 }
 
