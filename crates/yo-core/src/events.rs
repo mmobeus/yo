@@ -236,6 +236,13 @@ pub fn on_unless_off(value: Option<&str>) -> Option<bool> {
     }
 }
 
+/// Whether a session needing a person raises a notification
+/// (`defaults.notify`, `YO_NOTIFY`), by the hook's rule: `yo app` goes by
+/// it too.
+pub fn notifies(sys: &dyn Sys, paths: &Paths) -> bool {
+    Settings::load(sys, paths).notify
+}
+
 /// The settings the hook goes by, which it reads alone of the config.
 struct Settings {
     /// Whether to keep prompt and tool text.
@@ -306,7 +313,10 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
                 }
             }
             let settings = Settings::load(&*sys, &paths);
-            if let (EventKind::NeedsInput { why }, true) = (&kind, settings.notify) {
+            // While `yo app` runs it notifies, so there's one per event.
+            if let (EventKind::NeedsInput { why }, true) = (&kind, settings.notify)
+                && !crate::approvals::app_runs(&*sys, &paths)
+            {
                 notify(&*sys, rec.as_ref(), why);
             }
             record(&*sys, &paths, h.name(), session, kind, &settings);

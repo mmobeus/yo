@@ -797,3 +797,11 @@ fn messages_are_yo_messages_lines_picked_by_session(way: Way) {
     assert_eq!(only, [line("a", "b", "ping")]);
 }
 both!(messages_are_yo_messages_lines_picked_by_session);
+
+fn a_listing_says_whether_sessions_needing_you_are_notified(way: Way) {
+    let (_t, mut local, sys) = local_with(way, &[("a", "api", "claude")]);
+    assert!(local.sessions(&Filter::default()).unwrap().notify);
+    sys.set_env("YO_NOTIFY", "false");
+    assert!(!local.sessions(&Filter::default()).unwrap().notify);
+}
+both!(a_listing_says_whether_sessions_needing_you_are_notified);

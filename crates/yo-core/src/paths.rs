@@ -24,7 +24,8 @@ impl Paths {
         let config = sys
             .env_nonempty("YO_CONFIG")
             .map_or_else(|| config_dir.join("config.json"), PathBuf::from);
-        let state = xdg(sys, &home, "XDG_STATE_HOME", ".local/state").join("yo");
+        let xdg_state = sys.env("XDG_STATE_HOME");
+        let state = yo_proto::paths::state_dir(xdg_state.as_deref(), &home);
         Paths {
             config,
             config_dir,
@@ -55,6 +56,11 @@ impl Paths {
 
     pub fn machine_id(&self) -> PathBuf {
         self.state.join("machine-id")
+    }
+
+    /// The socket `yo app` listens on while it runs.
+    pub fn app_socket(&self) -> PathBuf {
+        yo_proto::paths::app_socket(&self.state)
     }
 }
 

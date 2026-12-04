@@ -14,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod paths;
+
 /// The yo API. Nothing above it knows which implementation it has.
 pub trait Api: Send {
     /// One look at the sessions, those `filter` keeps, in `yo sessions`'
@@ -108,6 +110,11 @@ pub struct Listing {
     pub harnesses: Vec<String>,
     /// When it was looked at (unix seconds), for saying how long ago.
     pub now: i64,
+    /// Whether a session coming to need you is notified
+    /// (`defaults.notify`), as yo's hook decides it: the app's
+    /// notifications go by it.
+    #[serde(default)]
+    pub notify: bool,
 }
 
 /// A session's state, as `yo sessions` lists it.

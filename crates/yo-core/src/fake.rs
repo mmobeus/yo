@@ -70,7 +70,8 @@ impl FakeSys {
 
     /// A fake app-server (JSON-RPC, as Codex's) listening on `path`: each
     /// request is answered with what [`FakeSys::reply`] set for its method
-    /// (else an error), after a notification a client must skip.
+    /// (else an error), after a notification a client must skip. Also what
+    /// [`Sys::listening`] sees, as the app's socket.
     pub fn listen(&self, path: &Path) {
         lock(&self.server.listening).push(path.to_path_buf());
     }
@@ -331,6 +332,12 @@ impl Sys for FakeSys {
         for (_, tty, pid) in hooks.extract_if(.., |(at, _, _)| *at == d) {
             self.set_foreground(&tty, pid);
         }
+    }
+
+    /// Whether [`FakeSys::listen`] (or `listen_bare`) set something
+    /// listening on `path`.
+    fn listening(&self, path: &Path) -> bool {
+        lock(&self.server.listening).iter().any(|p| p == path)
     }
 
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {

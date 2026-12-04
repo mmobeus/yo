@@ -58,6 +58,14 @@ pub trait Sys: Send + Sync {
     fn read_answer(&self) -> Option<String> {
         None
     }
+    /// Whether something accepts a connection on Unix socket `path`. It's
+    /// closed at once, with nothing sent. Nothing, unless a `Sys` says
+    /// otherwise.
+    fn listening(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+
     /// A connection to the WebSocket server listening on Unix socket
     /// `path` (Codex's app-server). Refused unless a `Sys` says otherwise.
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
@@ -300,6 +308,10 @@ impl Sys for RealSys {
     fn interactive(&self) -> bool {
         use std::io::IsTerminal;
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    }
+
+    fn listening(&self, path: &Path) -> bool {
+        std::os::unix::net::UnixStream::connect(path).is_ok()
     }
 
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
