@@ -56,6 +56,13 @@ impl Paths {
     pub fn machine_id(&self) -> PathBuf {
         self.state.join("machine-id")
     }
+
+    /// The socket `yo app` listens on while it runs, in a directory of
+    /// its own, `0700`. `yo app` hands the app this path
+    /// (`YO_APP_SOCKET`), so the rule stays here.
+    pub fn app_socket(&self) -> PathBuf {
+        self.state.join("app").join("app.sock")
+    }
 }
 
 fn xdg(sys: &dyn Sys, home: &Path, var: &str, fallback: &str) -> PathBuf {

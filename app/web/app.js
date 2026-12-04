@@ -125,6 +125,10 @@ document.addEventListener("keydown", (e) => {
   render();
 });
 
+// What the app's Rust side says on its own (a notification's session that
+// couldn't be focused).
+await listen("said", (event) => say(String(event.payload)));
+
 await listen("look", (event) => {
   look = event.payload;
   render();

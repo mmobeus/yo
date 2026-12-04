@@ -155,6 +155,7 @@ impl Api for Local {
             repos: repos.into_iter().collect(),
             harnesses: harnesses.into_iter().collect(),
             now: self.ctx.sys.unix_now(),
+            notify: yo_core::events::notifies(&*self.ctx.sys, &self.ctx.paths),
         })
     }
 

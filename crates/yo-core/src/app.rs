@@ -3,7 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+use crate::paths::Paths;
 use crate::sys::{CommandSpec, Sys};
+
+/// Where the app listens while it runs, as `yo app` tells it: yo's own
+/// [`Paths::app_socket`], so the app (which links no yo-core) needn't know
+/// the rule for yo's state directory. Without it the app doesn't listen,
+/// and yo's hook goes on notifying.
+pub const APP_SOCKET: &str = "YO_APP_SOCKET";
 
 /// What `yo app` passes on to the app, which starts its own `yo _api`
 /// with them: the settings yo reads, and where its programs are. An app
@@ -79,6 +86,11 @@ fn command(sys: &dyn Sys, exe: &Path) -> Result<CommandSpec> {
             cmd.args.push(format!("{key}={value}"));
         }
     }
+    cmd.args.push("--env".into());
+    cmd.args.push(format!(
+        "{APP_SOCKET}={}",
+        Paths::new(sys).app_socket().display()
+    ));
     cmd.args.push(bundle.to_string_lossy().into_owned());
     Ok(cmd)
 }
@@ -124,6 +136,11 @@ mod tests {
         );
         assert!(passed.contains(&"YO_CONFIG=/tmp/c.json"), "{cmd:?}");
         assert!(passed.contains(&"XDG_STATE_HOME=/tmp/s"), "{cmd:?}");
+        // Where to listen, by yo's own rule for its state directory.
+        assert!(
+            passed.contains(&"YO_APP_SOCKET=/tmp/s/yo/app/app.sock"),
+            "{cmd:?}"
+        );
         assert!(
             !cmd.args.iter().any(|a| a.starts_with("CLAUDE_CODE")
                 || a.starts_with("ITERM")

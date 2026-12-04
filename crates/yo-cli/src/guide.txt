@@ -315,7 +315,9 @@ Usage:
                        its buttons send it a message, resume it or tear it
                        down (shown first). New session starts one from a
                        form, its brief in a text box; Messages shows yo
-                       messages. It's yo.app beside this yo (cargo xtask
+                       messages. While it runs it sends the needs-you
+                       notifications, and a click on one focuses that
+                       session. It's yo.app beside this yo (cargo xtask
                        app builds one).
   yo mcp               yo's tools (sessions, messages, start, send, down)
                        for Claude and Codex over MCP, on stdin and stdout,

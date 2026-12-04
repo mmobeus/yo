@@ -281,6 +281,10 @@ brings the session forward. Elsewhere it's shown through `notify-send`
 (libnotify), where that's installed; without it, there's none. Claude Code can notify you itself too
 (`preferredNotifChannel`), so you may get two.
 
+While [`yo app`](#yo-app) runs, the app notifies instead, and the hook
+doesn't, so there's one per session: clicking the app's brings the
+session's tab to the front.
+
 ### `yo app`
 
 A menu bar app, macOS only, with no Dock icon. Its title is `yo`, then
@@ -318,6 +322,18 @@ started once from a shell, where yo asks where it goes.
 with them, every message or only the selected session's (as
 `yo messages NAME`).
 
+While it runs, the app sends the [notification](#notifications) when a
+session comes to need you (`needs you` or `waiting?`): `yo: NAME needs
+you`, with its state as `yo sessions` says it and its title. The hook
+leaves it to the app: the app listens on `app/app.sock` in yo's state
+directory (`0700`), which `yo app` tells it as `YO_APP_SOCKET`, and the
+hook checks whether that answers. An app opened other than by `yo app`
+doesn't listen, and the hook notifies as before. Clicking one brings the session's tab to the
+front; one that's stopped since shows the window, with why. It goes by
+`defaults.notify` (and `YO_NOTIFY`) as the hook does. Sessions already
+waiting when the app starts aren't notified again. macOS lists the
+notifications under yo, and asks the first time whether yo may send them.
+
 `yo app` opens `yo.app` from beside the `yo` it runs (`open`), started if
 it isn't running, its window shown if it is. With none there, it says how
 to build one: for now `cargo xtask app`, in a checkout, puts one beside
@@ -326,7 +342,7 @@ to build one: for now `cargo xtask app`, in a checkout, puts one beside
 version. It's started with the settings `yo app` had: `HOME`, `PATH`,
 `SHELL`, `EDITOR`, `VISUAL`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
 `CODEX_HOME`, and the `YO_*` settings (`YO_CONFIG`, `YO_DRY_LAUNCH`, ...),
-but never a session's own (`CLAUDE_CODE_SESSION_ID`, `ITERM_SESSION_ID`,
+with `YO_APP_SOCKET`, where to listen, but never a session's own (`CLAUDE_CODE_SESSION_ID`, `ITERM_SESSION_ID`,
 `TMUX`, ...). An app that's already running keeps the ones it started
 with: quit it to change them.
 

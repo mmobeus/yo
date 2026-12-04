@@ -108,6 +108,11 @@ pub struct Listing {
     pub harnesses: Vec<String>,
     /// When it was looked at (unix seconds), for saying how long ago.
     pub now: i64,
+    /// Whether a session coming to need you is notified
+    /// (`defaults.notify`), as yo's hook decides it: the app's
+    /// notifications go by it.
+    #[serde(default)]
+    pub notify: bool,
 }
 
 /// A session's state, as `yo sessions` lists it.

@@ -261,6 +261,17 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
         [["yo: a session needs you", "permission prompt"]]
     );
 
+    // While `yo app` runs (its socket answers), it notifies, not the hook;
+    // the event is logged still.
+    let (_t, sys, paths) = sandbox();
+    sys.listen(&paths.app_socket());
+    hook(sys.clone(), None, ASKS);
+    assert!(notifications(&sys).is_empty());
+    assert_eq!(lines(&paths)[0]["kind"], "needs_input");
+    sys.unlisten(&paths.app_socket());
+    hook(sys.clone(), None, ASKS);
+    assert_eq!(notifications(&sys).len(), 1);
+
     for (file, env) in [
         (Some(r#"{"defaults": {"notify": false}}"#), None),
         (Some(r#"{"defaults": {"notify": true}}"#), Some("false")),
