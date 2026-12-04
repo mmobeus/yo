@@ -423,17 +423,23 @@ serve the same calls). So:
 - **Notifications:** the app's, through `tauri-plugin-notification`
   (2.8), sent from Rust only (the UI is granted none of the plugin's
   commands). It notifies a session that's come to need you since the last
-  look (`needs you` or `waiting?`), none for the first look, worded as
-  the hook words its own, and only when the listing's `notify` says so:
+  look (`needs you` or `waiting?`, as the menu bar counts; the hook
+  notifies only `needs you`, from its event), none for the first look,
+  titled as the hook titles its own (`yo: NAME needs you`) but with the
+  state as `yo sessions` says it (`needs you: permission`) where the hook
+  has the event's reason, since a look has no event (`worker::notes`), and
+  only when the listing's `notify` says so:
   `Listing::notify` is new, `defaults.notify` and `YO_NOTIFY` read by the
   hook's own rule in `yo-local`, so the app reads no config. A click
   (`tap`, the notification carrying the session's key) focuses the
   session through the API; one that can't be focused shows the window,
   with why.
 - **One notification, not two:** the app listens on `<state>/app/app.sock`
-  (`yo_proto::paths::app_socket`; `yo_proto::paths::state_dir` is now the
-  one place the state directory's rule lives, for yo-core and the app
-  alike), in a `0700` directory, the socket `0600`, a stale one removed
+  (yo-core's `Paths::app_socket`), handed to it by `yo app` as
+  `YO_APP_SOCKET` beside the settings it passes on, so the rule for the
+  state directory stays in yo-core and yo-proto stays types only; an app
+  opened some other way doesn't listen, and the hook goes on notifying.
+  The socket is in a `0700` directory, itself `0600`, a stale one removed
   first, and refused while another app answers on it (`app/src/listen.rs`).
   For now it accepts each connection and closes it; the approvals step
   takes it over. The hook skips its own notification when

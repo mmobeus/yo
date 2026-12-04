@@ -61,13 +61,16 @@ fn waiting(s: &Session) -> bool {
     matches!(s.state, State::NeedsYou | State::Stuck)
 }
 
-/// The sessions waiting on a person in `next` that weren't in `before`,
-/// the last listing seen, worded as yo's hook words its notification:
-/// `yo: NAME needs you`, then the state and the title. Nothing for the
-/// first listing, whose waiting sessions were notified of already, or
-/// counted in the title.
-pub fn newly_waiting(before: Option<&Listing>, next: &Listing) -> Vec<Note> {
-    let Some(before) = before else {
+/// The notifications to show for `next`, the listing just seen, after
+/// `before`, the last one: none unless the app `holds` its socket (else
+/// yo's hook notifies) and the listing's `notify` is on; else one for each
+/// session waiting on a person (`needs you` or `waiting?`, as the menu bar
+/// counts) that wasn't before, titled as yo's hook titles its own
+/// (`yo: NAME needs you`), then its state as `yo sessions` says it and its
+/// title. None for the first listing, whose waiting sessions were
+/// notified of already, or are counted in the menu bar.
+pub fn notes(before: Option<&Listing>, next: &Listing, holds: bool) -> Vec<Note> {
+    let Some(before) = before.filter(|_| holds && next.notify) else {
         return Vec::new();
     };
     let was = |key: &str| before.rows.iter().any(|s| s.key == key && waiting(s));

@@ -119,7 +119,7 @@ fn main() {
                 .build(app)?;
             // The app notifies only while it holds its socket, which is
             // when yo's hook leaves it to: otherwise there'd be two, or none.
-            let notifies = match listen::state().map(|s| listen::bind(&s)) {
+            let holds = match listen::socket().map(|s| listen::bind(&s)) {
                 Some(Ok(listener)) => {
                     listen::serve(listener);
                     notify::on_click(app.handle());
@@ -132,10 +132,8 @@ fn main() {
             let mut seen: Option<yo_proto::Listing> = None;
             let worker = Worker::start(api, EVERY, move |look| {
                 if let Some(listing) = &look.listing {
-                    if notifies && listing.notify {
-                        for n in worker::newly_waiting(seen.as_ref(), listing) {
-                            notify::send(&handle, &n.title, &n.body, &n.key);
-                        }
+                    for n in worker::notes(seen.as_ref(), listing, holds) {
+                        notify::send(&handle, &n.title, &n.body, &n.key);
                     }
                     seen = Some(listing.clone());
                 }

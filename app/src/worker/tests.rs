@@ -177,6 +177,7 @@ fn listing(rows: &[(&str, State)]) -> Listing {
                 started_by: None,
             })
             .collect(),
+        notify: true,
         ..Listing::default()
     }
 }
@@ -185,15 +186,15 @@ fn listing(rows: &[(&str, State)]) -> Listing {
 fn only_a_session_that_comes_to_need_you_is_notified() {
     let first = listing(&[("a", State::NeedsYou), ("b", State::Working)]);
     // The first look: those waiting already aren't news.
-    assert_eq!(newly_waiting(None, &first), []);
+    assert_eq!(notes(None, &first, true), []);
     let next = listing(&[
         ("a", State::NeedsYou),
         ("b", State::Stuck),
         ("c", State::Idle),
         ("anon", State::NeedsYou),
     ]);
-    let notes = newly_waiting(Some(&first), &next);
-    let got: Vec<(&str, &str, &str)> = notes
+    let shown = notes(Some(&first), &next, true);
+    let got: Vec<(&str, &str, &str)> = shown
         .iter()
         .map(|n| (n.key.as_str(), n.title.as_str(), n.body.as_str()))
         .collect();
@@ -207,10 +208,25 @@ fn only_a_session_that_comes_to_need_you_is_notified() {
     // Answered, then waiting again: notified again.
     let answered = listing(&[("a", State::Working)]);
     let again = listing(&[("a", State::NeedsYou)]);
-    let notes = newly_waiting(Some(&answered), &again);
-    assert_eq!(notes.len(), 1);
+    let shown = notes(Some(&answered), &again, true);
+    assert_eq!(shown.len(), 1);
     assert_eq!(
-        (notes[0].title.as_str(), notes[0].body.as_str()),
+        (shown[0].title.as_str(), shown[0].body.as_str()),
         ("yo: n-a needs you", "NeedsYou · Fix it")
     );
+}
+
+#[test]
+fn nothing_is_notified_unless_the_app_holds_its_socket_and_notify_is_on() {
+    let before = listing(&[("a", State::Working)]);
+    let next = listing(&[("a", State::NeedsYou)]);
+    assert_eq!(notes(Some(&before), &next, true).len(), 1);
+    // yo's hook notifies, then.
+    assert_eq!(notes(Some(&before), &next, false), []);
+    // `defaults.notify` off.
+    let off = Listing {
+        notify: false,
+        ..next.clone()
+    };
+    assert_eq!(notes(Some(&before), &off, true), []);
 }
