@@ -26,7 +26,7 @@ as `--flag=value` or `--flag value`.
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
 | `yo messages [SESSION] [--from=SESSION] [-o json] [--watch]` | the messages between sessions, oldest first: who sent each to whom, how, and whether yo could confirm who sent it ([`yo messages`](#yo-messages)) |
 | `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
-| `yo app` | open the menu bar app, macOS only: how many sessions need you, the sessions, and focus ([`yo app`](#yo-app)) |
+| `yo app` | open the menu bar app, macOS only: how many sessions need you, the sessions, focus, send, resume, down, start, and messages ([`yo app`](#yo-app)) |
 | `yo mcp` | serve yo's tools (sessions, messages, start, send, down) to Claude or Codex over MCP, on stdin and stdout; `yo setup` registers it ([`yo mcp`](#yo-mcp)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a Claude [background session](#background-sessions) starts again in the background (a Codex one needs nothing: it starts again when taken over or sent to); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
@@ -292,6 +292,31 @@ or a double click brings that session's tab to the front, as `yo NAME`
 does a running one, and puts the window away; one that isn't running is
 refused with the reason underneath. ↑ ↓ or `j` `k` move. Closing the
 window puts it away; its menu (a right click) quits the app.
+
+The pane acts on the selected session too, through the same calls as
+`yo tui`, with what yo says underneath:
+
+- **Send** (or ⌘↩ in the box) sends the message, as
+  `yo NAME --no-focus 'text'` does: typed into its tab, which stays where
+  it is, or the session resumed with it if it isn't running. A message of
+  many lines goes as it is, with nothing to quote.
+- **Resume** reopens one that isn't running, as `yo resume NAME` does.
+- **Down…** shows what `yo down NAME --dry-run` would say, with Down to go
+  ahead; **Down its sessions…** does the same for those it started
+  (`--children`), tearing down only those the preview listed. Both are
+  planned as `--yes` plans them, so a session still working, or
+  uncommitted work, is refused.
+
+**New session…** starts one from a form: the repo or profile, the
+harness, a name or an issue's or PR's URL (none for a name of its own), a
+title, a model, whether it runs in the background (`--bg`), and the brief
+in a text box. It's started as `yo --repo=REPO NAME 'brief'` starts one,
+refused as that refuses; a repo that isn't registered is refused, to be
+started once from a shell, where yo asks where it goes.
+
+**Messages** shows `yo messages` in place of the sessions, looked at again
+with them, every message or only the selected session's (as
+`yo messages NAME`).
 
 `yo app` opens `yo.app` from beside the `yo` it runs (`open`), started if
 it isn't running, its window shown if it is. With none there, it says how

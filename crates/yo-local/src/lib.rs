@@ -17,8 +17,8 @@ use yo_core::runner::{LaunchSpec, Launched, Runners, Shown};
 use yo_core::status::{self, Lister, SessionStatus, Status, Want};
 use yo_core::sweep::{self, SweepOpts, plan_sweep};
 use yo_proto::{
-    Api, Done, Down, Error, Filter, Listing, Pr, Preview, Session, Start, StartOptions, State,
-    Sweep, Verdict, Worktree,
+    Api, Done, Down, Error, Filter, Listing, Message, MessageFilter, Pr, Preview, Session, Start,
+    StartOptions, State, Sweep, Verdict, Worktree,
 };
 
 /// The yo API over this machine's ledger, harnesses and runner.
@@ -418,6 +418,27 @@ impl Api for Local {
             notes.push(format!("started {n}."));
         }
         Ok(Done { notes })
+    }
+
+    fn messages(&mut self, select: &MessageFilter) -> Result<Vec<Message>, Error> {
+        // As `yo messages` does: the ids harnesses reported since, first,
+        // so a session is found by them.
+        self.ctx.learn_ids();
+        let sel = yo_core::messages::Select {
+            session: select.session.clone(),
+            from: select.from.clone(),
+        };
+        Ok(yo_core::messages::list(&self.ctx, &sel)
+            .into_iter()
+            .map(|m| Message {
+                ts: m.ts,
+                from: m.from,
+                to: m.to,
+                via: m.via.name().to_string(),
+                state: m.state.name().to_string(),
+                text: m.text,
+            })
+            .collect())
     }
 }
 

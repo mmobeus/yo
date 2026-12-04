@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use yo_proto::{Session, State, Verdict, Worktree};
+use yo_proto::{Message, MessageFilter, Session, State, Verdict, Worktree};
 
 use super::*;
 
@@ -101,6 +101,17 @@ impl Api for Echo {
     fn start(&mut self, start: &Start) -> Result<Done, Error> {
         self.done(format!("start {:?}", start.brief))
     }
+    fn messages(&mut self, select: &MessageFilter) -> Result<Vec<Message>, Error> {
+        self.asked(format!("messages {select:?}"));
+        Ok(vec![Message {
+            ts: 9000,
+            from: None,
+            to: "a".into(),
+            via: "typed".into(),
+            state: "sent".into(),
+            text: "line one\nline \"two\"".into(),
+        }])
+    }
 }
 
 /// A [`Client`] over a pipe to `api`, [`serve`]d on a thread.
@@ -150,10 +161,17 @@ fn every_call_reaches_the_api_and_its_answer_comes_back() {
         c.start(&start).unwrap().notes,
         [r#"start "it's \"quoted\" $(not run)""#]
     );
+    let select = MessageFilter {
+        session: Some("a".into()),
+        from: None,
+    };
+    let messages = c.messages(&select).unwrap();
+    assert_eq!(messages[0].text, "line one\nline \"two\"");
+    assert_eq!(messages[0].from, None);
     drop(c);
     // The end of its input ends the server.
     server.join().unwrap().unwrap();
-    assert_eq!(echo.0.lock().unwrap().len(), 10);
+    assert_eq!(echo.0.lock().unwrap().len(), 11);
 }
 
 #[test]

@@ -2,8 +2,10 @@
 //!
 //! A menu bar app (no Dock icon): its title is how many sessions need you,
 //! a click shows the window (the session list, a detail pane, and focus),
-//! and its menu quits. The yo API is in a `yo _api` it starts; the UI can
-//! call only `look` and `focus` (capabilities/main.json).
+//! and its menu quits. The window acts on a session too (send, resume, down,
+//! start) and lists the messages between them (actions.rs). The yo API is
+//! in a `yo _api` it starts; the UI can call only the commands in
+//! commands.rs (capabilities/main.json).
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -14,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use yo_client::Client;
 use yo_proto::Done;
 
+mod actions;
 mod worker;
 
 #[cfg(test)]
@@ -29,7 +32,7 @@ const EVERY: Duration = Duration::from_secs(2);
 struct Latest(Mutex<Look>);
 
 /// The thread with the API.
-struct Link(Worker);
+pub(crate) struct Link(Worker);
 
 /// The latest look at the sessions.
 #[tauri::command]
@@ -40,12 +43,7 @@ fn look(latest: tauri::State<'_, Latest>) -> Look {
 /// Brings session `key`'s tab to the front, and puts the window away.
 #[tauri::command]
 async fn focus(app: AppHandle, key: String) -> Result<Done, String> {
-    let call = tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
-        move || app.state::<Link>().0.call(move |api| api.focus(&key))
-    });
-    let done = call.await.map_err(|e| e.to_string())?.and_then(|r| r);
-    let done = done.map_err(|e| e.0)?;
+    let done = actions::on_api(&app, move |api| api.focus(&key)).await?;
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
@@ -77,7 +75,17 @@ fn main() {
     let yo = worker::yo_beside(exe.as_deref());
     let app = tauri::Builder::default()
         .manage(Latest::default())
-        .invoke_handler(tauri::generate_handler![look, focus])
+        .invoke_handler(tauri::generate_handler![
+            look,
+            focus,
+            actions::send,
+            actions::resume,
+            actions::preview,
+            actions::down,
+            actions::options,
+            actions::start,
+            actions::messages
+        ])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use yo_core::fake::{FakeSys, TempDir};
-use yo_proto::{Done, Down, Error, Filter, Listing, Preview, Start, StartOptions, Sweep};
+use yo_proto::{
+    Done, Down, Error, Filter, Listing, Message, MessageFilter, Preview, Start, StartOptions, Sweep,
+};
 
 use super::*;
 
@@ -343,6 +345,9 @@ impl Api for Rec {
     fn start(&mut self, s: &Start) -> Result<Done, Error> {
         self.asked.push(format!("{s:?}"));
         Ok(Done::default())
+    }
+    fn messages(&mut self, _: &MessageFilter) -> Result<Vec<Message>, Error> {
+        unreachable!("yo mcp reads messages from the core")
     }
 }
 

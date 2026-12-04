@@ -759,3 +759,41 @@ fn start_with_no_name_is_unnamed_and_a_taken_name_still_creates(way: Way) {
     );
 }
 both!(start_with_no_name_is_unnamed_and_a_taken_name_still_creates);
+
+fn messages_are_yo_messages_lines_picked_by_session(way: Way) {
+    let (_t, mut local, sys) = local_with(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
+    // `b` gets a message from `a`, then `a` one from `x`, which yo doesn't
+    // know: each only claimed, since neither sender logged sending it.
+    // (Which are confirmed is the core's, and tested there.)
+    for (session, from, text) in [("s-b", "a", "ping"), ("s-a", "x", "hi \"a\"")] {
+        let got = serde_json::json!({"hook_event_name": "UserPromptSubmit", "session_id": session,
+            "prompt": format!("<cross-session-message from-name=\"{from}\">\n{text}\n</cross-session-message>")});
+        yo_core::events::hook(sys.clone(), None, &got.to_string());
+    }
+    let brief = |m: &Message| {
+        let from = m.from.clone().unwrap_or_default();
+        [
+            from,
+            m.to.clone(),
+            m.via.clone(),
+            m.state.clone(),
+            m.text.clone(),
+        ]
+    };
+    let line =
+        |from: &str, to: &str, text: &str| [from, to, "peer", "claimed", text].map(str::to_string);
+    let all: Vec<_> = local
+        .messages(&MessageFilter::default())
+        .unwrap()
+        .iter()
+        .map(brief)
+        .collect();
+    assert_eq!(all, [line("a", "b", "ping"), line("x", "a", "hi \"a\"")]);
+    let to_b = MessageFilter {
+        session: Some("b".into()),
+        from: None,
+    };
+    let only: Vec<_> = local.messages(&to_b).unwrap().iter().map(brief).collect();
+    assert_eq!(only, [line("a", "b", "ping")]);
+}
+both!(messages_are_yo_messages_lines_picked_by_session);

@@ -1,11 +1,18 @@
 {
   "identifier": "main",
-  "description": "The window: the session list and focus, and the listing pushed to it. Nothing else.",
+  "description": "The window: the session list, focus, the actions on a session (send, resume, down, start), the messages, and the listing pushed to it. Nothing else.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-look",
-    "allow-focus"
+    "allow-focus",
+    "allow-send",
+    "allow-resume",
+    "allow-preview",
+    "allow-down",
+    "allow-options",
+    "allow-start",
+    "allow-messages"
   ]
 }

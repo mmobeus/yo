@@ -145,8 +145,10 @@ written in your editor, which makes a brief of many lines easy; see
 [`yo tui`](reference.md#yo-tui).
 
 On macOS, `yo app` opens a menu bar app whose title says how many sessions
-need you (`yo 2`). A click shows the same list, and Focus takes you to a
-session's tab; see [`yo app`](reference.md#yo-app).
+need you (`yo 2`). A click shows the same list: Focus takes you to a
+session's tab, and the pane sends it a message, resumes it or tears it
+down (shown first). New session starts one with its brief in a text box,
+and Messages shows `yo messages`; see [`yo app`](reference.md#yo-app).
 
 What each was last doing and has used comes from an event log yo keeps for
 Claude sessions (`--columns=state,name,activity,cost,prompt` picks among it).

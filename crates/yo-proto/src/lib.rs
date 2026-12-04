@@ -1,9 +1,9 @@
 //! The yo API: its trait and types, shared by the daemon and its clients.
 //!
-//! Minimal, shaped by what `yo tui` calls: a look at the sessions, bringing
-//! one's tab to the front, sending one a message, resuming one, tearing
-//! one down (or those it started), sweeping worktrees, and starting one.
-//! Its
+//! Minimal, shaped by what `yo tui` and `yo app` call: a look at the
+//! sessions, bringing one's tab to the front, sending one a message,
+//! resuming one, tearing one down (or those it started), sweeping
+//! worktrees, starting one, and the messages between them. Its
 //! implementations are `yo-local` (in process, over yo-core) and
 //! `yo-client` (over a pipe to a `yo _api`, which serves `yo-local`; the
 //! daemon's socket from phase 7). [`Call`] and [`Reply`] are what travels.
@@ -58,6 +58,10 @@ pub trait Api: Send {
     /// other flags [`Start`] has) does: planned and refused by the same
     /// code.
     fn start(&mut self, start: &Start) -> Result<Done, Error>;
+
+    /// The messages between sessions that `select` picks, oldest first,
+    /// as `yo messages` lists them.
+    fn messages(&mut self, select: &MessageFilter) -> Result<Vec<Message>, Error>;
 }
 
 /// What went wrong, in words for a person.
@@ -290,6 +294,36 @@ pub struct Start {
     pub from: Option<String>,
 }
 
+/// Which messages to list, as `yo messages` picks them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageFilter {
+    /// Only those to or from this session (by any name it goes by).
+    pub session: Option<String>,
+    /// Only those to or from this session or one it started (`--from`).
+    pub from: Option<String>,
+}
+
+/// One message between sessions, a line of `yo messages`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    /// Unix milliseconds: when it was sent, else when it was received.
+    pub ts: i64,
+    /// Its sender's name: for a claimed message, the name its text claims.
+    /// `None`: sent by a person, from a shell or an app.
+    pub from: Option<String>,
+    pub to: String,
+    /// How it went, as `yo messages` says it: `peer`, `typed`,
+    /// `background` or `relay`.
+    pub via: String,
+    /// What yo knows of its sender and delivery, as `yo messages` says
+    /// it: `confirmed`, `claimed`, `sent` or `not sent`.
+    pub state: String,
+    /// Empty when event text is off.
+    pub text: String,
+}
+
 /// One call to the [`Api`], as it travels to an implementation in another
 /// process (`yo _api`, through `yo-client`): a line of JSON each way, one
 /// call and then its [`Reply`].
@@ -306,6 +340,7 @@ pub enum Call {
     Sweep { paths: Vec<String> },
     StartOptions,
     Start { start: Start },
+    Messages { select: MessageFilter },
 }
 
 /// What a [`Call`] gave: the method's value, or its error.
@@ -317,6 +352,7 @@ pub enum Reply {
     Preview(Preview),
     Sweep(Sweep),
     StartOptions(StartOptions),
+    Messages(Vec<Message>),
     Error(Error),
 }
 
@@ -337,6 +373,7 @@ impl Call {
             Call::Sweep { paths } => reply(api.sweep(paths), Reply::Done),
             Call::StartOptions => reply(api.start_options(), Reply::StartOptions),
             Call::Start { start } => reply(api.start(start), Reply::Done),
+            Call::Messages { select } => reply(api.messages(select), Reply::Messages),
         }
     }
 }

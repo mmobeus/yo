@@ -1,25 +1,17 @@
-// yo app's window: the session list, the selected one's detail, and focus.
-// It renders what the app's Rust side hands it and decides nothing: the
-// words (a session's state, why focus was refused) are yo's. Every string
-// from yo goes in as text, never as HTML.
+// yo app's window: the session list, the selected one's detail, and focus;
+// the actions on it (actions.js) and the messages (messages.js). It renders
+// what the app's Rust side hands it and decides nothing: the words (a
+// session's state, why focus was refused) are yo's. Every string from yo
+// goes in as text, never as HTML.
 
-const { invoke } = window.__TAURI__.core;
+import { $, ago, call, say, sayDone, typing } from "./ui.js";
+import * as actions from "./actions.js";
+import * as messages from "./messages.js";
+
 const { listen } = window.__TAURI__.event;
-
-const $ = (id) => document.getElementById(id);
 
 let look = { listing: null, error: null };
 let picked = null; // the selected session's key
-
-// How long ago `then` was, at `now` (unix seconds): 40s, 5m, 3h, 2d.
-function ago(now, then) {
-  if (then == null) return "";
-  const s = Math.max(0, now - then);
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86400)}d`;
-}
 
 function cell(text) {
   const td = document.createElement("td");
@@ -104,18 +96,19 @@ function detail(s, listing) {
 
 async function focus(key) {
   if (!key) return;
-  $("said").textContent = "";
-  try {
-    const done = await invoke("focus", { key });
-    $("said").textContent = done.notes.join("; ");
-  } catch (e) {
-    $("said").textContent = String(e);
-  }
+  say("");
+  sayDone(await call("focus", { key }));
 }
 
 $("focus").addEventListener("click", () => focus(picked));
+actions.setup(() => picked);
+messages.setup(() => {
+  const s = rows().find((r) => r.key === picked);
+  return s ? { key: s.key, name: s.name ?? s.key } : null;
+});
 
 document.addEventListener("keydown", (e) => {
+  if (typing(e) || messages.showing()) return;
   const all = rows();
   const at = all.findIndex((s) => s.key === picked);
   if (e.key === "ArrowDown" || e.key === "j") {
@@ -135,6 +128,7 @@ document.addEventListener("keydown", (e) => {
 await listen("look", (event) => {
   look = event.payload;
   render();
+  messages.refresh();
 });
-look = await invoke("look");
+look = (await call("look")) ?? look;
 render();

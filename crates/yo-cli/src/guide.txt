@@ -311,8 +311,12 @@ Usage:
   yo app               Open the menu bar app (macOS): its title is how
                        many sessions need you (yo 2), and a click shows
                        the sessions with a pane for the selected one;
-                       Focus (or Enter) brings its tab to the front. It's
-                       yo.app beside this yo (cargo xtask app builds one).
+                       Focus (or Enter) brings its tab to the front, and
+                       its buttons send it a message, resume it or tear it
+                       down (shown first). New session starts one from a
+                       form, its brief in a text box; Messages shows yo
+                       messages. It's yo.app beside this yo (cargo xtask
+                       app builds one).
   yo mcp               yo's tools (sessions, messages, start, send, down)
                        for Claude and Codex over MCP, on stdin and stdout,
                        so a session calls them rather than running yo in a
