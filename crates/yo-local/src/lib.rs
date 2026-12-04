@@ -17,8 +17,8 @@ use yo_core::runner::{LaunchSpec, Launched, Runners, Shown};
 use yo_core::status::{self, Lister, SessionStatus, Status, Want};
 use yo_core::sweep::{self, SweepOpts, plan_sweep};
 use yo_proto::{
-    Api, Done, Down, Error, Filter, Listing, Message, MessageFilter, Pr, Preview, Session, Start,
-    StartOptions, State, Sweep, Verdict, Worktree,
+    Api, Done, Down, Error, Filter, History, Listing, Message, MessageFilter, Pr, Preview, Said,
+    Session, Start, StartOptions, State, Sweep, Verdict, Worktree,
 };
 
 /// The yo API over this machine's ledger, harnesses and runner.
@@ -431,15 +431,48 @@ impl Api for Local {
         };
         Ok(yo_core::messages::list(&self.ctx, &sel)
             .into_iter()
-            .map(|m| Message {
-                ts: m.ts,
-                from: m.from,
-                to: m.to,
-                via: m.via.name().to_string(),
-                state: m.state.name().to_string(),
-                text: m.text,
-            })
+            .map(message)
             .collect())
+    }
+
+    fn history(&mut self, key: &str) -> Result<History, Error> {
+        self.ctx.learn_ids();
+        let e = entry(&self.ctx, key).map_err(err)?;
+        let h = yo_core::history::of(&self.ctx, &e);
+        let said = h
+            .said
+            .into_iter()
+            .map(|s| match s {
+                yo_core::history::Said::Prompt { ts, text, brief } => Said {
+                    ts,
+                    what: if brief { "brief" } else { "prompt" }.into(),
+                    text,
+                    message: None,
+                },
+                yo_core::history::Said::Message(m) => Said {
+                    ts: m.ts,
+                    what: "message".into(),
+                    text: m.text.clone(),
+                    message: Some(message(m)),
+                },
+            })
+            .collect();
+        Ok(History {
+            said,
+            prompts: h.prompts,
+        })
+    }
+}
+
+/// A message, as the API gives it.
+fn message(m: yo_core::messages::Message) -> Message {
+    Message {
+        ts: m.ts,
+        from: m.from,
+        to: m.to,
+        via: m.via.name().to_string(),
+        state: m.state.name().to_string(),
+        text: m.text,
     }
 }
 

@@ -93,6 +93,7 @@ fn main() {
             actions::options,
             actions::start,
             actions::messages,
+            actions::history,
             approvals::approvals,
             approvals::answer
         ])

@@ -20,7 +20,7 @@ use crate::events::{Dir, Event, EventKind, EventLog, TEXT, Via, WORD, clean};
 /// How far apart a send and its receipt may be logged: a peer's message
 /// arrives in seconds, but yo logs a relayed one only once the relay has
 /// finished, which can take up to its deadline.
-const CLOSE_MS: i64 = 90_000;
+pub(crate) const CLOSE_MS: i64 = 90_000;
 
 /// One message, as `yo messages` shows it.
 #[derive(Clone, Debug, PartialEq, Serialize)]

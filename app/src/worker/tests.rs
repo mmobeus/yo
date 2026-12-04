@@ -1,7 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use yo_proto::{
-    Done, Down, Message, MessageFilter, Preview, Session, Start, StartOptions, State, Sweep,
+    Done, Down, History, Message, MessageFilter, Preview, Session, Start, StartOptions, State,
+    Sweep,
 };
 
 use super::*;
@@ -61,6 +62,9 @@ impl Api for Fake {
     }
     fn messages(&mut self, _: &MessageFilter) -> Result<Vec<Message>, Error> {
         Err(self.no("messages"))
+    }
+    fn history(&mut self, _: &str) -> Result<History, Error> {
+        Err(self.no("history"))
     }
 }
 

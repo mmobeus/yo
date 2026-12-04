@@ -296,7 +296,10 @@ shows a window with the rows of `yo sessions`, looked at again every 2
 seconds, and a pane for the selected session (as `yo tui`'s). Focus, Enter
 or a double click brings that session's tab to the front, as `yo NAME`
 does a running one, and puts the window away; one that isn't running is
-refused with the reason underneath. ↑ ↓ or `j` `k` move. Closing the
+refused with the reason underneath. A session running in the
+[background](#background-sessions) is taken over in a tab, as `yo NAME`
+takes one over: its button says **Take over (opens a tab)**, and Enter or a
+double click asks first. ↑ ↓ or `j` `k` move. Closing the
 window puts it away; its menu (a right click) quits the app.
 
 The pane acts on the selected session too, through the same calls as
@@ -313,6 +316,15 @@ The pane acts on the selected session too, through the same calls as
   planned as `--yes` plans them, so a session still working, or
   uncommitted work, is refused.
 
+Under Send, **What it was told** lists the session's brief, its prompts
+(typed in its tab, or sent to it) and the messages to and from it, newest
+first, looked at again with the sessions. A prompt that is a message yo
+delivered is listed once, as the message. Prompts are listed for Claude
+sessions only, whose hook tells yo of each; a Codex session's list has its
+brief and its messages, and says its prompts aren't there. What the
+session said back isn't there either: yo doesn't record a session's
+replies.
+
 **New session…** starts one from a form: the repo or profile, the
 harness, a name or an issue's or PR's URL (none for a name of its own), a
 title, a model, whether it runs in the background (`--bg`), and the brief
@@ -320,9 +332,9 @@ in a text box. It's started as `yo --repo=REPO NAME 'brief'` starts one,
 refused as that refuses; a repo that isn't registered is refused, to be
 started once from a shell, where yo asks where it goes.
 
-**Messages** shows `yo messages` in place of the sessions, looked at again
-with them, every message or only the selected session's (as
-`yo messages NAME`).
+**Messages** shows `yo messages` in place of the sessions, newest first,
+looked at again with them: every message, or one session's, picked from a
+list of them (as `yo messages NAME`).
 
 While it runs, the app sends the [notification](#notifications) when a
 session comes to need you (`needs you` or `waiting?`): `yo: NAME needs

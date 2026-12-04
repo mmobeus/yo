@@ -798,6 +798,38 @@ fn messages_are_yo_messages_lines_picked_by_session(way: Way) {
 }
 both!(messages_are_yo_messages_lines_picked_by_session);
 
+fn a_history_is_what_its_session_was_told(way: Way) {
+    let (_t, mut local, sys) = local_with(way, &[("a", "api", "claude"), ("b", "api", "claude")]);
+    for (session, prompt) in [
+        ("s-a", "do a"),
+        ("s-b", "do b"),
+        (
+            "s-a",
+            "<cross-session-message from-name=\"b\">\nready\n</cross-session-message>",
+        ),
+    ] {
+        let p = serde_json::json!({"hook_event_name": "UserPromptSubmit", "session_id": session,
+            "prompt": prompt});
+        yo_core::events::hook(sys.clone(), None, &p.to_string());
+    }
+    let history = local.history("a").unwrap();
+    assert!(history.prompts);
+    let got: Vec<_> = history
+        .said
+        .into_iter()
+        .map(|s| (s.what, s.text, s.message.and_then(|m| m.from)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("brief".into(), "do a".into(), None),
+            ("message".into(), "ready".into(), Some("b".into())),
+        ]
+    );
+    assert!(local.history("nobody").is_err());
+}
+both!(a_history_is_what_its_session_was_told);
+
 fn a_listing_says_whether_sessions_needing_you_are_notified(way: Way) {
     let (_t, mut local, sys) = local_with(way, &[("a", "api", "claude")]);
     assert!(local.sessions(&Filter::default()).unwrap().notify);

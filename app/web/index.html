@@ -47,10 +47,18 @@
             <textarea id="message" rows="2" placeholder="A message for this session (⌘↩ sends)"></textarea>
             <button id="send" type="button">Send</button>
           </div>
+          <section id="history">
+            <h3>What it was told <span class="muted">(newest first; not its replies)</span></h3>
+            <ol id="history-list"></ol>
+            <p id="history-no-prompts" class="muted" hidden>
+              Its prompts aren't listed: only Claude's hook tells yo of them. Its brief and messages are.
+            </p>
+            <p id="history-none" class="muted" hidden>Nothing yet.</p>
+          </section>
         </section>
       </div>
       <section id="messages" hidden>
-        <label><input id="messages-mine" type="checkbox" /> only the selected session's</label>
+        <label>between <select id="messages-session"></select></label>
         <table id="messages-list">
           <thead>
             <tr>
@@ -77,6 +85,14 @@
       <div class="buttons">
         <button id="down-cancel" type="button">Cancel</button>
         <button id="down-go" type="button" class="danger">Down</button>
+      </div>
+    </dialog>
+
+    <dialog id="take-over-dialog">
+      <p id="take-over-text"></p>
+      <div class="buttons">
+        <button id="take-over-cancel" type="button">Cancel</button>
+        <button id="take-over-go" type="button">Take over</button>
       </div>
     </dialog>
 

@@ -491,6 +491,10 @@ pub struct Capabilities {
     /// (Claude: its session file). Without it, a `needs_input` its hook
     /// logged after the session last did anything says so.
     pub says_waiting: bool,
+    /// Its hook logs each prompt a session is given (Claude's
+    /// `UserPromptSubmit`), which a session's history lists. Codex's hooks
+    /// log none: its prompts are only in its rollout.
+    pub logs_prompts: bool,
 }
 
 /// What a harness needs to start a session.

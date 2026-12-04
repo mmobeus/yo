@@ -3,7 +3,8 @@
 //! Minimal, shaped by what `yo tui` and `yo app` call: a look at the
 //! sessions, bringing one's tab to the front, sending one a message,
 //! resuming one, tearing one down (or those it started), sweeping
-//! worktrees, starting one, and the messages between them. Its
+//! worktrees, starting one, the messages between them, and what one was
+//! told. Its
 //! implementations are `yo-local` (in process, over yo-core) and
 //! `yo-client` (over a pipe to a `yo _api`, which serves `yo-local`; the
 //! daemon's socket from phase 7). [`Call`] and [`Reply`] are what travels.
@@ -64,6 +65,12 @@ pub trait Api: Send {
     /// The messages between sessions that `select` picks, oldest first,
     /// as `yo messages` lists them.
     fn messages(&mut self, select: &MessageFilter) -> Result<Vec<Message>, Error>;
+
+    /// What session `key` was told, oldest first: its brief, its prompts
+    /// (typed in its tab or sent to it; Claude's only, whose hook logs
+    /// them) and the messages to and from it. Not what it said back: yo
+    /// doesn't log a session's replies.
+    fn history(&mut self, key: &str) -> Result<History, Error>;
 }
 
 /// What went wrong, in words for a person.
@@ -331,6 +338,33 @@ pub struct Message {
     pub text: String,
 }
 
+/// A session's [`history`](Api::history).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    /// What was said, oldest first.
+    pub said: Vec<Said>,
+    /// Whether its prompts are listed: only where its harness's hook logs
+    /// them (Claude's). Without, only its brief and its messages are.
+    pub prompts: bool,
+}
+
+/// One thing in a session's [`history`](Api::history).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Said {
+    /// Unix milliseconds.
+    pub ts: i64,
+    /// `brief` (the first prompt of a session started with one),
+    /// `prompt` (typed in its tab, or sent to it) or `message`.
+    pub what: String,
+    /// Empty when event text is off.
+    pub text: String,
+    /// A message's sender, recipient, delivery and state; `None` for a
+    /// prompt.
+    pub message: Option<Message>,
+}
+
 /// One call to the [`Api`], as it travels to an implementation in another
 /// process (`yo _api`, through `yo-client`): a line of JSON each way, one
 /// call and then its [`Reply`].
@@ -348,6 +382,7 @@ pub enum Call {
     StartOptions,
     Start { start: Start },
     Messages { select: MessageFilter },
+    History { key: String },
 }
 
 /// What a [`Call`] gave: the method's value, or its error.
@@ -360,6 +395,7 @@ pub enum Reply {
     Sweep(Sweep),
     StartOptions(StartOptions),
     Messages(Vec<Message>),
+    History(History),
     Error(Error),
 }
 
@@ -381,6 +417,7 @@ impl Call {
             Call::StartOptions => reply(api.start_options(), Reply::StartOptions),
             Call::Start { start } => reply(api.start(start), Reply::Done),
             Call::Messages { select } => reply(api.messages(select), Reply::Messages),
+            Call::History { key } => reply(api.history(key), Reply::History),
         }
     }
 }
