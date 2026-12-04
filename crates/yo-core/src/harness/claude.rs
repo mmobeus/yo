@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalSettings, Harness, IdPolicy,
-    LiveSession, LiveStatus, PrepareAsk, Prepared, Relay, SessionSpec, single_quote,
-    valid_session_id,
+    LiveSession, LiveStatus, MCP_ARGS, McpServer, PrepareAsk, Prepared, Relay, SessionSpec,
+    single_quote, valid_session_id,
 };
 use crate::events::{Dir, EventKind, Via};
 use crate::ledger::HookEvent;
@@ -383,6 +383,32 @@ impl Harness for Claude {
         }
     }
 
+    /// `mcpServers.yo` in `~/.claude.json`: a user-scope server, for every
+    /// project.
+    fn mcp_server(&self, sys: &dyn Sys) -> Option<McpServer> {
+        let path = sys.home().join(".claude.json");
+        let v = match fs::read_to_string(&path) {
+            Ok(t) => OValue::parse(&t)
+                .ok()
+                .filter(|v| matches!(v, OValue::Object(_))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(OValue::object()),
+            // There but unreadable: not a file to rewrite.
+            Err(_) => None,
+        };
+        let exe = sys.exe().to_string_lossy().into_owned();
+        let found = v
+            .as_ref()
+            .and_then(|v| v.get("mcpServers"))
+            .and_then(|m| m.get("yo"));
+        Some(McpServer {
+            installed: found.is_some(),
+            current: found.is_some_and(|f| ours(f) && f.get("command") == Some(&s(&exe))),
+            with: v.as_ref().and_then(|v| with_mcp(v, &exe)),
+            without: v.as_ref().and_then(without_mcp),
+            path,
+        })
+    }
+
     /// Claude Code sets `CLAUDE_CODE_SESSION_ID` for the commands it runs.
     fn own_session(&self, sys: &dyn Sys) -> Option<String> {
         sys.env_nonempty("CLAUDE_CODE_SESSION_ID")
@@ -647,6 +673,48 @@ fn read_json(path: &Path) -> Result<Option<OValue>> {
 
 fn s(v: &str) -> OValue {
     OValue::String(v.to_string())
+}
+
+/// Whether the server `v` is yo's (`<some yo> mcp`), not someone else's
+/// named `yo`.
+fn ours(v: &OValue) -> bool {
+    let args: Vec<OValue> = MCP_ARGS.iter().map(|a| s(a)).collect();
+    v.get("args").and_then(OValue::as_array) == Some(&args)
+}
+
+/// `~/.claude.json` with yo's server running `exe`, the rest as it was.
+/// `None` when a server of someone else's has the name.
+fn with_mcp(v: &OValue, exe: &str) -> Option<String> {
+    let mut d = v.clone();
+    let servers = d.entry_object("mcpServers")?;
+    if servers.get("yo").is_some_and(|f| !ours(f)) {
+        return None;
+    }
+    servers.insert(
+        "yo",
+        OValue::Object(vec![
+            ("type".into(), s("stdio")),
+            ("command".into(), s(exe)),
+            (
+                "args".into(),
+                OValue::Array(MCP_ARGS.iter().map(|a| s(a)).collect()),
+            ),
+            ("env".into(), OValue::object()),
+        ]),
+    );
+    // Claude writes it with no final newline.
+    Some(d.to_pretty().trim_end().to_string())
+}
+
+/// `~/.claude.json` without yo's server. `None` when it has none.
+fn without_mcp(v: &OValue) -> Option<String> {
+    let mut d = v.clone();
+    let servers = d.get_mut("mcpServers")?;
+    if !servers.get("yo").is_some_and(ours) {
+        return None;
+    }
+    servers.remove("yo");
+    Some(d.to_pretty().trim_end().to_string())
 }
 
 fn trust(claude_json: &Path, worktree: &Path, clone: &Path) -> Result<()> {

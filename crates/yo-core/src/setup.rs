@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::harness::{self, Bundle, Bundled, BundledKind, GlobalHook};
+use crate::harness::{self, Bundle, Bundled, BundledKind, GlobalHook, McpServer};
 use crate::ojson::OValue;
 use crate::paths::Paths;
 use crate::plan::Note;
@@ -45,6 +45,9 @@ pub struct SetupOpts {
     /// Add yo's hooks to the harnesses' own hooks files (Codex's).
     /// One that's there already is kept current either way.
     pub hooks: bool,
+    /// Add `yo mcp` to the harnesses' own lists of MCP servers. One
+    /// that's there already is kept current either way.
+    pub mcp: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -68,11 +71,11 @@ pub struct Approve {
     pub how: &'static str,
 }
 
-/// A hook setup can add, when asked.
+/// A hook (or `yo mcp`) setup can add, when asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     pub harness: String,
-    pub what: &'static str,
+    pub what: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,6 +133,8 @@ pub enum Kept {
     Merged,
     /// yo's hook is in the harness's hooks file, as this yo has it.
     Hooked,
+    /// `yo mcp` is among the harness's MCP servers, running this yo.
+    Served,
     /// An old link to a checkout's yo, which is the yo running now.
     RunningYo { to: PathBuf },
 }
@@ -169,6 +174,14 @@ pub enum Wrote {
         harness: String,
     },
     Unhook {
+        harness: String,
+    },
+    /// A harness's config, with `yo mcp` among its MCP servers (or
+    /// without it).
+    Mcp {
+        harness: String,
+    },
+    Unmcp {
         harness: String,
     },
 }
@@ -232,6 +245,13 @@ pub fn plan(sys: &dyn Sys, paths: &Paths, opts: &SetupOpts) -> Result<SetupPlan>
         if let Some(g) = h.global_hook(sys) {
             ctx.hook(h.name(), h.default_command(), &g, &mut p);
         }
+        // Added only to a harness that's installed; kept current, or taken
+        // out, wherever it is.
+        if let Some(m) = h.mcp_server(sys)
+            && (m.installed || opts.uninstall || (opts.mcp && runs(sys, h.default_command())))
+        {
+            ctx.mcp(h.name(), &m, &mut p);
+        }
     }
     old_yo(sys, opts, &mut p.steps);
 
@@ -264,11 +284,34 @@ pub fn hook_offers(sys: &dyn Sys) -> Vec<Offer> {
             (g.installed.is_none() && g.with.is_some() && runs(sys, h.default_command())).then(
                 || Offer {
                     harness: h.name().to_string(),
-                    what: g.offer,
+                    what: g.offer.to_string(),
                 },
             )
         })
         .collect()
+}
+
+/// The harnesses `yo mcp` can be added to (with [`SetupOpts::mcp`]):
+/// those it isn't in yet, for a harness that's installed.
+pub fn mcp_offers(sys: &dyn Sys) -> Vec<Offer> {
+    harness::all()
+        .iter()
+        .filter_map(|h| {
+            let m = h.mcp_server(sys)?;
+            (!m.installed && m.with.is_some() && runs(sys, h.default_command())).then(|| Offer {
+                harness: h.name().to_string(),
+                what: harness::MCP_OFFER.replace("{harness}", &capitalized(h.name())),
+            })
+        })
+        .collect()
+}
+
+/// `claude` as `Claude`.
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// Whether harness `name`'s hook is in place and approved.
@@ -280,8 +323,10 @@ pub fn hook_approved(sys: &dyn Sys, name: &str) -> bool {
         .any(|g| g.current && g.approved)
 }
 
-/// Whether `program --version` runs.
-fn runs(sys: &dyn Sys, program: &str) -> bool {
+/// Whether `program --version` runs: a harness's command's first word
+/// (`claude --permission-mode auto` is `claude`).
+fn runs(sys: &dyn Sys, command: &str) -> bool {
+    let program = command.split_whitespace().next().unwrap_or(command);
     sys.cmd()
         .run(&CommandSpec::new(program).arg("--version"))
         .is_ok_and(|o| o.status == Some(0))
@@ -636,6 +681,51 @@ impl Plan<'_> {
                 command: command.into(),
                 how: g.approve,
             });
+        }
+    }
+}
+
+impl Plan<'_> {
+    /// `yo mcp` in harness `name`'s config `m`: added (when asked) or kept
+    /// current (when it's there), or taken out on uninstall, the file
+    /// backed up first.
+    fn mcp(&self, name: &str, m: &McpServer, p: &mut SetupPlan) {
+        let put = |contents: &str, what: Wrote, steps: &mut Vec<Step>| {
+            if m.path.exists() {
+                steps.push(Step::Backup {
+                    path: m.path.clone(),
+                    to: self.backup(&m.path),
+                    copy: true,
+                });
+            }
+            steps.push(Step::Write {
+                path: m.path.clone(),
+                contents: contents.to_string(),
+                what,
+            });
+        };
+        let harness = name.to_string();
+        if self.opts.uninstall {
+            if let Some(w) = &m.without {
+                put(w, Wrote::Unmcp { harness }, &mut p.steps);
+            }
+            return;
+        }
+        if !m.installed && !self.opts.mcp {
+            return;
+        }
+        if m.current {
+            p.steps.push(Step::Keep {
+                path: m.path.clone(),
+                why: Kept::Served,
+            });
+        } else if let Some(w) = &m.with {
+            put(w, Wrote::Mcp { harness }, &mut p.steps);
+        } else {
+            p.notes.push(Note::Warn(format!(
+                "{} has an MCP server named yo that isn't yo's, or a shape yo doesn't edit, so yo mcp wasn't added",
+                m.path.display()
+            )));
         }
     }
 }

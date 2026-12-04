@@ -71,7 +71,8 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalHook, Harness, IdPolicy, Launch,
-    LiveFocus, LiveSession, PrepareAsk, Prepared, QuitKeys, SessionSpec, valid_session_id,
+    LiveFocus, LiveSession, McpServer, PrepareAsk, Prepared, QuitKeys, SessionSpec,
+    valid_session_id,
 };
 use crate::events::EventKind;
 use crate::ledger::HookEvent;
@@ -449,6 +450,26 @@ impl Harness for Codex {
                     them in its hook review.",
             approve: "Codex opens on \"Hooks need review\": choose Trust all and continue (or \
                       Review hooks, to trust only yo's two), then /quit to come back to setup",
+        })
+    }
+
+    /// `[mcp_servers.yo]` in `~/.codex/config.toml`: appended, or taken
+    /// out, as yo wrote it, the rest of the file left as it is.
+    fn mcp_server(&self, sys: &dyn Sys) -> Option<McpServer> {
+        let path = codex_home(sys).join("config.toml");
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+            Err(_) => None,
+        };
+        let exe = sys.exe().to_string_lossy().into_owned();
+        let m = text.as_deref().map(config::mcp).unwrap_or_default();
+        Some(McpServer {
+            installed: m.installed,
+            current: m.command.as_deref() == Some(&exe),
+            with: text.as_deref().and_then(|t| config::with_mcp(t, &exe)),
+            without: text.as_deref().and_then(config::without_mcp),
+            path,
         })
     }
 

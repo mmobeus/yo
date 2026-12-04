@@ -28,6 +28,8 @@ pub struct Local {
     lister: Lister,
     /// Where it was started: sweep never removes the worktree it's in.
     cwd: PathBuf,
+    /// No person watches what it does ([`Local::unattended`]).
+    unattended: bool,
 }
 
 impl Local {
@@ -37,7 +39,17 @@ impl Local {
             runners,
             lister: Lister::new(),
             cwd,
+            unattended: false,
         }
+    }
+
+    /// For a caller with no person watching (`yo mcp`, a model's tool
+    /// call): [`Api::send`] refuses to type into a session yo can't tell
+    /// isn't waiting on a prompt, rather than typing with its tab brought
+    /// forward, since nobody is there to see it.
+    pub fn unattended(mut self) -> Local {
+        self.unattended = true;
+        self
     }
 
     /// `plan`, run, and what it said.
@@ -117,6 +129,7 @@ impl Api for Local {
         // Every row, for the repos and harnesses there are to choose from;
         // then the core's filter.
         let want = Want {
+            from: filter.from.clone(),
             branches: true,
             focus: true,
             prs: true,
@@ -161,6 +174,7 @@ impl Api for Local {
         let o = ResumeOpts {
             message: Some(text.to_string()),
             background: true,
+            unattended: self.unattended,
             ..ResumeOpts::default()
         };
         let plan = plan_reach(&self.ctx, &e, st, &name(&e), &o).map_err(err)?;
@@ -382,6 +396,7 @@ impl Api for Local {
             model: given(&s.model),
             title: given(&s.title),
             background: s.background,
+            from: given(&s.from),
             args: vec![input.clone(), s.brief.clone()],
             ..CreateRequest::default()
         };

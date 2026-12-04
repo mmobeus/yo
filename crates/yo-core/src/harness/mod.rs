@@ -152,6 +152,12 @@ pub trait Harness: Send + Sync {
     fn global_hook(&self, _sys: &dyn Sys) -> Option<GlobalHook> {
         None
     }
+    /// `yo mcp` in the harness's own list of MCP servers, which `yo setup`
+    /// adds when asked: a server for every session of the harness, as the
+    /// person's own are. `None` for a harness with no such list.
+    fn mcp_server(&self, _sys: &dyn Sys) -> Option<McpServer> {
+        None
+    }
 }
 
 /// A harness's way to message its running sessions as a peer, without
@@ -357,6 +363,30 @@ pub struct GlobalHook {
     pub offer: &'static str,
     pub approve: &'static str,
 }
+
+/// `yo mcp` in a harness's config file ([`Harness::mcp_server`]), as it
+/// is now and as `yo setup` would write it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpServer {
+    pub path: PathBuf,
+    /// A server named `yo` is in the file.
+    pub installed: bool,
+    /// It's yo's, running this yo's `mcp`.
+    pub current: bool,
+    /// The file with yo's server running this yo, or without it. `None`
+    /// when the file isn't one yo can edit that way (or, for `without`,
+    /// has no server of yo's).
+    pub with: Option<String>,
+    pub without: Option<String>,
+}
+
+/// What `yo setup` says before asking to add `yo mcp` to a harness.
+pub const MCP_OFFER: &str = "yo can add its MCP server, yo mcp, to {harness}: tools (sessions, \
+messages, start, send, down) a session calls rather than running yo in a shell, each under \
+{harness}'s own permissions. It's there for every {harness} session.";
+
+/// The arguments a harness runs yo with for its MCP server.
+pub const MCP_ARGS: &[&str] = &["mcp"];
 
 /// What's typed to quit a session ([`Harness::quit_keys`]): `clear`, which
 /// empties its input box so a draft there isn't sent, then `line`, then

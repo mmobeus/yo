@@ -29,6 +29,10 @@ pub struct ResumeOpts {
     pub background: bool,
     /// How a message reaches a running session.
     pub via: Via,
+    /// No person is at the session's tab to see what's typed (`yo mcp`): a
+    /// message yo would type with the tab brought forward, since it can't
+    /// tell whether the session waits on a prompt, is refused instead.
+    pub unattended: bool,
 }
 
 /// How a message reaches a running session (`--via`).
@@ -62,6 +66,8 @@ pub struct Typing<'a> {
     /// `/quit`). Only with a message.
     pub background: bool,
     pub via: Via,
+    /// See [`ResumeOpts::unattended`].
+    pub unattended: bool,
 }
 
 /// A running session's tab: brought forward, with the message typed in,
@@ -187,7 +193,7 @@ pub fn plan_focus(
     let mut notes = Vec::new();
     let background = typing.background
         && message.is_some()
-        && match unseen(ctx, harness, live.iter().find(me), label)? {
+        && match unseen(ctx, harness, live.iter().find(me), label, typing.unattended)? {
             None => true,
             Some(n) => {
                 notes.push(n);
@@ -214,6 +220,7 @@ pub fn plan_focus(
             reach,
             message: message.map(str::to_string),
             background,
+            unattended: typing.unattended,
             relay: relay_to.filter(|_| typing.via == Via::Auto && message.is_some()),
         }],
     })
@@ -273,6 +280,7 @@ pub fn plan_relay_to(
         message: Some(message),
         background: false,
         via: Via::Relay,
+        unattended: false,
     };
     let opts = ResumeOpts {
         message: Some(message.to_string()),
@@ -356,7 +364,8 @@ pub fn plan_relay_named(ctx: &Ctx, name: &str, message: &str) -> Result<Plan> {
 /// Whether a message can be typed unseen into `l`, a running session of
 /// `harness` as yo found it (if it did): refused if it waits on a person (Enter could answer a
 /// permission prompt); a note saying why, if yo can't tell, and it's to be
-/// typed with its tab brought forward, as a focused send is. Best effort:
+/// typed with its tab brought forward, as a focused send is, unless
+/// `unattended` (nobody's there to see it), when it's refused too. Best effort:
 /// a session can reach a prompt between this and the typing, and Claude's
 /// session file can lag one.
 pub(crate) fn unseen(
@@ -364,6 +373,7 @@ pub(crate) fn unseen(
     harness: &str,
     l: Option<&LiveSession>,
     label: &str,
+    unattended: bool,
 ) -> Result<Option<Note>> {
     match waits(ctx, harness, l) {
         Waits::No => Ok(None),
@@ -372,6 +382,13 @@ pub(crate) fn unseen(
             Err(Error::Refused(format!(
                 "{label} is waiting on you{on}, so yo didn't type your message: \
                  unseen, its Enter could answer that. Bring its tab forward (yo NAME without --no-focus, or yo tui's Enter) and answer it first"
+            )))
+        }
+        Waits::Unknown(why) if unattended => {
+            let because = why.map_or_else(String::new, |w| format!(" ({w})"));
+            Err(Error::Refused(format!(
+                "yo can't tell whether {label} is waiting on a prompt{because}, so it didn't type your message: \
+                 with nobody at its tab, its Enter could answer one"
             )))
         }
         Waits::Unknown(why) => {
@@ -556,7 +573,7 @@ fn plan_take_over(
         let l = live
             .iter()
             .find(|l| l.harness == t.harness && l.background.as_deref() == Some(t.bg));
-        if let Some(n) = unseen(ctx, t.harness, l, t.label)? {
+        if let Some(n) = unseen(ctx, t.harness, l, t.label, typing.unattended)? {
             notes.push(n);
             background = false;
         }
@@ -584,6 +601,7 @@ fn plan_take_over(
             },
             message: message.map(str::to_string),
             background,
+            unattended: typing.unattended,
             relay: relay.map(|name| RelayTo { name, command }),
         }],
     })
@@ -616,6 +634,7 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
                 message: o.message.as_deref(),
                 background: false,
                 via: o.via,
+                unattended: o.unattended,
             },
             None,
         );
@@ -638,6 +657,7 @@ pub fn plan_reach(ctx: &Ctx, e: &Entry, st: State, label: &str, o: &ResumeOpts) 
                 message: o.message.as_deref(),
                 background: o.background,
                 via: o.via,
+                unattended: o.unattended,
             },
         ),
         _ if o.via == Via::Relay => Err(Error::Refused(format!(
@@ -671,6 +691,23 @@ pub fn entry(ctx: &Ctx, key: &str) -> Result<Entry> {
         .into_iter()
         .find(|e| e.key.0 == key)
         .ok_or_else(|| Error::Refused(format!("no session '{key}' in the ledger")))
+}
+
+/// The ledger key `s` names, for the yo API's callers that take a name
+/// too (`yo mcp`): itself when it's a key, else the one session whose name
+/// or id it is. Left as it is otherwise, for [`entry`] to refuse.
+pub fn key_named(ctx: &Ctx, s: String) -> String {
+    let all = ctx.ledger().all();
+    if all.iter().any(|e| e.key.0 == s) {
+        return s;
+    }
+    let mut named = all
+        .iter()
+        .filter(|e| e.record.name.as_deref() == Some(&s) || e.record.id() == Some(&s));
+    match (named.next(), named.next()) {
+        (Some(e), None) => e.key.0.clone(),
+        _ => s,
+    }
 }
 
 /// Why `yo resume` won't reopen `e`, if it won't: it's running (with its
@@ -994,6 +1031,34 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_itself_else_the_one_session_named_so() {
+        let t = TempDir::new().unwrap();
+        let (c, _) = ctx(&t);
+        for (key, name, id) in [
+            ("k1", "alpha", "s-1"),
+            ("k2", "twin", "s-2"),
+            ("k3", "twin", "s-3"),
+        ] {
+            let mut e = Entry {
+                key: Key(key.into()),
+                record: Record {
+                    session_id: Some(id.into()),
+                    name: Some(name.into()),
+                    ..entry(&t).record
+                },
+            };
+            c.ledger().write(&mut e).unwrap();
+        }
+        let key = |s: &str| key_named(&c, s.into());
+        assert_eq!(key("k1"), "k1");
+        assert_eq!(key("alpha"), "k1");
+        assert_eq!(key("s-3"), "k3");
+        // Two named so, or none: left for `entry` to refuse.
+        assert_eq!(key("twin"), "twin");
+        assert_eq!(key("gone"), "gone");
+    }
+
+    #[test]
     fn a_session_in_a_shared_daemon_is_never_tabless() {
         let t = TempDir::new().unwrap();
         let (c, sys) = ctx(&t);
@@ -1158,6 +1223,7 @@ mod tests {
             // A stopped session opens in a tab all the same.
             background: true,
             via: Via::Auto,
+            unattended: false,
         };
         let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
         let l = launch(&p);
@@ -1785,6 +1851,54 @@ mod tests {
             said.0[0],
             "yo can't tell whether feat is waiting on a prompt, so it types your message with its tab brought forward"
         );
+    }
+
+    /// With nobody at the tab (`yo mcp`), what yo can't tell is safe to type
+    /// unseen is refused, when it's planned and again just before typing,
+    /// rather than typed with the tab brought forward.
+    #[test]
+    fn unattended_a_message_yo_cant_tell_is_safe_is_refused_not_focused() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let unattended = || {
+            plan_reach(
+                &c,
+                &on_second(&t),
+                State::Running { pid: 42 },
+                "feat",
+                &ResumeOpts {
+                    message: Some("y".into()),
+                    background: true,
+                    unattended: true,
+                    ..ResumeOpts::default()
+                },
+            )
+        };
+        let refused = "yo can't tell whether feat is waiting on a prompt, so it didn't type your message: \
+                       with nobody at its tab, its Enter could answer one";
+        claude(&t, &sys, 42, Some("ttys003"), r#""thinking-hard""#);
+        match unattended() {
+            Err(Error::Refused(m)) => assert_eq!(m, refused),
+            other => panic!("{other:?}"),
+        }
+        // Idle: typed unseen, as for anyone.
+        claude(&t, &sys, 42, Some("ttys003"), r#""idle""#);
+        let p = unattended().unwrap();
+        assert!(typed_in_background(&p));
+        // It can't tell any more by the time it types: refused then too,
+        // and nothing typed or brought forward.
+        claude(&t, &sys, 42, Some("ttys003"), r#""thinking-hard""#);
+        let runner = Recorder::default();
+        match execute(
+            &c,
+            &p,
+            &Runners::pair(Untouched, &runner),
+            &mut Said::default(),
+        ) {
+            Err(Error::Refused(m)) => assert_eq!(m, refused),
+            other => panic!("{other:?}"),
+        }
+        assert!(runner.calls().is_empty(), "{:?}", runner.calls());
     }
 
     #[test]

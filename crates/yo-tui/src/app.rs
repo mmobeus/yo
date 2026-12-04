@@ -172,6 +172,7 @@ impl Form {
             title: text(&self.title),
             input: text(&self.input),
             brief,
+            from: None,
         }
     }
 
@@ -978,6 +979,7 @@ mod tests {
                 title: Some("Do X".into()),
                 input: Some("issue_9".into()),
                 brief: "line one\nline two".into(),
+                from: None,
             }))
         );
         assert_eq!(app.mode, Mode::List);

@@ -173,6 +173,9 @@ pub enum Action {
         /// It as its harness's relay reaches it, if it has one
         /// ([`crate::harness::Harness::relay`]): where `message` goes when
         /// yo can't find its tab.
+        /// No person is at its tab: what yo can't tell is safe to type
+        /// unseen isn't typed ([`crate::reach::ResumeOpts::unattended`]).
+        unattended: bool,
         relay: Option<RelayTo>,
     },
     /// Starts a session in the background through its harness
@@ -224,6 +227,8 @@ pub enum Action {
         launch: LaunchSpec,
         message: Option<String>,
         background: bool,
+        /// See [`Action::Focus`]'s.
+        unattended: bool,
         relay: Option<RelayTo>,
     },
     /// `message` sent through `harness`'s relay
@@ -583,6 +588,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 reach,
                 message,
                 background,
+                unattended,
                 relay,
             } => {
                 let mut quiet = message.as_deref().filter(|_| *background);
@@ -594,6 +600,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                         harness,
                         ctx.live().iter().find(|l| l.pid == *pid),
                         label,
+                        *unattended,
                     )?
                 {
                     out.note(&n);
@@ -757,6 +764,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 launch,
                 message,
                 background,
+                unattended,
                 relay,
             } => {
                 let t = crate::background::TakeOver {
@@ -767,6 +775,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     launch,
                     message: message.as_deref(),
                     background: *background,
+                    unattended: *unattended,
                 };
                 if crate::background::take_over(ctx, runners, &t, out)?
                     == crate::background::Took::NoTab

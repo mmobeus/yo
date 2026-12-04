@@ -6,6 +6,7 @@ use yo_core::sys::RealSys;
 
 mod cli;
 mod ledger_cmds;
+mod mcp;
 mod render;
 mod run;
 mod setup;
@@ -38,6 +39,17 @@ fn main() {
         Some(cli::Command::Usage) => {
             yo_core::events::usage(&RealSys, &payload());
             return;
+        }
+        Some(cli::Command::Mcp) => {
+            // Stdout is the protocol's: nothing else may be written there.
+            let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
+            let served = mcp::serve(
+                Arc::new(RealSys),
+                &cwd,
+                &mut std::io::stdin().lock(),
+                &mut std::io::stdout().lock(),
+            );
+            std::process::exit(i32::from(served.is_err()));
         }
         _ => {}
     }

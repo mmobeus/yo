@@ -629,6 +629,40 @@ fn start_creates_the_session_as_yo_does_with_its_brief_whole(way: Way) {
 }
 both!(start_creates_the_session_as_yo_does_with_its_brief_whole);
 
+fn start_from_a_session_reports_back_to_it_and_lists_under_it(way: Way) {
+    let (_t, mut local) = starter(way);
+    local
+        .start(&Start {
+            repo: Some("api".into()),
+            harness: Some("claude".into()),
+            input: Some("child".into()),
+            brief: "go".into(),
+            from: Some("boss".into()),
+            ..Start::default()
+        })
+        .unwrap();
+    let all = local.ledger.all();
+    let [e] = &all[..] else { panic!("{all:?}") };
+    assert_eq!(e.record.from.as_deref(), Some("boss"));
+    let brief = e.record.brief.as_deref().unwrap();
+    assert!(
+        brief.starts_with("go ") && brief.contains("boss"),
+        "{brief}"
+    );
+    let key = e.key.0.clone();
+    let mut under = |from: &str| {
+        let f = Filter {
+            from: Some(from.into()),
+            ..Filter::default()
+        };
+        let l = local.sessions(&f).unwrap();
+        l.rows.iter().map(|r| r.key.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(under("boss"), [key]);
+    assert!(under("other").is_empty());
+}
+both!(start_from_a_session_reports_back_to_it_and_lists_under_it);
+
 fn start_refuses_what_yo_refuses_and_what_it_cant_ask(way: Way) {
     let (_t, mut local) = starter(way);
     let start = |input: &str, brief: &str| Start {

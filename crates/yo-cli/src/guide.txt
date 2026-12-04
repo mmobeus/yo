@@ -313,6 +313,10 @@ Usage:
                        the sessions with a pane for the selected one;
                        Focus (or Enter) brings its tab to the front. It's
                        yo.app beside this yo (cargo xtask app builds one).
+  yo mcp               yo's tools (sessions, messages, start, send, down)
+                       for Claude and Codex over MCP, on stdin and stdout,
+                       so a session calls them rather than running yo in a
+                       shell. yo setup registers it; the harness starts it.
   yo resume <name|session-id|dir> [--model=M] [--new-window|--tab]
                        Reopen one session in a tab of its shared window and
                        `claude --resume` it there, under the same repo,
@@ -356,13 +360,15 @@ Usage:
                        $EDITOR (validated after); or list a repo, cloning it
                        first unless it's a directory.
   yo setup [--dry-run] [--uninstall] [--link=CHECKOUT] [--merge-settings]
-           [--no-iterm] [--force] [--hooks]
+           [--no-iterm] [--force] [--hooks] [--mcp]
                        Install yo's skills, settings layer and statusline
                        (copies built into yo; --link links them into a yo
                        checkout instead), a starting config if there's none,
                        and yo's iTerm2 workgroup; and, when asked (or with
-                       --hooks), yo's hooks in ~/.codex/hooks.json. Run it
-                       again after upgrading yo. --uninstall takes them out.
+                       --hooks), yo's hooks in ~/.codex/hooks.json, and (or
+                       with --mcp) yo mcp among Claude's and Codex's MCP
+                       servers. Run it again after upgrading yo.
+                       --uninstall takes them out.
   yo help              Show this help, plus the configured repos and profiles.
 
 Session ledger: yo records each session's id under

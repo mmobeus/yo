@@ -27,7 +27,7 @@
 | 3 | status and events | done (#87): step 1 done (#88): `yo sessions` shows Claude's live state (`needs you`, `idle`, `working`) and the harness, those needing you first, with `-o wide`, `-o json`, `--columns` and filters. step 2 done (#89; PRs #93, #95, #98): the event log, Claude's extra hooks through `yo _hook`, last prompt, tool and activity, cost and context from the status line, `yo sessions --watch`, and a macOS notification when a session needs you (on unless `notify` is off). step 3 (#91): Codex's working and idle from the end of its rollout, its context from there too, and `needs you` (with the notification) from an opt-in `PermissionRequest` hook beside the `SessionEnd` one; Codex's last prompt, tool and activity from its rollout too (#100) |
 | 4 | `yo tui` | done (#119; PRs #123, #124 and #127): step 1 (#120): the read-only `yo tui` (the rows of `yo sessions`, live, a detail pane with branch and PR, the needs-me, repo and harness filters, Enter to focus a tab), over the first of the yo API (`yo-proto`'s `Api`, `yo-local`). step 2 (#121): act on a session: `m` message, `u` resume, `d` down and `D` its children (previewed as `yo down NAME --dry-run`, refused as `--yes` refuses), and `S` sweep with checkboxes, through the API's `send`, `resume`, `down_preview`/`down` and `sweep_preview`/`sweep`. step 3 (#122): `n` starts a session from a form (repo or profile, harness, model, title, name or URL) with its brief written in `$EDITOR`, through the API's `start_options` and `start`, planned by `plan_create` as `yo --repo=… NAME 'brief'` is. Then `m` sends without bringing the tab forward, as the new `yo NAME --no-focus 'text'` does, typed for Claude and Codex alike (#125), refused for a session that needs you and focused when yo can't tell (#132), checked again just before typing (#140). Follow-ups: under [Phases](#phases) |
 | 5 | background sessions, the relay and messages | planned (#156, PR #157): researched against Claude Code 2.1.333 and Codex 0.172.0; background sessions on each harness's own (`claude --bg`, a Codex app-server yo starts) rather than ACP, and the relay a `claude -p` per message; see [background sessions](#background-sessions). In progress (#156): step 1 done (#164, PR #167): the relay, `yo NAME --via=relay 'text'`, and relaying on its own to a running Claude session whose tab yo can't find (see [the relay](#the-relay)); then a deadline on its run (#168) and the session's own Claude command for it (#169). Step 2 done (#165, PR #170): Claude background sessions, `yo --bg NAME 'brief'`, listed with `(background)`, taken over with `claude attach` in a tab, messaged there (or through the relay with `--no-focus`), resumed in the background, stopped by `down`, and a background choice in `yo tui`'s form (see [the background runner](#the-background-runner)). Step 3 done (#166 and #158, PR #176): Codex background sessions, threads on yo's own app-server (one per machine, its socket checked before every connection), taken over with `codex --remote` in a tab, messaged through the server with no tab, stopped by interrupting the turn; its client in `yo-core`, by hand (WebSocket included), through `Sys::connect`. Step 5 researched (#178, PR #179): the inbox, against Claude Code 2.1.334; a message timeline from the hooks yo has, then `yo-inbox`, a detached `claude -p` whose hook records and blocks each message, for replies to the relay; no daemon, so `yo serve` waits for phase 6 (see [seeing messages, and the inbox](#seeing-messages-and-the-inbox)). Step 5's timeline done (#182, PR #183): `message` events from Claude's hooks (a received envelope, `SendMessage` to another session) and from yo's own deliveries, and `yo messages`, a sender `claimed` unless the log has its send too (#181) (see [as built](#the-timeline-as-built)); `yo-inbox` not built |
-| 6 | `yo app` | planned (#194, PR #195): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks, for every harness and runner; `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6). In progress (#194): step 1 done (#201, PRs #202 and #203): `yo _api`, a hidden command serving `yo-local` on its stdin and stdout, and `yo-client` over that pipe, with `yo-local`'s tests run both ways (PR #202); then `app/`, the menu bar app (the session list, the needs-you count as its title, a detail pane, focus), `yo app` opening the `yo.app` that `cargo xtask app` assembles beside `target/debug/yo`, and a macOS CI job (see [as built](#step-1-as-built)) |
+| 6 | `yo app` | planned (#194, PR #195): researched against Claude Code 2.1.335, Codex 0.172.0 and Tauri 2.13.0; the app over the yo API in a `yo _api` it starts, through `yo-client` over its pipe, with no daemon (`yo serve` moves to phase 7), in `app/`, a workspace of its own; approvals answered from the app through the harnesses' `PermissionRequest` hooks, for every harness and runner; `yo mcp`; `yo.app` in the macOS tarball and formula, signed ad hoc. See [the app, planned](#the-app-planned-phase-6). In progress (#194): step 1 done (#201, PRs #202 and #203): `yo _api`, a hidden command serving `yo-local` on its stdin and stdout, and `yo-client` over that pipe, with `yo-local`'s tests run both ways (PR #202); then `app/`, the menu bar app (the session list, the needs-you count as its title, a detail pane, focus), `yo app` opening the `yo.app` that `cargo xtask app` assembles beside `target/debug/yo`, and a macOS CI job (see [as built](#step-1-as-built)); step 5 done (#200, PR #204): `yo mcp`, a stdio MCP server in `yo` with `sessions`, `messages`, `start`, `send` and `down`, and `yo setup` registering it in `~/.claude.json` and Codex's `config.toml` when asked (`--mcp`); see [the MCP server](#the-mcp-server) |
 | 7 | the daemon, phone, hub and remote workers | not started |
 
 Each phase updates this table as it lands, and corrects anything below that
@@ -475,6 +475,52 @@ A fit, as a small step of its own that needs neither the app nor a daemon:
   `initialize`), so the step picks the revision both harnesses speak.
 - **Later:** a channel would let yo deliver messages into a Claude session
   without typing, and relay prompts, once channels leave preview.
+
+As built (#200):
+
+- **Where:** `yo-cli`'s `mcp.rs`, run by `main` as `_hook` is, since stdin
+  and stdout are the protocol's. Each call loads the config and ledger
+  afresh (the server lives as long as its session) and goes through
+  `yo-local`; a tool's answer is JSON text, and a refusal is the tool's
+  error, which the model sees.
+- **`messages` isn't on the yo API yet:** the tool calls `yo-core`'s
+  `messages::list` directly, so the API (and the wire the app's step 1 adds)
+  didn't change for it. The app's step 2, which shows messages, puts it on
+  the API, and the tool moves there.
+- **`from`:** `Filter` and `Start` gained it, for `sessions --from` and a
+  started session's report-back. It's an argument, as `--from` is: the
+  server doesn't guess its caller from the environment, since a Codex
+  app-server's threads share one process.
+- **Names:** a tool's `session` is a ledger key, or a name or id that only
+  one session has.
+- **`send` with nobody watching:** `yo-local` built `unattended` refuses to
+  type into a session yo can't tell isn't at a prompt (at planning and
+  again just before typing), where the CLI and the TUI type with its tab
+  brought forward for the person to see. Otherwise a model's "y" could
+  answer another session's permission prompt.
+- **`down`:** the harness's permission prompt before the call is the
+  person's yes, so it's planned as `--yes` plans it: the preview, then the
+  teardown of what the preview found (with `children`, only those), refused
+  when the preview finds nothing to do.
+- **Revisions, as tried:** Claude Code 2.1.335 first probes
+  `server/discover` (the 2026-07-28 revision); "no such method" sends it to
+  `initialize` with 2025-11-25. Codex 0.172.0 asks for 2025-06-18. The server
+  answers 2024-11-05 to 2025-11-25 in the client's revision.
+- **Permissions, as tried:** the tools carry MCP's hints (`readOnlyHint` on
+  `sessions` and `messages`, `openWorldHint` on `start` and `send`,
+  `destructiveHint` on `down`). Codex 0.172 runs the read-only two unasked
+  and asks before the other three (`codex exec` refuses them); without
+  `openWorldHint` it ran `start` and `send` unasked, so a model in Codex's
+  sandbox could start an unsandboxed session. Claude asks for each until
+  it's allowed. In a mode that asks nothing, every tool runs unasked. yo doesn't pre-allow the read-only two in its
+  Claude settings layer: `--merge-settings` replaces a key's array, and
+  `--uninstall` takes the whole key out, so a `permissions` there would
+  overwrite or drop the person's own.
+- **Registering:** Claude's `mcpServers.yo` in `~/.claude.json`, a user-scope
+  server; Codex's `[mcp_servers.yo]`, appended to `config.toml` by the same
+  module as trust, which otherwise only appends; it takes the table out (or
+  replaces it, at the end) only when it holds exactly what yo writes. Both run `sys.exe()` with `mcp`, kept current on every
+  `yo setup` as the Codex hooks are.
 
 #### Distribution
 

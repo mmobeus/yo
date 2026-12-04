@@ -489,6 +489,23 @@ quit is left as it is; without it, once you've said yes, it's ended). It skips a
 working (or that yo can't tell about and can't reach to quit) or have
 uncommitted work, and lists them.
 
+### yo as tools: `yo mcp`
+
+A coordinating session can call yo as MCP tools rather than running `yo` in
+its shell: `sessions`, `messages`, `start`, `send` and `down`. A brief is
+then a plain string, with no shell quoting to get wrong, and the sessions
+come back as data rather than a table to parse. `yo setup` offers to
+register it with Claude and Codex (`yo setup --mcp` registers it without
+asking), and every session of theirs then has the tools.
+
+Each harness's own permissions apply to each tool. Claude asks the first
+time a session uses each one, and "don't ask again" allows it from then on;
+Codex asks before `start`, `send` and `down`. A session running in a mode
+that asks nothing calls them all unasked, so a session you let tear down
+sessions can tear down any of them that are done. Pass your own session's name as `from` to `start`,
+as `--from` above, and the worker reports back to you. No tool answers a
+permission prompt: only you do. See [`yo mcp`](reference.md#yo-mcp).
+
 ### Seeing the messages
 
 What sessions send each other, and what yo delivers for you, is logged as

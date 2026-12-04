@@ -172,7 +172,8 @@ fn go(
         }
         Some(_) => {}
     }
-    // `_hook` and `_usage` are run before this (main reads their payload).
+    // `_hook`, `_usage` and `mcp` are run before this (main gives them
+    // stdin).
     let Some(name) = read_only(cli.command.as_ref()) else {
         return Ok(0);
     };
@@ -373,6 +374,7 @@ fn up(
         message: message.as_deref(),
         background: up.no_focus,
         via,
+        unattended: false,
     };
     let commands = crate::cli::command_names();
     let found = resolve(
@@ -540,6 +542,7 @@ fn agent(
             window: window(&a.window),
             background: a.no_focus,
             via: a.via.unwrap_or_default(),
+            unattended: false,
         },
     )?;
     let launches = plan

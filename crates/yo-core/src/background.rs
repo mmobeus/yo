@@ -302,6 +302,8 @@ pub struct TakeOver<'a> {
     pub launch: &'a LaunchSpec,
     pub message: Option<&'a str>,
     pub background: bool,
+    /// See [`crate::reach::ResumeOpts::unattended`].
+    pub unattended: bool,
 }
 
 /// What [`take_over`] did.
@@ -381,6 +383,7 @@ pub fn take_over(
                 t.harness,
                 live_bg(ctx, t.harness, t.bg).as_ref(),
                 label,
+                t.unattended,
             )?
         {
             out.note(&n);
