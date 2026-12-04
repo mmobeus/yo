@@ -45,8 +45,7 @@ fn it_listens_in_a_private_directory_and_takes_over_a_stale_socket() {
     // Gone, its socket left behind: the next app takes it over.
     drop(first);
     assert!(UnixStream::connect(&sock).is_err());
-    let next = bind(&sock).unwrap();
-    serve(next);
+    let _next = bind(&sock).unwrap();
     assert!(UnixStream::connect(&sock).is_ok());
 }
 

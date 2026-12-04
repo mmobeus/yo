@@ -261,16 +261,21 @@ fn a_session_needing_you_raises_a_notification_unless_turned_off() {
         [["yo: a session needs you", "permission prompt"]]
     );
 
-    // While `yo app` runs (its socket answers), it notifies, not the hook;
-    // the event is logged still.
-    let (_t, sys, paths) = sandbox();
-    sys.listen(&paths.app_socket());
+    // While `yo app` runs (its socket answers, and is the app's), it
+    // notifies, not the hook; the event is logged still.
+    let (_t, sys, paths, l) = with_app("{}");
     hook(sys.clone(), None, ASKS);
     assert!(notifications(&sys).is_empty());
     assert_eq!(lines(&paths)[0]["kind"], "needs_input");
-    sys.unlisten(&paths.app_socket());
+    // Something else on its socket isn't the app: the hook notifies.
+    sys.set_exe(80, Path::new("/opt/other/python3"));
     hook(sys.clone(), None, ASKS);
     assert_eq!(notifications(&sys).len(), 1);
+    // Gone, its socket removed: the hook notifies.
+    drop(l);
+    fs::remove_file(paths.app_socket()).unwrap();
+    hook(sys.clone(), None, ASKS);
+    assert_eq!(notifications(&sys).len(), 2);
 
     for (file, env) in [
         (Some(r#"{"defaults": {"notify": false}}"#), None),
@@ -732,4 +737,156 @@ fn another_session_s_message_is_not_the_last_prompt() {
     let f = &focus[&("claude".to_string(), "s".to_string())];
     assert_eq!(f.prompt.as_deref(), Some("fix it"));
     assert_eq!(f.activity, Some(NOW as i64 + 1));
+}
+
+const CLAUDE_ASKS: &str = r#"{"hook_event_name":"PermissionRequest","session_id":"s1","cwd":"/w","tool_name":"Bash","tool_input":{"command":"rm -rf build","description":"Clean"}}"#;
+
+/// A sandbox whose state directory is short enough for a socket, with the
+/// app listening there (as process 80, the app beside the fake's yo),
+/// answering `reply`. Keep the listener.
+fn with_app(
+    reply: &str,
+) -> (
+    TempDir,
+    Arc<FakeSys>,
+    Paths,
+    std::os::unix::net::UnixListener,
+) {
+    let t = TempDir::new().unwrap();
+    let sys = Arc::new(FakeSys::new(t.path()));
+    sys.set_now(NOW);
+    sys.set_env("XDG_STATE_HOME", &t.path().join("s").to_string_lossy());
+    let paths = Paths::new(&*sys);
+    let sock = paths.app_socket();
+    fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    fs::set_permissions(sock.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).unwrap();
+    sys.add_process(80, "yo-app", None);
+    sys.set_exe(80, &crate::approvals::app_exe(&sys.exe()).unwrap());
+    sys.app_listen(&sock, 80, Some(reply));
+    (t, sys, paths, l)
+}
+
+fn yo_s(sys: &Arc<FakeSys>, paths: &Paths, key: &str, rec: Record) {
+    let mut e = crate::ledger::Entry {
+        key: Key(key.into()),
+        record: rec,
+    };
+    Ledger::new(sys.clone(), paths.clone())
+        .write(&mut e)
+        .unwrap();
+}
+
+#[test]
+fn a_prompt_goes_to_the_app_only_from_yo_s_sessions_and_where_waiting_hides_none() {
+    let (t, sys, paths, _l) = with_app(r#"{"id":"{id}","allow":true}"#);
+    let allowed = Some(crate::approvals::decision(true));
+
+    // Claude, one of yo's: asked, with the tool's whole input, and its
+    // answer printed. Nothing's logged: Claude says itself that it waits.
+    yo_s(
+        &sys,
+        &paths,
+        "k1",
+        Record {
+            worktree: t.path().join("w"),
+            session_id: Some("s1".into()),
+            name: Some("feat".into()),
+            ..Record::default()
+        },
+    );
+    sys.push_ids(["r1"]);
+    assert_eq!(hook(sys.clone(), None, CLAUDE_ASKS).print, allowed);
+    let got: Vec<yo_proto::approval::Ask> = sys
+        .app_got()
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        got,
+        [yo_proto::approval::Ask {
+            id: "r1".into(),
+            key: "k1".into(),
+            name: Some("feat".into()),
+            harness: "claude".into(),
+            tool: "Bash".into(),
+            input: "{\n  \"command\": \"rm -rf build\",\n  \"description\": \"Clean\"\n}".into(),
+            cwd: "/w".into(),
+            shown_elsewhere: true,
+        }]
+    );
+    assert!(lines(&paths).is_empty());
+
+    // Not yo's: not asked.
+    let out = hook(sys.clone(), None, &CLAUDE_ASKS.replace("s1", "s9"));
+    assert_eq!(out, Hooked::default());
+    assert_eq!(sys.app_got().len(), 1);
+
+    // Codex in a tab hides its own prompt while a hook runs: needs you is
+    // logged, and the app isn't asked.
+    let codex = Record {
+        worktree: t.path().join("c"),
+        session_id: Some("c1".into()),
+        harness: Some("codex".into()),
+        ..Record::default()
+    };
+    yo_s(&sys, &paths, "k2", codex.clone());
+    assert_eq!(hook(sys.clone(), Some("codex"), CODEX_ASKS).print, None);
+    assert_eq!(sys.app_got().len(), 1);
+    assert_eq!(lines(&paths).len(), 1);
+
+    // Codex in the background shows it to no one: logged, then asked.
+    yo_s(
+        &sys,
+        &paths,
+        "k2",
+        Record {
+            background: Some("c1".into()),
+            ..codex
+        },
+    );
+    assert_eq!(hook(sys.clone(), Some("codex"), CODEX_ASKS).print, allowed);
+    assert_eq!(sys.app_got().len(), 2);
+    // Codex shows its prompt nowhere else while the hook waits.
+    let asked: yo_proto::approval::Ask = serde_json::from_str(&sys.app_got()[1]).unwrap();
+    assert!(!asked.shown_elsewhere);
+    assert_eq!(lines(&paths).len(), 2);
+}
+
+#[test]
+fn with_no_app_or_no_answer_the_harness_s_prompt_stands() {
+    // No app.
+    let (t, sys, paths) = sandbox();
+    yo_s(
+        &sys,
+        &paths,
+        "k1",
+        Record {
+            worktree: t.path().join("w"),
+            session_id: Some("s1".into()),
+            ..Record::default()
+        },
+    );
+    assert_eq!(hook(sys.clone(), None, CLAUDE_ASKS), Hooked::default());
+
+    // An answer to something else: no decision, and why on stderr.
+    let (t, sys, paths, _l) = with_app(r#"{"id":"other","allow":true}"#);
+    yo_s(
+        &sys,
+        &paths,
+        "k1",
+        Record {
+            worktree: t.path().join("w"),
+            session_id: Some("s1".into()),
+            ..Record::default()
+        },
+    );
+    let out = hook(sys.clone(), None, CLAUDE_ASKS);
+    assert_eq!(out.print, None);
+    assert!(
+        out.warning
+            .unwrap()
+            .starts_with("yo: no answer from the app: ")
+    );
 }

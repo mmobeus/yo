@@ -33,10 +33,14 @@ something less safe than it was is.
 - **New inputs.** A new flag, config key, hook payload field, ledger field,
   event, API request or ACP message is validated where it enters. The hook
   never fails or hangs on a malformed payload, because it runs at every
-  `claude` start and exit. The one planned exception (phase 6's approvals) is the
-  `PermissionRequest` hook waiting on the app: its wait is bounded, and it
-  talks only to a socket and peer that are the app's (see "Approvals" in
-  the design).
+  `claude` start and exit. The one exception is the `PermissionRequest`
+  hook waiting on the app (`yo_core::approvals`): its wait is bounded
+  (`WAIT`, under the harness's hook timeout), it sends nothing until the
+  socket is private and its peer, as the system has it, is the `yo-app`
+  beside this `yo`, and anything but an answer to its own request is no
+  decision. Nothing else may wait in a hook, and only the app may answer:
+  no API call, CLI command, TUI key or MCP tool gives a decision (see
+  "Approvals" in the design).
 - **The event log.** Newlines and control characters in any text can't
   break the JSON lines format.
 - **The daemon's boundary.** It listens on a Unix socket only, unless TCP is

@@ -1,6 +1,7 @@
 //! A fake [`Sys`] for tests: a settable clock, queued ids and picks, a
 //! private environment, canned command answers with every call recorded, and
-//! a process table, and a fake app-server to connect to. Built for yo-core's own tests, and for other crates'
+//! a process table, a fake app-server to connect to, and a fake app.
+//! Built for yo-core's own tests, and for other crates'
 //! tests with the `fake` feature (as a dev-dependency only).
 //!
 //! It makes no outside call of its own. [`TempDir`] gives a test a
@@ -15,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::sys::{CommandRunner, CommandSpec, Output, ProcessTable, Signal, Socket, Sys};
+use crate::sys::{AppConn, CommandRunner, CommandSpec, Output, ProcessTable, Signal, Socket, Sys};
 
 /// The pid of the yo under test.
 pub const FAKE_PID: u32 = 4242;
@@ -38,6 +39,7 @@ pub struct FakeSys {
     interactive: Mutex<bool>,
     answers: Mutex<VecDeque<String>>,
     server: Arc<FakeServer>,
+    app: Arc<FakeApp>,
     os: Mutex<&'static str>,
 }
 
@@ -58,6 +60,7 @@ impl FakeSys {
             slept: Mutex::new(Vec::new()),
             on_sleep: Mutex::new(Vec::new()),
             server: Arc::new(FakeServer::default()),
+            app: Arc::new(FakeApp::default()),
             os: Mutex::new("macos"),
         }
     }
@@ -70,8 +73,7 @@ impl FakeSys {
 
     /// A fake app-server (JSON-RPC, as Codex's) listening on `path`: each
     /// request is answered with what [`FakeSys::reply`] set for its method
-    /// (else an error), after a notification a client must skip. Also what
-    /// [`Sys::listening`] sees, as the app's socket.
+    /// (else an error), after a notification a client must skip.
     pub fn listen(&self, path: &Path) {
         lock(&self.server.listening).push(path.to_path_buf());
     }
@@ -175,6 +177,25 @@ impl FakeSys {
         }
     }
 
+    /// Running process `pid` runs the program at `exe`.
+    pub fn set_exe(&self, pid: u32, exe: &Path) {
+        if let Some(p) = lock(&self.procs.table).get_mut(&pid) {
+            p.exe = Some(exe.to_path_buf());
+        }
+    }
+
+    /// A fake app listening on `path`, as process `pid`: each line sent to
+    /// it gets `reply` (with `{id}` replaced by the request's id), or, with
+    /// `None`, nothing until the wait is over.
+    pub fn app_listen(&self, path: &Path, pid: u32, reply: Option<&str>) {
+        *lock(&self.app.listening) = Some((path.to_path_buf(), pid, reply.map(str::to_string)));
+    }
+
+    /// The lines sent to the fake app so far.
+    pub fn app_got(&self) -> Vec<String> {
+        lock(&self.app.got).clone()
+    }
+
     /// Running process `pid`'s working directory; `None`: one that can't
     /// be read.
     pub fn set_cwd(&self, pid: u32, dir: Option<&Path>) {
@@ -206,6 +227,7 @@ impl FakeSys {
                 ppid,
                 command: None,
                 cwd,
+                exe: None,
                 open,
             },
         );
@@ -334,10 +356,19 @@ impl Sys for FakeSys {
         }
     }
 
-    /// Whether [`FakeSys::listen`] (or `listen_bare`) set something
-    /// listening on `path`.
-    fn listening(&self, path: &Path) -> bool {
-        lock(&self.server.listening).iter().any(|p| p == path)
+    fn connect_app(&self, path: &Path) -> io::Result<Box<dyn AppConn>> {
+        match &*lock(&self.app.listening) {
+            Some((p, pid, reply)) if p == path => Ok(Box::new(FakeAppConn {
+                app: Arc::clone(&self.app),
+                pid: *pid,
+                reply: reply.clone(),
+                next: None,
+            })),
+            _ => Err(io::Error::new(
+                io::ErrorKind::ConnectionRefused,
+                format!("nothing listens on {}", path.display()),
+            )),
+        }
     }
 
     fn connect(&self, path: &Path) -> io::Result<Box<dyn Socket>> {
@@ -430,6 +461,40 @@ impl CommandRunner for FakeCommands {
     }
 }
 
+#[derive(Default)]
+struct FakeApp {
+    /// Where it listens, its pid, and its reply.
+    listening: Mutex<Option<(PathBuf, u32, Option<String>)>>,
+    got: Mutex<Vec<String>>,
+}
+
+struct FakeAppConn {
+    app: Arc<FakeApp>,
+    pid: u32,
+    reply: Option<String>,
+    next: Option<String>,
+}
+
+impl AppConn for FakeAppConn {
+    fn peer_pid(&self) -> io::Result<u32> {
+        Ok(self.pid)
+    }
+
+    fn send_line(&mut self, line: &str) -> io::Result<()> {
+        lock(&self.app.got).push(line.to_string());
+        let id = serde_json::from_str::<Value>(line)
+            .ok()
+            .and_then(|v| v["id"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        self.next = self.reply.as_ref().map(|r| r.replace("{id}", &id));
+        Ok(())
+    }
+
+    fn recv_line(&mut self, _wait: Duration) -> io::Result<Option<String>> {
+        Ok(self.next.take())
+    }
+}
+
 struct Proc {
     comm: String,
     tty: Option<String>,
@@ -437,6 +502,7 @@ struct Proc {
     /// Its command line, when it's more than `comm`.
     command: Option<String>,
     cwd: Option<PathBuf>,
+    exe: Option<PathBuf>,
     /// The files it holds open.
     open: Vec<PathBuf>,
 }
@@ -470,6 +536,10 @@ impl ProcessTable for FakeProcs {
 
     fn cwd(&self, pid: u32) -> Option<PathBuf> {
         lock(&self.table).get(&pid).and_then(|p| p.cwd.clone())
+    }
+
+    fn exe(&self, pid: u32) -> Option<PathBuf> {
+        lock(&self.table).get(&pid).and_then(|p| p.exe.clone())
     }
 
     fn holders(&self, files: &[PathBuf]) -> Vec<(u32, PathBuf)> {

@@ -53,6 +53,16 @@ allow = [
   "serde_json",
   "zmij",
 
+  # nix (its `socket` feature only), for the pid at the other end of the
+  # app's socket (LOCAL_PEERPID, SO_PEERCRED), which std has no stable way
+  # to ask and yo-core forbids unsafe code for; with the build-time cfg
+  # aliases it's built with, and memoffset (built with autocfg), which its
+  # socket code uses
+  "autocfg",
+  "cfg_aliases",
+  "memoffset",
+  "nix",
+
   # serde's derive, for yo-core's config, ledger and machine id types
   "proc-macro2",
   "quote",

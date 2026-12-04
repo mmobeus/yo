@@ -273,10 +273,12 @@ impl Settings {
 }
 
 /// `yo _hook [HARNESS]`: a harness's hook, with its payload. Updates the
-/// ledger for a start or an end, and logs the event. It never fails: a
-/// hook must not get in a session's way. Without a harness named, the
-/// first whose payload it is.
-pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
+/// ledger for a start or an end, and logs the event. For a permission
+/// prompt in a session of yo's, asks the app, if it runs, and gives its
+/// answer: what the hook prints (see [`crate::approvals`]). It never fails,
+/// and waits only there, bounded: a hook must not get in a session's way.
+/// Without a harness named, the first whose payload it is.
+pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) -> Hooked {
     let paths = Paths::new(&*sys);
     for h in harness::all() {
         if !h.capabilities().ledger_hooks || harness.is_some_and(|n| n != h.name()) {
@@ -284,13 +286,17 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
         }
         let ledger = h.hook_event(payload);
         let logged = h.log_event(payload);
-        if ledger.is_none() && logged.is_none() {
+        let asked = h.permission_request(payload);
+        if ledger.is_none() && logged.is_none() && asked.is_none() {
             continue;
         }
         // Looked up before the ledger changes, for the notification.
-        let rec = logged
+        let session = logged
             .as_ref()
-            .and_then(|(session, _)| yo_record(&sys, &paths, &*h, session));
+            .map(|(session, _)| session.as_str())
+            .or(asked.as_ref().map(|p| p.session.as_str()));
+        let entry = session.and_then(|s| yo_entry(&sys, &paths, &*h, s));
+        let rec = entry.as_ref().map(|e| e.record.clone());
         if let Some(ev) = ledger
             && ends_its_launch(&sys, &paths, &*h, &ev)
         {
@@ -321,7 +327,59 @@ pub fn hook(sys: Arc<dyn Sys>, harness: Option<&str>, payload: &str) {
             }
             record(&*sys, &paths, h.name(), session, kind, &settings);
         }
-        return;
+        // Only a session of yo's goes to the app, and only where waiting
+        // hides no prompt.
+        let (Some(p), Some(e)) = (asked, entry) else {
+            return Hooked::default();
+        };
+        if !h.waits_for_app(&e.record) {
+            return Hooked::default();
+        }
+        return ask_app(&*sys, &paths, &*h, &e, p);
+    }
+    Hooked::default()
+}
+
+/// What a hook gives back: what to print (the app's decision, for a
+/// permission prompt), and why the app gave none, when something's wrong.
+/// The rest of what it does is in the ledger and the log.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Hooked {
+    /// For the hook's stdout, which the harness reads.
+    pub print: Option<String>,
+    /// For its stderr, which the harness keeps out of the session.
+    pub warning: Option<String>,
+}
+
+/// Asks the app about prompt `p` from session `e`: the decision to print,
+/// if it gave one.
+fn ask_app(
+    sys: &dyn Sys,
+    paths: &Paths,
+    h: &dyn Harness,
+    e: &crate::ledger::Entry,
+    p: harness::Permission,
+) -> Hooked {
+    let ask = yo_proto::approval::Ask {
+        id: sys.new_session_id(),
+        key: e.key.0.clone(),
+        name: e.record.name.clone(),
+        harness: h.name().to_string(),
+        tool: p.tool,
+        input: p.input,
+        cwd: p.cwd,
+        shown_elsewhere: h.prompt_beside_hook(),
+    };
+    match crate::approvals::ask(sys, paths, &ask, crate::approvals::WAIT) {
+        Ok(allow) => Hooked {
+            print: Some(crate::approvals::decision(allow)),
+            warning: None,
+        },
+        Err(crate::approvals::NoAnswer::NoApp) => Hooked::default(),
+        Err(crate::approvals::NoAnswer::Failed(why)) => Hooked {
+            print: None,
+            warning: Some(format!("yo: no answer from the app: {why}")),
+        },
     }
 }
 
@@ -373,32 +431,30 @@ fn its_launch(
     h.reported_id(&**sys, &launch, &taken).as_deref() == Some(id)
 }
 
-/// The ledger record of the session the hook runs for: the one
+/// The ledger entry of the session the hook runs for: the one
 /// `YO_SESSION_KEY` names, else the one with id `session`. For a harness
 /// whose hooks run for every session, the record the key names counts only
 /// when `session` is its launch's own: its id, or, before it has one, the
 /// session [`its_launch`] finds.
-fn yo_record(
+fn yo_entry(
     sys: &Arc<dyn Sys>,
     paths: &Paths,
     h: &dyn Harness,
     session: &str,
-) -> Option<crate::ledger::Record> {
+) -> Option<crate::ledger::Entry> {
     let all = Ledger::new(sys.clone(), paths.clone()).all();
     let Some(key) = harness::session_key(&**sys) else {
-        return all
-            .into_iter()
-            .find(|e| e.record.id() == Some(session))
-            .map(|e| e.record);
+        return all.into_iter().find(|e| e.record.id() == Some(session));
     };
-    let rec = &all.iter().find(|e| e.key.0 == key)?.record;
+    let e = all.iter().find(|e| e.key.0 == key)?;
+    let rec = &e.record;
     let strict = h.hooks_every_session();
     let yours = !strict
         || match rec.id() {
             Some(id) => id == session,
             None => its_launch(sys, h, &all, rec, session),
         };
-    yours.then(|| rec.clone())
+    yours.then(|| e.clone())
 }
 
 /// `yo _usage`: a harness's status line input, logged as what the session

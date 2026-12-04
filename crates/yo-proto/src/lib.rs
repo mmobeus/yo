@@ -14,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod approval;
+
 /// The yo API. Nothing above it knows which implementation it has.
 pub trait Api: Send {
     /// One look at the sessions, those `filter` keeps, in `yo sessions`'

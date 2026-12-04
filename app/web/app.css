@@ -231,3 +231,40 @@ dialog {
 #start-form textarea {
   resize: vertical;
 }
+
+#approvals {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 12px;
+}
+
+#approvals h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--needs);
+}
+
+#approvals-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+#approvals-list p {
+  margin: 0 0 4px;
+}
+
+#approvals-list .ask {
+  font-weight: 600;
+}
+
+#approvals-list pre {
+  margin: 0 0 6px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--line);
+  padding: 6px;
+}

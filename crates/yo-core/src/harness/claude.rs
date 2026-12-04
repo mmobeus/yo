@@ -435,6 +435,21 @@ impl Harness for Claude {
         }
     }
 
+    fn permission_request(&self, payload: &str) -> Option<super::Permission> {
+        super::permission_payload(payload)
+    }
+
+    /// Always: Claude keeps its own prompt live while the hook runs, in a
+    /// tab and in the background, and whichever answers first wins (tried
+    /// with 2.1.335 and 2.1.336).
+    fn waits_for_app(&self, _rec: &crate::ledger::Record) -> bool {
+        true
+    }
+
+    fn prompt_beside_hook(&self) -> bool {
+        true
+    }
+
     /// Every hook yo's settings layer adds. A subagent's tool calls aren't
     /// the session's focus, and of the notifications only those asking for
     /// a person count (not the "still idle" one).
@@ -797,10 +812,18 @@ pub fn settings_layer(
             .ok_or_else(|| Error::Failed(format!("{}: missing", path.display())))?;
         merge(&mut d, v);
     }
-    let entry = |beside: bool| {
+    let entry = |event: &str, beside: bool| {
         let mut command = vec![("type".into(), s("command")), ("command".into(), s(&hook))];
         if beside {
             command.push(("async".into(), OValue::Bool(true)));
+        }
+        // The one hook that may wait (on the app's answer), and how long
+        // Claude lets it: yo's own wait ends before.
+        if event == "PermissionRequest" {
+            command.push((
+                "timeout".into(),
+                OValue::Number(crate::approvals::HOOK_TIMEOUT_SECS.into()),
+            ));
         }
         OValue::Array(vec![OValue::Object(vec![(
             "hooks".into(),
@@ -814,9 +837,10 @@ pub fn settings_layer(
         ("PostToolUse", true),
         ("Notification", true),
         ("Stop", true),
+        ("PermissionRequest", false),
     ]
     .into_iter()
-    .map(|(event, beside)| (event.into(), entry(beside)))
+    .map(|(event, beside)| (event.into(), entry(event, beside)))
     .collect();
     merge(
         &mut d,
@@ -1391,6 +1415,8 @@ mod tests {
                     "UserPromptSubmit": [beside.clone()],
                     "PostToolUse": [beside.clone()],
                     "Notification": [beside],
+                    // The one that may wait, on the app, bounded.
+                    "PermissionRequest": [{"hooks": [{"type": "command", "command": "'/opt/yo' _hook", "timeout": 600}]}],
                 },
                 "env": {"YO_BIN": "/opt/yo"},
                 "autoMemoryDirectory": "/m",

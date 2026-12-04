@@ -26,7 +26,7 @@ as `--flag=value` or `--flag value`.
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
 | `yo messages [SESSION] [--from=SESSION] [-o json] [--watch]` | the messages between sessions, oldest first: who sent each to whom, how, and whether yo could confirm who sent it ([`yo messages`](#yo-messages)) |
 | `yo tui` | the sessions, live, to move through and act on: focus, message, resume, tear down, sweep ([`yo tui`](#yo-tui)) |
-| `yo app` | open the menu bar app, macOS only: how many sessions need you, the sessions, focus, send, resume, down, start, and messages ([`yo app`](#yo-app)) |
+| `yo app` | open the menu bar app, macOS only: how many sessions need you, the sessions, focus, send, resume, down, start, messages, and permission prompts to allow or deny ([`yo app`](#yo-app)) |
 | `yo mcp` | serve yo's tools (sessions, messages, start, send, down) to Claude or Codex over MCP, on stdin and stdout; `yo setup` registers it ([`yo mcp`](#yo-mcp)) |
 | `yo resume [<name\|id\|dir>] [--model=M] [--new-window\|--tab]` | reopen one session, in the tab it ran in if that's [still free](#reopening-in-the-same-tab); a Claude [background session](#background-sessions) starts again in the background (a Codex one needs nothing: it starts again when taken over or sent to); bare, list them |
 | `yo resume-all [--dry-run] [--new-window\|--tab]` | reopen every session that was live; waits a few seconds for sessions whose tab was just closed, and lists those still running without a tab instead of resuming them |
@@ -231,7 +231,9 @@ worktrees without saying so.
 yo's settings layer adds Claude hooks that run `yo _hook`: `SessionStart` and
 `SessionEnd` (which also keep the ledger current), and `UserPromptSubmit`,
 `PostToolUse`, `Notification` and `Stop`, which run beside the session rather
-than holding it up. Each adds a line to `~/.local/state/yo/events/`, one
+than holding it up, and `PermissionRequest`, which logs nothing and hands a
+permission prompt to [`yo app`](#yo-app) while it runs ([approvals from the
+app](#approvals-from-the-app)). Each of the others adds a line to `~/.local/state/yo/events/`, one
 JSON-lines file per day (UTC): a start or end, a prompt, a tool used, a
 request for you (a permission prompt or a question) or a turn done. Tool
 calls by subagents, and Claude Code's own background-task notices, are left
@@ -327,7 +329,8 @@ session comes to need you (`needs you` or `waiting?`): `yo: NAME needs
 you`, with its state as `yo sessions` says it and its title. The hook
 leaves it to the app: the app listens on `app/app.sock` in yo's state
 directory (`0700`), which `yo app` tells it as `YO_APP_SOCKET`, and the
-hook checks whether that answers. An app opened other than by `yo app`
+hook checks whether that answers, and is the app's (as
+[approvals](#approvals-from-the-app) check). An app opened other than by `yo app`
 doesn't listen, and the hook notifies as before. Clicking one brings the session's tab to the
 front; one that's stopped since shows the window, with why. It goes by
 `defaults.notify` (and `YO_NOTIFY`) as the hook does. Sessions already
@@ -345,6 +348,38 @@ version. It's started with the settings `yo app` had: `HOME`, `PATH`,
 with `YO_APP_SOCKET`, where to listen, but never a session's own (`CLAUDE_CODE_SESSION_ID`, `ITERM_SESSION_ID`,
 `TMUX`, ...). An app that's already running keeps the ones it started
 with: quit it to change them.
+
+#### Approvals from the app
+
+While the app runs, a session of yo's that asks permission to run a tool
+asks the app too, through the harness's `PermissionRequest` hook: the
+window lists it at the top, with the tool and its whole input as the
+harness gave it (not only the model's description), and Allow or Deny,
+once. A notification says `yo: NAME asks to use TOOL`; clicking it shows
+the window, and the session's own needs-you notification isn't sent as
+well. There's never an "always": a rule is yours to write in the
+harness.
+
+| session | from the app |
+| --- | --- |
+| Claude, in a tab or in the background (`--bg`) | yes. Claude's own prompt stays too, in the tab (or `claude attach`): whichever is answered first wins, and one answered there leaves the app's window by itself |
+| Codex in the background (yo's app-server) | yes. Codex shows its prompt nowhere else until the app answers, so it waits in the window until you do, the session ends, or the wait runs out, after which taking the session over (`yo NAME`) shows it |
+| Codex in a tab | no: Codex hides its own prompt while a hook runs, so the hook doesn't wait. It needs you, and the notification's click brings its tab forward |
+
+A Claude session gets the hook from yo's settings layer, so only sessions
+yo started (with this `yo`) ask the app. Codex's comes from
+`~/.codex/hooks.json`, which `yo setup` adds when asked, and Codex runs it
+for its sessions only once you've approved it. A prompt waits on the app
+at most 570 seconds (the harnesses give a hook 600), then the harness's
+own prompt stands, as it does with no app.
+
+Only the app can answer: no command, `yo tui` key or `yo mcp` tool can,
+so a session that can run `yo` can't approve its own prompts. Before it
+sends anything, the hook checks that the app's socket is yours alone (the
+socket `0600` in a `0700` directory) and that the process listening on it
+is the `yo-app` in the `yo.app` beside the `yo` the hook runs; if not, it
+asks nothing, says why on its stderr, and notifies as it would with no
+app.
 
 The first time it looks, macOS asks whether yo may control iTerm2 (yo asks
 iTerm which tabs are open, as `yo sessions` does from a terminal), and the

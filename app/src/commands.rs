@@ -4,4 +4,5 @@
 // them. Included as text by build.rs and by main.rs's test of the grants.
 pub const COMMANDS: &[&str] = &[
     "look", "focus", "send", "resume", "preview", "down", "options", "start", "messages",
+    "approvals", "answer",
 ];

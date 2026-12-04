@@ -48,8 +48,8 @@ pub enum Command {
     /// resume, tear down, sweep.
     Tui,
     /// Open the menu bar app (macOS), `yo.app` beside this yo: the
-    /// sessions, how many need you, focus, acting on them, messages, and
-    /// notifications.
+    /// sessions, how many need you, focus, acting on them, messages,
+    /// notifications, and permission prompts to allow or deny.
     App,
     /// Reopen a session (no query: list them).
     Resume(Resume),
