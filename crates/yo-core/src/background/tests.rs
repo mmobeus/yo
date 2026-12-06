@@ -469,7 +469,11 @@ fn unattended_a_takeover_yo_cant_tell_is_safe_is_refused_not_focused() {
     let p = reach(&t, &quiet);
     assert!(matches!(
         &p.actions[..],
-        [Action::TakeOver { background: true, unattended: true, .. }]
+        [Action::TakeOver {
+            background: true,
+            unattended: true,
+            ..
+        }]
     ));
     // It can't tell any more by the time it types: refused then too, and
     // nothing typed or brought forward.
