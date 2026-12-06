@@ -320,7 +320,8 @@ Usage:
                        box; Messages shows yo messages. While it runs it
                        sends the needs-you notifications, and a click on
                        one focuses that session. It's yo.app beside this
-                       yo (cargo xtask app builds one).
+                       yo: Homebrew's yo installs it (cargo xtask app
+                       builds one).
   yo mcp               yo's tools (sessions, messages, start, send, down)
                        for Claude and Codex over MCP, on stdin and stdout,
                        so a session calls them rather than running yo in a

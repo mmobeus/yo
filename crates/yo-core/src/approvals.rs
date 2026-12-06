@@ -40,8 +40,7 @@ pub const WAIT: Duration = Duration::from_secs(HOOK_TIMEOUT_SECS - 30);
 /// The app beside the `yo` at `yo` (links resolved): `DIR/yo.app/Contents/
 /// MacOS/yo-app` for `DIR/yo`, as `yo app` opens it.
 pub fn app_exe(yo: &Path) -> Option<PathBuf> {
-    let yo = fs::canonicalize(yo).unwrap_or_else(|_| yo.to_path_buf());
-    Some(yo.parent()?.join("yo.app/Contents/MacOS/yo-app"))
+    Some(crate::app::bundle(yo).join("Contents/MacOS/yo-app"))
 }
 
 /// Why the app wasn't asked, or gave no answer.

@@ -18,7 +18,9 @@ Pushing the tag runs `.github/workflows/release.yml`, which calls
 2. Three build jobs run `cargo xtask dist`, which builds `yo` for its
    machine's targets with `YO_VERSION` set to that version (yo-cli reads it
    at compile time), and packs each, with `LICENSE`, as
-   `dist/yo-<platform>.tar.gz`:
+   `dist/yo-<platform>.tar.gz`. On macOS it builds the app (`app/`) for each
+   target too, assembles it as `yo.app` with that version in its
+   `Info.plist`, signs it ad hoc, and packs it beside `yo`:
 
    | runner | target | tarball |
    | --- | --- | --- |
@@ -102,5 +104,7 @@ gh release delete v0.2.1-rc.1 --cleanup-tag --yes
 | `HOMEBREW_TAP_TOKEN` | can dispatch to `mmobeus/homebrew-tap`: a token from the org's Homebrew GitHub App (`HOMEBREW_APP_ID`, `HOMEBREW_APP_PRIVATE_KEY`, org secrets this repo has access to) |
 | `YO_VERSION` | `cargo xtask dist` only, and optional: the version the build says when `YO_RELEASE_TAG` isn't set |
 
-`cargo xtask dist` needs none of the others. The macOS binaries aren't notarized;
-a formula's download isn't quarantined, so macOS doesn't need it to be.
+`cargo xtask dist` needs none of the others. The macOS binaries and `yo.app`
+aren't notarized, and the app is signed ad hoc: a formula's download isn't
+quarantined, so macOS doesn't need either. The formula installs `yo.app`
+beside `yo` in its Cellar (`bin.install "yo.app"`), where `yo app` looks.
