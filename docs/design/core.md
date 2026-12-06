@@ -685,7 +685,8 @@ As built (#200):
   Cellar's bundle, which ran the Cellar's `yo _api`; its notifications
   came as yo's, not Terminal's, and a click focused the session. (They
   showed only once yo's notifications were allowed in System Settings:
-  answered "off" once, for an earlier build, they're dropped silently.)
+  set "off" once, for an earlier build, macOS kept them but showed none,
+  and listed them all once they were allowed.)
 - **As built:** `cargo xtask dist`, on macOS, builds the app for each
   target (`--release`, with `custom-protocol`), assembles it as
   `cargo xtask app` does (the same function), with the release's version
