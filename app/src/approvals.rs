@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use yo_proto::State;
 use yo_proto::approval::{Answer, Ask};
 
-use crate::worker::Look;
+use crate::worker::{Look, Note};
 
 #[cfg(test)]
 mod tests;
@@ -75,6 +75,13 @@ impl Desk {
     /// says so already.
     pub fn holds(&self, key: &str) -> bool {
         self.lock().iter().any(|p| p.ask.key == key)
+    }
+
+    /// The needs-you notifications in `notes` to show: not one for a
+    /// session with a request held, which was notified of that when it
+    /// came.
+    pub fn unheld(&self, notes: Vec<Note>) -> Vec<Note> {
+        notes.into_iter().filter(|n| !self.holds(&n.key)).collect()
     }
 
     /// The requests waiting, oldest first.
@@ -145,6 +152,20 @@ fn hook_waits(conn: &UnixStream) -> bool {
     matches!((&*conn).read(&mut b), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
+/// The notification for request `ask`, its title and body, as yo's
+/// `notify` setting says, which `latest`, the last look, carries: none
+/// when it's off, and one before the first look.
+pub fn ask_note(ask: &Ask, latest: &Look) -> Option<(String, String)> {
+    if !latest.listing.as_ref().is_none_or(|l| l.notify) {
+        return None;
+    }
+    let who = ask.name.as_deref().unwrap_or(&ask.key);
+    Some((
+        format!("yo: {who} asks to use {}", ask.tool),
+        "Allow or deny it in yo's window.".into(),
+    ))
+}
+
 /// Listens on `listener` (the app's socket, from `listen::bind`) for the
 /// hook's requests, on a thread of its own:
 /// each one is held on the [`Desk`], and the window told.
@@ -158,24 +179,15 @@ pub fn serve(app: AppHandle, listener: UnixListener) {
                 let desk = app.state::<Arc<Desk>>();
                 if let Ok(ask) = desk.take(conn, Instant::now()) {
                     changed(&app);
-                    // As yo's `notify` setting says, which a look carries
-                    // (on, before the first).
-                    let notify = app
+                    let note = app
                         .state::<crate::Latest>()
                         .0
                         .lock()
-                        .ok()
-                        .and_then(|l| l.listing.as_ref().map(|l| l.notify))
-                        .unwrap_or(true);
-                    if !notify {
-                        return;
+                        .map(|latest| ask_note(&ask, &latest))
+                        .unwrap_or_else(|_| ask_note(&ask, &Look::default()));
+                    if let Some((title, body)) = note {
+                        crate::notify::send_to_window(&app, &title, &body);
                     }
-                    let who = ask.name.as_deref().unwrap_or(&ask.key);
-                    crate::notify::send_to_window(
-                        &app,
-                        &format!("yo: {who} asks to use {}", ask.tool),
-                        "Allow or deny it in yo's window.",
-                    );
                 }
             });
         }
