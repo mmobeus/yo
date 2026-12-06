@@ -41,6 +41,7 @@ pub struct FakeSys {
     server: Arc<FakeServer>,
     app: Arc<FakeApp>,
     os: Mutex<&'static str>,
+    exe: Mutex<PathBuf>,
 }
 
 impl FakeSys {
@@ -62,6 +63,7 @@ impl FakeSys {
             server: Arc::new(FakeServer::default()),
             app: Arc::new(FakeApp::default()),
             os: Mutex::new("macos"),
+            exe: Mutex::new(PathBuf::from("/opt/yo/bin/yo")),
         }
     }
 
@@ -69,6 +71,13 @@ impl FakeSys {
     /// the tests run.
     pub fn set_os(&self, os: &'static str) {
         *lock(&self.os) = os;
+    }
+
+    /// The yo that's running ([`Sys::exe`]): `/opt/yo/bin/yo` until it's
+    /// set, as one under the temporary `HOME` can be (with `yo.app` beside
+    /// it, or not).
+    pub fn set_yo_exe(&self, exe: &Path) {
+        *lock(&self.exe) = exe.to_path_buf();
     }
 
     /// A fake app-server (JSON-RPC, as Codex's) listening on `path`: each
@@ -340,7 +349,7 @@ impl Sys for FakeSys {
     }
 
     fn exe(&self) -> PathBuf {
-        PathBuf::from("/opt/yo/bin/yo")
+        lock(&self.exe).clone()
     }
 
     /// Doesn't wait; records how long it was asked to.

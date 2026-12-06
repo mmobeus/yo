@@ -3558,14 +3558,55 @@ fn the_api_with_a_config_it_cant_load_says_so_on_stderr_only() {
     assert!(got.err.starts_with("yo _api: "), "{}", got.err);
 }
 
+/// A sandbox whose `yo` is `~/bin/yo`, with (`built`) `yo.app` beside it.
+fn app_sandbox(built: bool) -> (TempDir, Arc<FakeSys>) {
+    let (t, sys) = sandbox(None);
+    let bin = t.path().join("bin");
+    if built {
+        fs::create_dir_all(bin.join("yo.app/Contents/MacOS")).unwrap();
+        fs::write(bin.join("yo.app/Contents/MacOS/yo-app"), "").unwrap();
+    }
+    sys.set_yo_exe(&bin.join("yo"));
+    (t, sys)
+}
+
 #[test]
 fn app_with_no_bundle_beside_yo_says_how_to_build_one_and_opens_nothing() {
-    let (t, sys) = sandbox(None);
+    let (t, sys) = app_sandbox(false);
     let got = yo(&sys, t.path(), &["app"]);
     assert_eq!((got.code, got.out.as_str()), (1, ""));
     assert_eq!(
         got.err,
-        "yo: no app at /opt/yo/bin/yo.app: Homebrew's yo installs one (`brew upgrade yo`), and `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo\n"
+        format!(
+            "yo: no app at {}/bin/yo.app: Homebrew's yo installs one (`brew upgrade yo`), and `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo\n",
+            t.path().display()
+        )
     );
     assert!(sys.calls().is_empty());
+}
+
+#[test]
+fn app_opens_the_bundle_beside_yo_and_says_where_or_why_open_failed() {
+    let (t, sys) = app_sandbox(true);
+    let bundle = t.path().join("bin/yo.app");
+    // Unanswered, the fake's `open` fails.
+    let got = yo(&sys, t.path(), &["app"]);
+    assert_eq!((got.code, got.out.as_str()), (1, ""));
+    assert!(
+        got.err
+            .starts_with(&format!("yo: open couldn't open {}: ", bundle.display())),
+        "{}",
+        got.err
+    );
+    let open = sys.calls().last().unwrap().clone();
+    assert_eq!(open.program, "open");
+    assert_eq!(open.args.last(), Some(&bundle.display().to_string()));
+    let args: Vec<&str> = open.args.iter().map(String::as_str).collect();
+    sys.answer_ok("open", &args, "");
+    let got = yo(&sys, t.path(), &["app"]);
+    assert_eq!(
+        (got.code, got.out, got.err.as_str()),
+        (0, format!("==> opened {}\n", bundle.display()), "")
+    );
+    assert_eq!(sys.calls().last(), Some(&open));
 }
