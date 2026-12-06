@@ -137,3 +137,48 @@ fn a_request_no_longer_waiting_is_withdrawn_and_its_hook_ended() {
     assert!(desk.looked(&look("k1", "needs-you"), at));
     assert!(desk.list().is_empty());
 }
+
+/// A needs-you note for session `key`.
+fn note(key: &str) -> Note {
+    Note {
+        key: key.into(),
+        title: format!("yo: {key} needs you"),
+        body: "needs you".into(),
+    }
+}
+
+#[test]
+fn a_session_with_a_request_held_gets_no_needs_you_notification() {
+    let desk = Desk::default();
+    let (_h, d) = hook(&ask("r1", "k1"));
+    desk.take(d, Instant::now()).unwrap();
+    // Its request's notification said so already; another's still shows.
+    assert_eq!(desk.unheld(vec![note("k1"), note("k2")]), [note("k2")]);
+    // Answered, it's notified again when it next comes to need you.
+    desk.answer("r1", true).unwrap();
+    assert_eq!(desk.unheld(vec![note("k1")]), [note("k1")]);
+}
+
+#[test]
+fn a_requests_notification_follows_yos_notify_setting() {
+    let shown = Some((
+        "yo: feat asks to use Bash".to_string(),
+        "Allow or deny it in yo's window.".to_string(),
+    ));
+    let mut on = look("k1", "needs-you");
+    on.listing.as_mut().unwrap().notify = true;
+    assert_eq!(ask_note(&ask("r1", "k1"), &on), shown);
+    // Off: none.
+    assert_eq!(ask_note(&ask("r1", "k1"), &look("k1", "needs-you")), None);
+    // Before the first look, or with a look that failed: on.
+    assert_eq!(ask_note(&ask("r1", "k1"), &Look::default()), shown);
+    // Unnamed, by its key.
+    let unnamed = Ask {
+        name: None,
+        ..ask("r1", "k1")
+    };
+    assert_eq!(
+        ask_note(&unnamed, &on).unwrap().0,
+        "yo: k1 asks to use Bash"
+    );
+}

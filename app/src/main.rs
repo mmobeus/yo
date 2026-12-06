@@ -139,12 +139,8 @@ fn main() {
             let worker = Worker::start(api, EVERY, move |look| {
                 if let Some(listing) = &look.listing {
                     let desk = handle.state::<Arc<approvals::Desk>>();
-                    for n in worker::notes(seen.as_ref(), listing, holds) {
-                        // One waiting on an approval was notified of that,
-                        // when it came.
-                        if !desk.holds(&n.key) {
-                            notify::send(&handle, &n.title, &n.body, &n.key);
-                        }
+                    for n in desk.unheld(worker::notes(seen.as_ref(), listing, holds)) {
+                        notify::send(&handle, &n.title, &n.body, &n.key);
                     }
                     seen = Some(listing.clone());
                 }
