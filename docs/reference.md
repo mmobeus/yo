@@ -349,10 +349,13 @@ front; one that's stopped since shows the window, with why. It goes by
 waiting when the app starts aren't notified again. macOS lists the
 notifications under yo, and asks the first time whether yo may send them.
 
-`yo app` opens `yo.app` from beside the `yo` it runs (`open`), started if
-it isn't running, its window shown if it is. With none there, it says how
-to build one: for now `cargo xtask app`, in a checkout, puts one beside
-`target/debug/yo`, and `target/debug/yo app` opens it. The app asks the
+`yo app` opens `yo.app` from beside the `yo` it runs, once links are
+followed (`open`), started if it isn't running, its window shown if it is.
+Homebrew's `yo` installs it, on macOS, beside the `yo` in its Cellar; the
+macOS release tarballs carry it beside `yo`. With none there, it says
+where to get one: `brew upgrade yo`, or `cargo xtask app` in a checkout,
+which puts one beside `target/debug/yo` for `target/debug/yo app`. The
+app asks the
 `yo` beside it (`yo _api`, hidden) for everything, so the two are the same
 version. It's started with the settings `yo app` had: `HOME`, `PATH`,
 `SHELL`, `EDITOR`, `VISUAL`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
@@ -395,8 +398,12 @@ app.
 
 The first time it looks, macOS asks whether yo may control iTerm2 (yo asks
 iTerm which tabs are open, as `yo sessions` does from a terminal), and the
-app shows nothing until that's answered. A locally built app is signed ad
-hoc, so a rebuilt one may be asked again.
+app shows nothing until that's answered. The app is signed ad hoc (yo has
+no Developer ID), so a new version, or a rebuilt one, may be asked again.
+After `brew upgrade yo`, quit the running app (its menu bar item's menu)
+and run `yo app` again: until then the old one runs, and the new `yo`'s
+hook doesn't ask it to approve anything, since it isn't the app beside the
+new `yo`.
 
 ### `yo mcp`
 

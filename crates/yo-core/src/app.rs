@@ -42,9 +42,15 @@ const PASSED: &[&str] = &[
     "YO_RUNNER",
 ];
 
-/// The app's bundle: `yo.app` beside the `yo` at `exe`.
+/// The app's bundle: `yo.app` beside the `yo` at `exe`, once symlinks
+/// are followed. Homebrew runs `yo` as `bin/yo`, a link into its Cellar,
+/// and links only files from the formula's `bin`, so the bundle the formula
+/// installs is beside the Cellar's `yo`, not the link (and macOS's
+/// `current_exe` doesn't follow the link).
 pub fn bundle(exe: &Path) -> PathBuf {
-    exe.with_file_name("yo.app")
+    std::fs::canonicalize(exe)
+        .unwrap_or_else(|_| exe.to_path_buf())
+        .with_file_name("yo.app")
 }
 
 /// Opens the app beside the `yo` at `exe` (`open`, with the environment
@@ -75,7 +81,7 @@ fn command(sys: &dyn Sys, exe: &Path) -> Result<CommandSpec> {
     let bundle = bundle(exe);
     if !bundle.join("Contents/MacOS/yo-app").is_file() {
         return Err(Error::Refused(format!(
-            "no app at {}: `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo",
+            "no app at {}: Homebrew's yo installs one (`brew upgrade yo`), and `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo",
             bundle.display()
         )));
     }
@@ -103,9 +109,14 @@ mod tests {
     use crate::fake::{FakeSys, TempDir};
 
     fn built(t: &TempDir) -> PathBuf {
-        let exe = t.path().join("bin/yo");
-        fs::create_dir_all(t.path().join("bin/yo.app/Contents/MacOS")).unwrap();
-        fs::write(t.path().join("bin/yo.app/Contents/MacOS/yo-app"), "").unwrap();
+        built_in(t.path())
+    }
+
+    /// `dir/bin/yo` (not written), with `dir/bin/yo.app` beside it.
+    fn built_in(dir: &Path) -> PathBuf {
+        let exe = dir.join("bin/yo");
+        fs::create_dir_all(dir.join("bin/yo.app/Contents/MacOS")).unwrap();
+        fs::write(dir.join("bin/yo.app/Contents/MacOS/yo-app"), "").unwrap();
         exe
     }
 
@@ -148,6 +159,24 @@ mod tests {
             "{cmd:?}"
         );
         assert_eq!(cmd.args.last(), Some(&bundle));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn it_follows_a_link_to_yo_to_the_bundle_beside_the_real_one() {
+        // Homebrew's layout: bin/yo links to the Cellar's, and the bundle
+        // is only in the Cellar.
+        let t = TempDir::new().unwrap();
+        let cellar = t.path().join("Cellar/yo/1.0");
+        let real = built_in(&cellar);
+        fs::write(&real, "").unwrap();
+        fs::create_dir_all(t.path().join("bin")).unwrap();
+        let link = t.path().join("bin/yo");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let sys = FakeSys::new(t.path());
+        let cmd = command(&sys, &link).unwrap();
+        let bundle = cellar.join("bin/yo.app");
+        assert_eq!(cmd.args.last(), Some(&bundle.display().to_string()));
     }
 
     #[test]

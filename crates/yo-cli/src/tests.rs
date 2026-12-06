@@ -3565,7 +3565,7 @@ fn app_with_no_bundle_beside_yo_says_how_to_build_one_and_opens_nothing() {
     assert_eq!((got.code, got.out.as_str()), (1, ""));
     assert_eq!(
         got.err,
-        "yo: no app at /opt/yo/bin/yo.app: `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo\n"
+        "yo: no app at /opt/yo/bin/yo.app: Homebrew's yo installs one (`brew upgrade yo`), and `cargo xtask app` in a checkout of yo builds one beside its target/debug/yo\n"
     );
     assert!(sys.calls().is_empty());
 }

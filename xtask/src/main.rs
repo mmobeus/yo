@@ -30,8 +30,8 @@ other gates (need the network):
   advisories  cargo-deny: the RustSec advisory database
 
 releasing (see docs/dev/release.md):
-  dist        build yo into dist/ as tarballs: both macOS targets on macOS,
-              the native musl one on Linux (saying YO_RELEASE_TAG's version,
+  dist        build yo into dist/ as tarballs: both macOS targets on macOS
+              (each with yo.app beside yo), the native musl one on Linux (saying YO_RELEASE_TAG's version,
               or YO_VERSION, to --version, if set)
   release     publish dist/'s tarballs, every target's, as a GitHub Release
               and update the Homebrew tap (needs YO_RELEASE_TAG, GH_TOKEN,
@@ -201,19 +201,17 @@ fn app(root: &Path) -> Result<(), String> {
         &dir.join("target/debug/yo-app"),
         &dir.join("icons/icon.png"),
         &out,
-    )?;
-    run(
-        root,
-        "codesign",
-        &["--force", "--sign", "-", &bundle.to_string_lossy()],
+        &cargo_version(root)?,
     )?;
     eprintln!("built {}: `target/debug/yo app` opens it", bundle.display());
     Ok(())
 }
 
 /// The app's bundle, `yo.app`, in `out` (replacing one there): its binary,
-/// an `Info.plist` that keeps it out of the Dock, and its icon.
-fn assemble(binary: &Path, icon: &Path, out: &Path) -> Result<PathBuf, String> {
+/// an `Info.plist` that keeps it out of the Dock and says `version`, and
+/// its icon, signed ad hoc (no Developer ID: see "Distribution" in the
+/// design).
+fn assemble(binary: &Path, icon: &Path, out: &Path, version: &str) -> Result<PathBuf, String> {
     let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let bundle = out.join("yo.app");
     let contents = bundle.join("Contents");
@@ -230,7 +228,12 @@ fn assemble(binary: &Path, icon: &Path, out: &Path) -> Result<PathBuf, String> {
     let icns = contents.join("Resources/icon.icns");
     std::fs::write(&icns, icns_of(&png)).map_err(|e| at(&icns, e))?;
     let plist = contents.join("Info.plist");
-    std::fs::write(&plist, info_plist(env!("CARGO_PKG_VERSION"))).map_err(|e| at(&plist, e))?;
+    std::fs::write(&plist, info_plist(version)).map_err(|e| at(&plist, e))?;
+    run(
+        out,
+        "codesign",
+        &["--force", "--sign", "-", &bundle.to_string_lossy()],
+    )?;
     Ok(bundle)
 }
 
@@ -380,7 +383,8 @@ fn pick_version(tag: Option<String>, version: Option<String>) -> Result<Option<S
 }
 
 /// Builds `yo` for each of this machine's targets and packs it, with the
-/// license, as `dist/yo-<platform>.tar.gz`. With a version, yo is built to
+/// license (and, on macOS, `yo.app`: see [`dist_app`]), as
+/// `dist/yo-<platform>.tar.gz`. With a version, yo is built to
 /// say it to `--version` (`YO_VERSION`, which yo-cli reads at compile
 /// time); without one, it says Cargo.toml's placeholder.
 #[allow(clippy::print_stderr)]
@@ -426,21 +430,19 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
         }
         let tarball = out.join(format!("yo-{}.tar.gz", t.platform));
         let bin_dir = root.join("target").join(t.triple).join("release");
-        run(
-            root,
-            "tar",
-            &[
-                "-czf",
-                &tarball.to_string_lossy(),
-                "-C",
-                &bin_dir.to_string_lossy(),
-                "yo",
-                // MIT: the notice goes with every copy.
-                "-C",
-                &root.to_string_lossy(),
-                "LICENSE",
-            ],
-        )?;
+        let mut files = vec!["yo"];
+        if t.os == "macos" {
+            dist_app(root, t, &bin_dir, &version)?;
+            files.push("yo.app");
+        }
+        let tarball_s = tarball.to_string_lossy();
+        let bin_dir_s = bin_dir.to_string_lossy();
+        let root_s = root.to_string_lossy();
+        let mut args = vec!["-czf", &*tarball_s, "-C", &*bin_dir_s];
+        args.extend(&files);
+        // MIT: the notice goes with every copy.
+        args.extend(["-C", &*root_s, "LICENSE"]);
+        run(root, "tar", &args)?;
         let b = Built::new(root, t.platform)?;
         eprintln!("{}  {}", b.sha256, b.path.display());
         built.push(b);
@@ -460,6 +462,34 @@ fn dist(root: &Path, version: Option<&str>) -> Result<Vec<Built>, String> {
         ));
     }
     Ok(built)
+}
+
+/// The app, built for `t` (a release build, with `custom-protocol`, as
+/// `cargo xtask app` builds it) and assembled as `yo.app` in `bin_dir`,
+/// beside that target's `yo`, saying `version`: the macOS tarballs carry
+/// it, and the formula installs it beside `yo`, where `yo app` looks.
+fn dist_app(root: &Path, t: &Target, bin_dir: &Path, version: &str) -> Result<(), String> {
+    let dir = root.join("app");
+    run(
+        &dir,
+        "cargo",
+        &[
+            "build",
+            "--release",
+            "--locked",
+            "--features",
+            "custom-protocol",
+            "--target",
+            t.triple,
+        ],
+    )?;
+    assemble(
+        &dir.join("target").join(t.triple).join("release/yo-app"),
+        &dir.join("icons/icon.png"),
+        bin_dir,
+        version,
+    )
+    .map(|_| ())
 }
 
 /// `SHA256SUMS`, in the format `sha256sum -c` and `shasum -c` read.
