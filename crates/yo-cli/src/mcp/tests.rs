@@ -222,6 +222,41 @@ fn send_and_down_take_a_name_for_its_key() {
     );
 }
 
+/// `send` goes through an unattended API: nobody's at the tab of a session
+/// `yo mcp` types into, so a message to one yo can't tell is safe to type
+/// unseen is refused, not typed with its tab brought forward.
+#[test]
+fn send_to_a_session_yo_cant_tell_about_is_refused() {
+    let (t, sys) = home(&[("k1", "alpha", "s-1")]);
+    let sessions = t.path().join(".claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let s = json!({"pid": 42, "sessionId": "s-1", "cwd": t.path().join("k1"),
+                   "status": "thinking-hard"});
+    fs::write(sessions.join("42.json"), s.to_string()).unwrap();
+    sys.add_process(42, "claude", Some("ttys003"));
+    let replies = talk(
+        sys.clone(),
+        t.path(),
+        &[call(1, "send", json!({"session": "alpha", "text": "y"}))],
+    );
+    assert_eq!(
+        text(&replies[0]),
+        (
+            "yo can't tell whether alpha is waiting on a prompt, so it didn't type your message: \
+             with nobody at its tab, its Enter could answer one"
+                .into(),
+            true
+        )
+    );
+    // Nothing typed or brought forward: no command but git's look at
+    // where it runs.
+    assert!(
+        sys.calls().iter().all(|c| c.program == "git"),
+        "{:?}",
+        sys.calls()
+    );
+}
+
 /// `messages` hands its `session` and `from` to `yo messages`' own
 /// selection: to or from one session, or one and those it started.
 #[test]

@@ -441,6 +441,48 @@ fn no_focus_never_types_into_a_takeover_at_a_prompt() {
     assert!(r.calls().is_empty(), "{:?}", r.calls());
 }
 
+/// With nobody at the tab (`yo mcp`), a message yo can't tell is safe to
+/// type unseen into a takeover tab is refused, when it's planned and again
+/// just before typing, rather than typed with the tab brought forward.
+#[test]
+fn unattended_a_takeover_yo_cant_tell_is_safe_is_refused_not_focused() {
+    let quiet = ResumeOpts {
+        background: true,
+        unattended: true,
+        ..message("hi")
+    };
+    let refused = "yo can't tell whether feat is waiting on a prompt, so it didn't type your message: \
+                   with nobody at its tab, its Enter could answer one";
+    let t = T::new(true);
+    let wt = t.entry().record.worktree;
+    t.run_as(&wt, r#""status":"thinking-hard""#);
+    t.shows("ttys003", 41, "claude attach 8c7538c7");
+    let c = t.ctx();
+    let e = t.entry();
+    let st = crate::ledger::state_of(&e.record, &c.live());
+    match plan_reach(&c, &e, st, "feat", &quiet) {
+        Err(Error::Refused(m)) => assert_eq!(m, refused),
+        other => panic!("{other:?}"),
+    }
+    // Idle: planned to be typed unseen, as for anyone.
+    t.run_as(&wt, r#""status":"idle""#);
+    let p = reach(&t, &quiet);
+    assert!(matches!(
+        &p.actions[..],
+        [Action::TakeOver { background: true, unattended: true, .. }]
+    ));
+    // It can't tell any more by the time it types: refused then too, and
+    // nothing typed or brought forward.
+    t.run_as(&wt, r#""status":"thinking-hard""#);
+    let r = runner();
+    match execute(&t.ctx(), &p, &Runners::only(&r), &mut Said::default()) {
+        Err(Error::Refused(m)) => assert_eq!(m, refused),
+        other => panic!("{other:?}"),
+    }
+    assert!(r.calls().is_empty(), "{:?}", r.calls());
+    assert_eq!(delivered(&t.ctx()), []);
+}
+
 #[test]
 fn resuming_one_with_no_session_id_is_refused() {
     let t = T::new(false);

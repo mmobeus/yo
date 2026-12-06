@@ -170,12 +170,12 @@ pub enum Action {
         message: Option<String>,
         /// Typed without bringing its tab forward (only with a message).
         background: bool,
-        /// It as its harness's relay reaches it, if it has one
-        /// ([`crate::harness::Harness::relay`]): where `message` goes when
-        /// yo can't find its tab.
         /// No person is at its tab: what yo can't tell is safe to type
         /// unseen isn't typed ([`crate::reach::ResumeOpts::unattended`]).
         unattended: bool,
+        /// It as its harness's relay reaches it, if it has one
+        /// ([`crate::harness::Harness::relay`]): where `message` goes when
+        /// yo can't find its tab.
         relay: Option<RelayTo>,
     },
     /// Starts a session in the background through its harness
