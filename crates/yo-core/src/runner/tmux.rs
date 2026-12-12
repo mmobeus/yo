@@ -328,6 +328,14 @@ impl Tmux {
         self.ok(sys, &["send-keys", "-t", pane, "Enter"])
     }
 
+    /// Types `line` and Enter into the shell in `pane`, in one go and clear
+    /// of keys already pressed there ([`super::shell_input`]). `false`: tmux
+    /// refused.
+    fn run_line(&self, sys: &dyn Sys, pane: &str, line: &str) -> bool {
+        let keys = format!("{}\r", super::shell_input(line));
+        self.ok(sys, &["send-keys", "-t", pane, "-l", "--", &keys])
+    }
+
     /// Gives window `w` (and every pane in it) `title`.
     fn title(&self, sys: &dyn Sys, w: &str, title: &str) -> bool {
         self.ok(sys, &["rename-window", "-t", w, "--", &unformatted(title)])
@@ -472,11 +480,7 @@ impl Tmux {
             return false;
         }
         sys.sleep(PROMPT_PAUSE);
-        if !self.ok(
-            sys,
-            &["send-keys", "-t", &r.pane, "-l", "--", &literal(&r.line)],
-        ) || !self.ok(sys, &["send-keys", "-t", &r.pane, "Enter"])
-        {
+        if !self.run_line(sys, &r.pane, &r.line) {
             return false;
         }
         let _ = self.title(sys, &r.pane, &r.title);
@@ -560,7 +564,7 @@ impl Runner for Tmux {
         if !self.ok(sys, &["split-window", "-d", "-h", "-t", &pane, "-c", &dir]) {
             warnings.push("couldn't split a pane for the shell".into());
         }
-        if !self.type_keys(sys, &pane, "", &run) {
+        if !self.run_line(sys, &pane, &run) {
             return Err(Error::Failed(format!(
                 "opened tmux window {window}, but couldn't type the command into it"
             )));

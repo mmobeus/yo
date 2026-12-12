@@ -921,6 +921,20 @@ const KEEP: &[&str] = &[
     "__CF_USER_TEXT_ENCODING",
 ];
 
+/// `line` as it's typed into a shell that may be starting, or have keys a
+/// person pressed in its input (#230): ctrl-u first, so those don't end up
+/// in the command (`hcd ...`). Written together with its Enter, so no key
+/// lands between them either. Twice, since the first is spent if a key left
+/// the line editor waiting for another (ctrl-v). Never ctrl-c: that would
+/// end a shell's startup files.
+///
+/// Typed rather than given to the terminal as the tab's command: run that
+/// way, a session stopped with ctrl-z is lost (the shell left behind has no
+/// job to `fg`), and in zsh an interrupt closes the tab.
+pub(crate) fn shell_input(line: &str) -> String {
+    format!("\u{15}\u{15}{line}")
+}
+
 /// The environment a server yo starts gets ([`KEEP`]), sorted by name.
 pub fn login_env(sys: &dyn Sys) -> Vec<(String, String)> {
     let mut names = sys.env_names();

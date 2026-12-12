@@ -29,7 +29,9 @@ fn spec(window: WindowChoice) -> LaunchSpec {
     }
 }
 
-const RUN: &str = "cd '/w/a b' && YO_SESSION_KEY='wt-k' claude --name n";
+/// The launch line as it's typed: clear of keys already pressed, and with
+/// its Enter (#230).
+const TYPED: &str = "\u{15}\u{15}cd '/w/a b' && YO_SESSION_KEY='wt-k' claude --name n\r";
 
 /// The tmux commands run, each as its arguments.
 fn ran(sys: &FakeSys) -> Vec<Vec<String>> {
@@ -80,8 +82,7 @@ fn launched_ok(sys: &FakeSys) {
         ],
         &["set-option", "-p", "-t", "%12", "@yo-session", "wt-k"],
         &["split-window", "-d", "-h", "-t", "%12", "-c", "/w/a b"],
-        &["send-keys", "-t", "%12", "-l", "--", RUN],
-        &["send-keys", "-t", "%12", "Enter"],
+        &["send-keys", "-t", "%12", "-l", "--", TYPED],
         &["select-window", "-t", "%12"],
         &["select-pane", "-t", "%12"],
         &["switch-client", "-c", "/dev/ttys051", "-t", "%12"],
@@ -126,8 +127,13 @@ fn a_window_in_the_group_s_session_with_a_shell_beside_it() {
     let order: Vec<String> = ran(&sys).iter().map(|a| a.join(" ")).collect();
     let at = |s: &str| order.iter().position(|o| o.starts_with(s)).unwrap();
     assert!(at("rename-window") < at("split-window"));
-    assert!(at("send-keys -t %12 -l") < at("send-keys -t %12 Enter"));
-    assert!(at("send-keys -t %12 Enter") < at("switch-client"));
+    assert!(at("split-window") < at("send-keys"));
+    assert!(at("send-keys") < at("switch-client"));
+    // The line and its Enter in one go: no key lands between them (#230).
+    assert_eq!(
+        order.iter().filter(|o| o.starts_with("send-keys")).count(),
+        1
+    );
     assert!(has(
         &sys,
         &["set-option", "-p", "-t", "%12", "@yo-session", "wt-k"]
@@ -183,8 +189,7 @@ fn with_no_session_it_starts_one_with_a_clean_environment() {
     sys.answer_ok("env", &made, "@0\t%0\tyo\n");
     for args in [
         &["rename-window", "-t", "@0", "--", "[api] ##H it's x\\;"][..],
-        &["send-keys", "-t", "%0", "-l", "--", RUN],
-        &["send-keys", "-t", "%0", "Enter"],
+        &["send-keys", "-t", "%0", "-l", "--", TYPED],
     ] {
         sys.answer_ok("tmux", args, "");
     }
@@ -531,8 +536,7 @@ fn a_resume_reuses_the_idle_pane_it_ran_in() {
     sys.set_foreground("ttys009", 91);
     for args in [
         &["send-keys", "-t", "%2", "C-c"][..],
-        &["send-keys", "-t", "%2", "-l", "--", RUN],
-        &["send-keys", "-t", "%2", "Enter"],
+        &["send-keys", "-t", "%2", "-l", "--", TYPED],
     ] {
         sys.answer_ok("tmux", args, "");
     }
@@ -624,10 +628,16 @@ fn typing_once_free_waits_for_the_shell() {
     sys.answer_ok("tmux", &["send-keys", "-t", "%1", "C-c"], "");
     sys.answer_ok(
         "tmux",
-        &["send-keys", "-t", "%1", "-l", "--", "cd /x && claude"],
+        &[
+            "send-keys",
+            "-t",
+            "%1",
+            "-l",
+            "--",
+            "\u{15}\u{15}cd /x && claude\r",
+        ],
         "",
     );
-    sys.answer_ok("tmux", &["send-keys", "-t", "%1", "Enter"], "");
     let r = Retype {
         pane: "%1".into(),
         title: "feat".into(),
