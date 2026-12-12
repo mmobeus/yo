@@ -904,7 +904,7 @@ What each harness gets:
 
 | | `claude` | `codex` | `agy` |
 | --- | --- | --- | --- |
-| session id | yo picks it (`--session-id`) | Codex picks it; yo reads it from Codex's records (`~/.codex/sessions`) the next time it looks at the ledger | agy picks it; yo finds it the next time it looks at the ledger, as the conversation lock (`~/.gemini/antigravity-cli/presence`) an `agy` held in the session's directory, made since launch. Only while it runs: one quit before yo looked stays `waiting?` |
+| session id | yo picks it (`--session-id`) | Codex picks it; yo reads it from Codex's records (`~/.codex/sessions`) the next time it looks at the ledger | agy picks it; yo finds it the next time it looks at the ledger, as the conversation lock (`~/.gemini/antigravity-cli/presence`) held by an `agy` in the session's directory whose first prompt tells it the session's codename (for a slash-command brief, which tells none, one whose lock was made within a minute of launch). Only while it runs: one quit before yo looked stays `waiting?` |
 | the codename | at the end of the first message | as developer instructions (`-c developer_instructions=...`) | at the end of the first message (`-i`); not for a slash command |
 | no message | asked to introduce itself | the same, which is also what makes Codex record the session | the same, which is also what makes agy start the conversation |
 | `--model` | yes | yes (`-m`) | yes (`--model`) |

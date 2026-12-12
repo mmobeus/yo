@@ -205,6 +205,68 @@ fn the_late_id_is_the_conversation_running_where_it_launched() {
 }
 
 #[test]
+fn in_one_checkout_the_codename_on_its_command_line_says_whose_it_is() {
+    let t = TempDir::new().unwrap();
+    let sys = FakeSys::new(t.path());
+    let dir = t.path().join("checkout");
+    fs::create_dir_all(&dir).unwrap();
+    let since = 1_000_000;
+    let got = |codename: &str, since: i64, taken: &[&str]| {
+        let taken: Vec<String> = taken.iter().map(|s| s.to_string()).collect();
+        let l = Launch {
+            dir: &dir,
+            since,
+            codename,
+        };
+        Agy.reported_id(&sys, &l, &taken)
+    };
+    let told = |pid: u32, codename: &str| {
+        let mut s = spec(Some("hi"));
+        s.codename = codename.into();
+        sys.set_command(pid, &Agy.tui_command(&s).line());
+    };
+    // Plucky Gary's session quit early; a later one (`--here` again) runs
+    // in the same checkout, telling Sleepy Osprey: not Gary's.
+    conversation(&sys, "later", since + 300, Some((20, &dir)));
+    told(20, "Sleepy Osprey");
+    assert_eq!(got("Plucky Gary", since, &[]), None);
+    assert_eq!(
+        got("Sleepy Osprey", since + 300, &[]).as_deref(),
+        Some("later")
+    );
+    // A person's own agy there, with no codename, after the minute a
+    // launch's lock takes: not Gary's either.
+    conversation(&sys, "theirs", since + 100, Some((21, &dir)));
+    sys.set_command(21, "agy");
+    assert_eq!(got("Plucky Gary", since, &[]), None);
+    // Gary's own, however slow it was to start, before anything without
+    // a codename made in its minute.
+    conversation(&sys, "gary", since + 200, Some((22, &dir)));
+    told(22, "Plucky Gary");
+    conversation(&sys, "untold", since + 10, Some((23, &dir)));
+    sys.set_command(23, "agy -i /review");
+    assert_eq!(got("Plucky Gary", since, &[]).as_deref(), Some("gary"));
+    assert_eq!(
+        got("Plucky Gary", since, &["gary"]).as_deref(),
+        Some("untold"),
+        "a launch whose slash command couldn't be told falls back to its minute"
+    );
+}
+
+#[test]
+fn the_codename_told_is_read_back_from_the_command_line() {
+    for brief in [Some("fix it"), None] {
+        let line = Agy.tui_command(&spec(brief)).line();
+        assert_eq!(told_in(&line), Some("Plucky Gary"), "{line}");
+    }
+    assert_eq!(
+        told_in(&Agy.tui_command(&spec(Some("/review"))).line()),
+        None
+    );
+    assert_eq!(told_in("agy --conversation x"), None);
+}
+
+#[test]
 fn the_first_message_without_a_codename_is_the_brief() {
     assert_eq!(first_message(Some("do it"), ""), "do it");
     assert_eq!(

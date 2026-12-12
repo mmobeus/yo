@@ -1444,12 +1444,15 @@ pub struct SessionSpec {
     workspace), so yo reads neither. Instead, a running TUI holds
     `presence/<id>.lock`, made when the conversation starts: at once with a
     first prompt (`-i`), before its trust prompt. `reported_id` takes the
-    lock an `agy` process in the session's directory holds, made since the
-    launch (less a minute), not taken, earliest first. The directory ties
-    it to the launch, since yo gives each session its own, so two started
-    at once in two worktrees of a repo are told apart; a conversation
-    resumed there later has an older lock. The codename isn't needed for it
-    (agy's conversations are SQLite, not text yo can search). It's found
+    lock an `agy` process in the session's directory holds, not taken,
+    whose command line tells it the launch's codename: the first prompt
+    carries it, and `ps` gives the whole line. Two started at once in two
+    worktrees are told apart by their directories, and two in one checkout
+    (`--here`) by their codenames, so a record whose session quit early
+    never takes a later one's id. A launch whose first prompt is a slash
+    command tells none, so for it a process telling no codename counts if
+    its lock was made within a minute of the launch. A conversation resumed
+    there (`--conversation`) tells none and has an older lock. It's found
     only while the session runs: one quit before yo looked stays `waiting?`.
   - **Live sessions** are those locks, held by a process named
     `antigravity` (or `agy`, as Linux names one run through the link), with

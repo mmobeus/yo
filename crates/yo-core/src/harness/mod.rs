@@ -546,6 +546,10 @@ pub struct PrepareAsk<'a> {
     /// per-folder state is copied over. `None` in place, or for a repo
     /// yo doesn't pre-trust.
     pub trusted_clone: Option<&'a Path>,
+    /// The directory is a worktree yo made from a repo it trusts, whether
+    /// just made (`trusted_clone`) or resumed: one a harness that trusts
+    /// per session (agy) may trust. Never a guest repo's.
+    pub trusted: bool,
     /// The harness's command, as configured (with `harnesses.<name>.args`).
     pub command: &'a str,
     /// It starts in the background ([`Harness::background`]), with no tab

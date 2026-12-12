@@ -18,10 +18,12 @@
 //!   wherever it ran, without its directory, so yo doesn't use it.
 //! - **Live sessions, and the id of the one yo launched:** the locks held by
 //!   an `agy` process, with that process's directory. A launch's is the one
-//!   held in its directory, made since it launched: yo runs each session in
-//!   its own directory, so two started at once in two worktrees of a repo
-//!   are told apart by where they run. yo doesn't read the SQLite stores, so
-//!   where a session ran is known only while it runs ([`Harness::session_cwd`]).
+//!   held in its directory by a process whose command line (its first
+//!   prompt) tells it the launch's codename ([`Harness::reported_id`]): two
+//!   started at once in two worktrees are told apart by where they run, and
+//!   two in one checkout (`--here`) by their codenames. yo doesn't read the
+//!   SQLite stores, so where a session ran, and its id, are known only while
+//!   it runs ([`Harness::session_cwd`]).
 //! - **The first prompt** is `-i '<message>'`, and it can follow
 //!   `--conversation <id>` to resume with one. The codename goes at the end
 //!   of it, as Claude's does: `agy` has no system prompt flag. A slash
@@ -47,7 +49,6 @@ use super::{
     SessionSpec, valid_session_id,
 };
 use crate::plan::Note;
-use crate::registry::Mode;
 use crate::sys::Sys;
 use crate::{Ctx, Result};
 
@@ -136,8 +137,7 @@ impl Harness for Agy {
         if dirs.iter().any(|d| trusted.iter().any(|t| t == d)) {
             return Ok(out);
         }
-        let yo_trusts = p.trusted_clone.is_some()
-            || (p.mode == Mode::Worktree && p.repo.is_some_and(|r| crate::create::trusted(ctx, r)));
+        let yo_trusts = p.trusted;
         let own_settings = p
             .command
             .split_whitespace()
@@ -195,24 +195,39 @@ impl Harness for Agy {
     }
 
     /// The conversation whose lock an `agy` process in the launch's
-    /// directory holds, made since the launch (less a minute, for clocks),
-    /// that isn't `taken`: the earliest, if there are several. Its
-    /// directory ties it to the launch, since yo gives each session its own;
-    /// a lock is made only for a new conversation, so one resumed there
-    /// later is older. Found only while it runs.
+    /// directory holds, that isn't `taken`, and that is this launch's: its
+    /// command line (its `-i` message) tells it this launch's codename, or,
+    /// for a launch whose message couldn't (a slash command), tells it none
+    /// and its lock was made within a minute of the launch, as agy makes it
+    /// at once. A session started later in the same directory (`--here`)
+    /// has another codename, and one resumed there (`--conversation`) none
+    /// and an older lock. Ones with the codename first, then the earliest.
+    /// Found only while it runs.
     fn reported_id(&self, sys: &dyn Sys, l: &Launch<'_>, taken: &[String]) -> Option<String> {
-        let from = l.since - 60;
-        let mut found: Vec<(i64, String)> = held(sys)
+        let mut found: Vec<(bool, i64, String)> = held(sys)
             .into_iter()
             .filter(|h| !taken.contains(&h.id) && super::same_dir(&h.cwd, l.dir))
             .filter_map(|h| {
                 let at = modified_ms(&h.lock)?.div_euclid(1000);
-                (at >= from).then_some((at, h.id))
+                let line = sys.procs().command(h.pid).unwrap_or_default();
+                let named = told_in(&line);
+                let ours = !l.codename.is_empty() && named == Some(l.codename);
+                let near = named.is_none() && (at - l.since).abs() <= 60;
+                (ours && at >= l.since - 60 || near).then_some((!ours, at, h.id))
             })
             .collect();
         found.sort();
-        found.into_iter().next().map(|(_, id)| id)
+        found.into_iter().next().map(|(_, _, id)| id)
     }
+}
+
+/// What tells a session its codename, before the codename itself.
+const TOLD: &str = "codename for this session is \"";
+
+/// The codename a command line tells its session ([`first_message`]), if any.
+fn told_in(line: &str) -> Option<&str> {
+    let rest = &line[line.find(TOLD)? + TOLD.len()..];
+    rest.find('"').map(|end| &rest[..end])
 }
 
 /// The flags new and resumed sessions share: [`super::Harness::prepare`]'s,
@@ -233,14 +248,14 @@ fn first_message(brief: Option<&str>, codename: &str) -> String {
     let use_it = "use it whenever you identify this session, e.g. in notes, PR comments you're asked to post, or messages.";
     match brief.filter(|b| !b.is_empty()) {
         Some(b) if b.starts_with('/') || codename.is_empty() => b.to_string(),
-        Some(b) => format!(
-            "{b} (FYI, your codename for this session is \"{codename}\" — introduce yourself with it and {use_it})"
-        ),
+        Some(b) => {
+            format!("{b} (FYI, your {TOLD}{codename}\" — introduce yourself with it and {use_it})")
+        }
         None if codename.is_empty() => {
             "Briefly introduce yourself, then wait for instructions.".into()
         }
         None => format!(
-            "Your codename for this session is \"{codename}\". Briefly introduce yourself by codename, then wait for instructions."
+            "Your {TOLD}{codename}\". Briefly introduce yourself by codename, then wait for instructions."
         ),
     }
 }
