@@ -2984,6 +2984,15 @@ This replaces the phase list in #9. Each phase is useful on its own.
    stays best effort: a session can reach a prompt in between, and
    Claude's session file can lag one. A delivery that needs no tab is phase 5's: a
    background session's own server, and the relay (see [messages](#messages)).
+   Typed input can join what a person is typing (#230, decided). A focused
+   send to a session known not to be at a prompt types the message and its
+   Enter first, then brings the tab forward (`reach::focus`), so keys pressed
+   meanwhile stay in the window they were meant for; pressed in the session's
+   own tab, they can still join the message. One at a prompt, or that yo
+   can't tell about, is still brought forward first, so its Enter is seen. A draft in the
+   session's input is never cleared, since it's the person's: the message is
+   added to it and both are sent. Refusing on a draft would mean reading each
+   harness's screen, and would hold up sessions messaging each other.
    A stopped session is still resumed in a tab. Nothing is started,
    though: a NAME with no session, an agent's home or a `NAME-home` repo
    with none, is refused with how to start it (#133), in yo-core: the

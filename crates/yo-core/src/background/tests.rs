@@ -158,7 +158,11 @@ fn a_running_one_is_brought_forward_in_the_tab_taking_it_over() {
     assert!(matches!(&p.actions[..], [Action::TakeOver { tab: Some(tab), .. }] if tab == "@3"));
     let r = runner();
     execute(&t.ctx(), &p, &Runners::only(&r), &mut Said::default()).unwrap();
-    assert_eq!(r.calls(), [r#"focus Some("@3") Some("hi")"#]);
+    // Idle, so at no prompt: typed first, then shown.
+    assert_eq!(
+        r.calls(),
+        ["type /dev/ttys003 hi", r#"focus Some("@3") None"#]
+    );
 }
 
 #[test]

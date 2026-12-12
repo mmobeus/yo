@@ -404,7 +404,15 @@ pub fn take_over(
             }
             return Ok(Took::Done);
         }
-        let focused = runner.focus(sys, &tty, Some(tab), t.message)?;
+        let focused = crate::reach::focus(
+            ctx,
+            runner,
+            t.harness,
+            live_bg(ctx, t.harness, t.bg).as_ref(),
+            Some(&tty),
+            Some(tab),
+            t.message,
+        )?;
         if let Some(m) = t.message
             && matches!(focused, Focused::Yes | Focused::NoClient { .. })
         {
