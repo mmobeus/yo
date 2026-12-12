@@ -278,6 +278,33 @@ resumable, and `yo down` or `yo forget` removes it; `yo sessions` still shows
 whether it's working or idle. Until the hooks are approved, yo warns that the
 new tab will stop at Codex's hook review.
 
+### Antigravity (agy)
+
+Google's Antigravity CLI is a third harness, for launching and resuming
+sessions so far:
+
+```sh
+yo --harness=agy my-fix 'make the retry test pass'
+yo --harness=agy --model=gemini-4-hydrogen-high my-fix 'make the retry test pass'
+```
+
+`agy models` lists the models your account can use. As with Codex, set
+`"harness": "agy"` on a repo, a profile or everywhere to make it the default,
+and yo resumes an agy session on agy (`agy --conversation ID`, with
+`yo my-fix 'and now?'` resuming it with a prompt).
+
+agy picks its own conversation id, which yo finds while the session runs, the
+next time it looks (`yo sessions`, say). One quit before that stays
+`waiting?`, with no id to resume by. agy asks whether to trust each folder it
+runs in, worktrees included; for a worktree of a repo yo trusts, yo trusts it
+for that session only, so nothing is saved in agy's settings.
+
+An agy session gets less than a Codex one: no hooks (so a quit session stays
+resumable, and `yo sessions` shows a running one as `running`, not working,
+idle or needs you), no MCP server, skills or relay, no agents, and no
+background mode. yo can't tell whether one is working, so `yo down NAME` asks
+before ending it, and `--yes` refuses it. The [reference](reference.md#harnesses) has the rest.
+
 ## 3. Coming back to sessions
 
 ### How a session ends matters

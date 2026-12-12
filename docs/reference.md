@@ -876,8 +876,8 @@ In tmux:
 
 ### Harnesses
 
-A harness is the coding agent a session runs: `claude` (Claude Code) or
-`codex` (the Codex CLI). A
+A harness is the coding agent a session runs: `claude` (Claude Code),
+`codex` (the Codex CLI) or `agy` (Google's Antigravity CLI). A
 session's harness is `--harness`, else its repo's `harness`, its profile's,
 then `defaults.harness`. The ledger records it, so resuming and reaching a
 session use the harness it started on. An agent's home runs on its repo's
@@ -887,11 +887,11 @@ harness.
 
 | key | sets |
 | --- | --- |
-| `command` | its command, as shell words; default, the harness's own (`claude --permission-mode auto`, `codex`) |
+| `command` | its command, as shell words; default, the harness's own (`claude --permission-mode auto`, `codex`, `agy`) |
 | `args` | arguments added after the command, each one word |
 
-A command that never runs a program called `claude` or `codex` on this
-machine gets no shell from yo's iTerm2 workgroup: set `layout` to `split`
+A command that never runs a program called `claude`, `codex` or
+`antigravity` (what `agy` runs) on this machine gets no shell from yo's iTerm2 workgroup: set `layout` to `split`
 (see [the guide](guide.md#iterm2)).
 
 For `claude`, the older `claude` setting (a profile's, `defaults.claude`,
@@ -902,25 +902,33 @@ error that names the harness, never ignored.
 
 What each harness gets:
 
-| | `claude` | `codex` |
-| --- | --- | --- |
-| session id | yo picks it (`--session-id`) | Codex picks it; yo reads it from Codex's records (`~/.codex/sessions`) the next time it looks at the ledger |
-| the codename | at the end of the first message | as developer instructions (`-c developer_instructions=...`) |
-| no message | asked to introduce itself | the same, which is also what makes Codex record the session |
-| `--model` | yes | yes (`-m`) |
-| `--agent`, agents' homes | yes | no |
-| settings layer, shared memory | yes | no |
-| process | the session's own `claude` | the session's own `codex`: yo passes `--no-daemon`, unless `harnesses.codex` has it or `--remote`. See "Codex's shared daemon" below |
-| trust | a worktree of a trusted repo is pre-trusted | Codex asks once per repo (its main clone), and its worktrees inherit that. For a worktree of a trusted repo it hasn't trusted, yo asks at a terminal and on a yes adds the clone to `~/.codex/config.toml`; otherwise it warns that Codex will ask in the tab |
-| running or not | `~/.claude/sessions` | the thread lock a running `codex` holds (`~/.codex/thread-writer-locks`), found through `/proc` on Linux, `lsof` on macOS |
-| quit deliberately | `/exit` marks it ended | with yo's hooks (`yo setup` adds them, when asked, and Codex approves them), `/quit` and ctrl-d mark it ended. Without them, a quit session stays ready, so `resume-all` brings it back |
-| working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook |
-| usage | cost and context, from yo's status line | context, from its rollout; no cost |
-| messages | typed into its tab (with `--no-focus` and from `yo tui`, the tab left where it is), else through the relay (`SendMessage`); a stopped one is resumed with it | the same, typed too, not `codex queue`; resumed with `codex resume ID MESSAGE`; no relay |
-| in the background (`--bg`) | `claude --bg`, taken over with `claude attach`, stopped with `claude stop` (see [background sessions](#background-sessions)) | a thread on yo's own app-server, taken over with `codex --remote`, messaged and stopped through the server; needs a brief |
-| status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden |
-| `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in |
-| inside a session | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` |
+| | `claude` | `codex` | `agy` |
+| --- | --- | --- | --- |
+| session id | yo picks it (`--session-id`) | Codex picks it; yo reads it from Codex's records (`~/.codex/sessions`) the next time it looks at the ledger | agy picks it; yo finds it the next time it looks at the ledger, as the conversation lock (`~/.gemini/antigravity-cli/presence`) held by an `agy` in the session's directory whose first prompt tells it the session's codename (for a slash-command brief, which tells none, one whose lock was made within a minute of launch). Only while it runs: one quit before yo looked stays `waiting?` |
+| the codename | at the end of the first message | as developer instructions (`-c developer_instructions=...`) | at the end of the first message (`-i`); not for a slash command |
+| no message | asked to introduce itself | the same, which is also what makes Codex record the session | the same, which is also what makes agy start the conversation |
+| `--model` | yes | yes (`-m`) | yes (`--model`) |
+| `--agent`, agents' homes | yes | no | no |
+| settings layer, shared memory | yes | no | no |
+| process | the session's own `claude` | the session's own `codex`: yo passes `--no-daemon`, unless `harnesses.codex` has it or `--remote`. See "Codex's shared daemon" below | the session's own `agy` (it runs as `antigravity`) |
+| trust | a worktree of a trusted repo is pre-trusted | Codex asks once per repo (its main clone), and its worktrees inherit that. For a worktree of a trusted repo it hasn't trusted, yo asks at a terminal and on a yes adds the clone to `~/.codex/config.toml`; otherwise it warns that Codex will ask in the tab | agy asks for each folder, by its exact path: a worktree doesn't inherit its repo's. A worktree of a trusted repo is trusted for that session only (`--settings '{"trustedWorkspaces":[...]}'`, which agy doesn't save), unless `harnesses.agy` passes its own `--settings`; otherwise, for a folder not in agy's `trustedWorkspaces`, yo warns that agy will ask in the tab |
+| running or not | `~/.claude/sessions` | the thread lock a running `codex` holds (`~/.codex/thread-writer-locks`), found through `/proc` on Linux, `lsof` on macOS | the conversation lock a running `agy` holds (`~/.gemini/antigravity-cli/presence`), and that process's directory, found as for Codex |
+| quit deliberately | `/exit` marks it ended | with yo's hooks (`yo setup` adds them, when asked, and Codex approves them), `/quit` and ctrl-d mark it ended. Without them, a quit session stays ready, so `resume-all` brings it back | no: a quit session stays ready |
+| working, idle, needs you | its session files | its rollout says working or idle; `needs you` (and the notification) from yo's `PermissionRequest` hook | no: a running one is `running` |
+| usage | cost and context, from yo's status line | context, from its rollout; no cost | no |
+| messages | typed into its tab (with `--no-focus` and from `yo tui`, the tab left where it is), else through the relay (`SendMessage`); a stopped one is resumed with it | the same, typed too, not `codex queue`; resumed with `codex resume ID MESSAGE`; no relay | typed into its tab; resumed with `agy --conversation ID -i MESSAGE`; no relay |
+| in the background (`--bg`) | `claude --bg`, taken over with `claude attach`, stopped with `claude stop` (see [background sessions](#background-sessions)) | a thread on yo's own app-server, taken over with `codex --remote`, messaged and stopped through the server; needs a brief | no |
+| status line | yo's `statusline.sh`: model, name, branch, context, cost, time | Codex's own, set with `-c tui.status_line=[...]`: model and reasoning effort, directory, branch, context used, five-hour limit left. Not yo's name: Codex has no way to set one at launch. Left out when `~/.codex/config.toml` sets `tui.status_line`, or `harnesses.codex` (its `command` or `args`) mentions it. A status line set in a Codex profile (`-p`) is still overridden | agy's own |
+| `--from` report back | with `SendMessage` | by running `yo SESSION 'report'`, which types it in | by running `yo SESSION 'report'`, as Codex |
+| inside a session | `CLAUDE_CODE_SESSION_ID` | `CODEX_THREAD_ID` | not known: yo can't tell it runs inside one |
+
+**agy, so far.** yo launches and resumes `agy` sessions, finds their ids and
+lists the running ones. Not yet: its hooks (so a quit shows as ended, and
+working, idle or needs you), yo's MCP server and skills in agy, a relay,
+agents (`--agent`), and a clean quit for `yo down`: yo can't tell whether an
+agy session is working, nor quit it, so `yo down NAME` asks first and on a
+yes ends it with a signal; `--yes` refuses it, and `--children` skips it. Where an agy session ran is
+known only while it runs: agy keeps it in SQLite, which yo doesn't read.
 
 **Codex's shared daemon.** A Codex you start by hand (plain `codex`) runs in a
 background server shared with your other Codex tasks, and `/quit` there only

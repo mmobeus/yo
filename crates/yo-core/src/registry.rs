@@ -109,7 +109,7 @@ pub struct Defaults {
     pub branch_prefix: String,
     /// `YO_MODE`
     pub mode: Mode,
-    /// `YO_HARNESS`: the harness sessions run on (`claude`, `codex`).
+    /// `YO_HARNESS`: the harness sessions run on (`claude`, `codex`, `agy`).
     pub harness: String,
     /// `YO_RUNNER`: the runner new sessions launch on (`iterm`, `tmux`).
     /// `None`: as [`crate::Ctx::launch_runner`] picks.

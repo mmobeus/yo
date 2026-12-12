@@ -219,7 +219,8 @@ const WAIT: i64 = 30;
 /// its harness reports ids (Codex records a session once its first message
 /// goes in), and it's had a while since launch to do so. Anything that
 /// stops the harness before that message (its trust prompt, its hook
-/// review, a login) leaves it here.
+/// review, a login) leaves it here, as does an agy session that quit
+/// before yo saw it running.
 pub fn waiting(rec: &Record, state: State, now: i64) -> bool {
     let reports = crate::harness::all().iter().any(|h| {
         h.name() == rec.harness.as_deref().unwrap_or(crate::harness::DEFAULT)

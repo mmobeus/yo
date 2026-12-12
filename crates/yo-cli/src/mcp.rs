@@ -311,7 +311,7 @@ fn tools() -> Value {
                 "properties": {
                     "needsMe": b("Only those waiting on a person."),
                     "repo": s("Only this repo's (its key in yo's config)."),
-                    "harness": s("Only this harness's: claude or codex."),
+                    "harness": s("Only this harness's: claude, codex or agy."),
                     "from": s("Only those started to report back to this session (its name or id)."),
                 },
                 "additionalProperties": false,
@@ -347,7 +347,7 @@ fn tools() -> Value {
                     "name": s("The session's name (its branch), or a GitHub issue's or PR's URL. None: an unnamed session."),
                     "repo": s("The repo, by its key in yo's config."),
                     "profile": s("The profile, by its name in yo's config."),
-                    "harness": s("claude or codex. None: what yo's config says."),
+                    "harness": s("claude, codex or agy. None: what yo's config says."),
                     "model": s("The model for the session."),
                     "title": s("Its tab's title."),
                     "background": b("Run it in the background (Claude only), rather than in a tab."),

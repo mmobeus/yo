@@ -71,7 +71,7 @@ use serde_json::Value;
 
 use super::{
     Argv, Bundle, Bundled, BundledKind, Capabilities, GlobalHook, Harness, IdPolicy, Launch,
-    LiveFocus, LiveSession, McpServer, PrepareAsk, Prepared, QuitKeys, SessionSpec,
+    LiveFocus, LiveSession, McpServer, PrepareAsk, Prepared, QuitKeys, SessionSpec, same_dir,
     valid_session_id,
 };
 use crate::events::EventKind;
@@ -817,16 +817,6 @@ fn files(p: PathBuf) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// Whether two paths name the same directory, as written or resolved
-/// (`/tmp` is `/private/tmp`).
-fn same_dir(a: &Path, b: &Path) -> bool {
-    a == b
-        || matches!(
-            (fs::canonicalize(a), fs::canonicalize(b)),
-            (Ok(x), Ok(y)) if x == y
-        )
 }
 
 /// `2026-11-27T03:53:30.908Z` as unix seconds. UTC only, as Codex writes it.

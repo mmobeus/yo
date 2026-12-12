@@ -379,6 +379,7 @@ pub fn plan_create(ctx: &Ctx, req: &CreateRequest) -> Result<Plan> {
             dir: &wt,
             mode,
             trusted_clone,
+            trusted: trusted_clone.is_some(),
             command: &command,
             background: req.background,
         },

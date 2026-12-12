@@ -2501,7 +2501,8 @@ fn a_codex_session_learns_its_id_and_resumes_by_it() {
     assert!(
         listed.out.contains(
             "waiting? = no session id yet, a while after launch: Codex records a session once its first\n\
-             message goes in, so its tab is likely stopped at a prompt (trust, hook review, login)\n"
+             message goes in, so its tab is likely stopped at a prompt (trust, hook review, login);\n\
+             yo learns an agy session's only while it runs, so it may have quit\n"
         ),
         "{}",
         listed.out
@@ -2544,6 +2545,80 @@ fn a_codex_session_learns_its_id_and_resumes_by_it() {
     let out = yo(&sys, &api, &["--harness=codex", "--agent=cindy", "x"]);
     assert_eq!(out.code, 1);
     assert_eq!(out.err, "yo: --agent: the codex harness has no agents\n");
+}
+
+#[test]
+fn an_agy_session_learns_its_id_and_resumes_by_it() {
+    let (t, sys, api) = with_clone();
+    sys.set_env("YO_DRY_LAUNCH", "1");
+    sys.set_now(1_795_751_600);
+    let out = yo(
+        &sys,
+        &api,
+        &[
+            "--harness=agy",
+            "--here",
+            "--model=gemini-4-hydrogen-high",
+            "-",
+            "hi",
+        ],
+    );
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains(" agy --model gemini-4-hydrogen-high -i 'hi (FYI, your codename"),
+        "{}",
+        out.out
+    );
+    // In place, in a folder agy hasn't trusted: it'll ask.
+    assert!(out.out.contains("agy will ask to trust"), "{}", out.out);
+    let listed = yo(&sys, &api, &["sessions"]);
+    assert!(listed.out.contains("\nno-id "), "{}", listed.out);
+
+    // agy holds its conversation's lock where it runs, from the start.
+    let id = "abc22e0e-131f-46eb-8186-b5ae98f3dc51";
+    let presence = t.path().join(".gemini/antigravity-cli/presence");
+    fs::create_dir_all(&presence).unwrap();
+    let lock = presence.join(format!("{id}.lock"));
+    fs::File::create(&lock)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_795_751_602))
+        .unwrap();
+    sys.add_process(
+        40,
+        "/opt/homebrew/Caskroom/antigravity-cli/1.5.30,1/antigravity",
+        Some("ttys004"),
+    );
+    sys.set_cwd(40, Some(&api));
+    sys.hold_open(40, &lock);
+    let listed = yo(&sys, &api, &["sessions", "-owide"]);
+    assert!(listed.out.contains(id), "{}", listed.out);
+    let rec = fs::read_to_string(
+        t.path()
+            .join(".local/state/yo/sessions/id-11111111-2222-4333-8444-555555555555.json"),
+    )
+    .unwrap();
+    assert!(rec.contains(&format!(r#""sessionId": "{id}""#)), "{rec}");
+    assert!(rec.contains(r#""harness": "agy""#), "{rec}");
+
+    // Once it's quit (its lock left, unheld), resumed on agy in the same
+    // conversation, with a message.
+    sys.add_process(40, "zsh", Some("ttys004"));
+    let out = yo(&sys, &api, &["resume", &id[..8]]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out.contains(&format!(" agy --conversation {id}\n")),
+        "{}",
+        out.out
+    );
+    let out = yo(&sys, &api, &[&id[..8], "and now?"]);
+    assert_eq!(out.code, 0, "{}", out.err);
+    assert!(
+        out.out
+            .contains(&format!(" agy --conversation {id} -i 'and now?'\n")),
+        "{}",
+        out.out
+    );
 }
 
 #[test]

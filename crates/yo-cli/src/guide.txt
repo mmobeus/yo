@@ -111,7 +111,8 @@ Usage:
     yo --agent=cindy https://github.com/acme/service/issues/123
 
   --harness=H  run the session on coding agent H: claude (Claude Code, the
-  default) or codex (the Codex CLI); or the repo's, profile's or defaults'
+  default), codex (the Codex CLI) or agy (Google's Antigravity CLI); or the
+  repo's, profile's or defaults'
   "harness". The ledger records it, so resume and `yo NAME` reopen it on the
   same one. A flag H has nothing for (--agent on codex) is an error. Codex
   picks its own session id, which yo reads from ~/.codex/sessions the next
@@ -166,7 +167,7 @@ Usage:
   Layout (defaults.layout): `split` puts a shell pane next to the session;
   `workgroup` opens the session alone and leaves the shell to the terminal
   peer ("CLI") of yo's iTerm2 workgroup, which `yo setup` adds and a tab
-  running `claude` or `codex` enters. The default, `auto`, picks
+  running `claude`, `codex` or agy's `antigravity` enters. The default, `auto`, picks
   `workgroup` when that workgroup is there (iTerm2 reads it at launch),
   else `split`.
   `workgroup` without it warns and splits.

@@ -932,6 +932,11 @@ pub fn plan_resume(ctx: &Ctx, e: &Entry, o: &ResumeOpts) -> Result<Plan> {
             dir: &r.worktree,
             mode: r.mode_or_default(),
             trusted_clone: None,
+            // As it was trusted at launch: a record made in a guest repo
+            // says so itself, whatever guest this run has registered since.
+            trusted: r.mode_or_default() == crate::registry::Mode::Worktree
+                && r.guest.is_none()
+                && repo.is_some_and(|x| crate::create::trusted(ctx, x)),
             command: &command,
             background: false,
         },
@@ -1184,13 +1189,59 @@ mod tests {
         e.record.harness = Some("nope".into());
         let o = ResumeOpts::default();
         match plan_reach(&c, &e, State::Ready, "feat", &o) {
-            Err(Error::Refused(m)) => assert_eq!(m, "no harness 'nope' (yo has: claude, codex)"),
+            Err(Error::Refused(m)) => {
+                assert_eq!(m, "no harness 'nope' (yo has: claude, codex, agy)")
+            }
             other => panic!("{other:?}"),
         }
         // No harness recorded: claude, as every record before harnesses were.
         e.record.harness = None;
         let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
         assert!(launch(&p).argv.command.starts_with("claude"));
+    }
+
+    #[test]
+    fn a_resumed_agy_worktree_is_trusted_as_it_was_at_launch() {
+        let t = TempDir::new().unwrap();
+        let (c, _) = ctx(&t);
+        let mut e = entry(&t);
+        e.record.harness = Some("agy".into());
+        e.record.agent = None;
+        let o = ResumeOpts::default();
+        let warned = |p: &Plan| {
+            p.notes
+                .iter()
+                .any(|n| matches!(n, Note::Warn(s) if s.starts_with("agy will ask to trust")))
+        };
+        // A worktree of a repo yo trusts: trusted for this session again,
+        // since agy saved nothing at launch.
+        let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
+        let wt = e.record.worktree.to_string_lossy().into_owned();
+        let real = fs::canonicalize(&e.record.worktree)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut dirs = vec![wt];
+        if real != dirs[0] {
+            dirs.push(real);
+        }
+        let trust = serde_json::json!({ "trustedWorkspaces": dirs }).to_string();
+        assert_eq!(
+            launch(&p).argv.args[..4],
+            ["--conversation", ID, "--settings", trust.as_str()]
+        );
+        assert!(!warned(&p));
+        // Made in a guest repo: never, whatever guest this run registered.
+        e.record.guest = Some("other/api".into());
+        let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
+        assert_eq!(launch(&p).argv.args, ["--conversation", ID]);
+        assert!(warned(&p));
+        // In place: yo didn't make the folder.
+        e.record.guest = None;
+        e.record.mode = Some(crate::registry::Mode::Here);
+        let p = plan_reach(&c, &e, State::Ready, "feat", &o).unwrap();
+        assert_eq!(launch(&p).argv.args, ["--conversation", ID]);
+        assert!(warned(&p));
     }
 
     #[test]

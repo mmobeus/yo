@@ -427,7 +427,8 @@ fn legend(s: &mut String, rows: &[SessionStatus]) {
     if any(&[Status::Stuck]) {
         l.push_str(
             "waiting? = no session id yet, a while after launch: Codex records a session once its first\n\
-             message goes in, so its tab is likely stopped at a prompt (trust, hook review, login)\n",
+             message goes in, so its tab is likely stopped at a prompt (trust, hook review, login);\n\
+             yo learns an agy session's only while it runs, so it may have quit\n",
         );
     }
     if let Some(how) = rows.iter().find_map(|r| r.daemon_note.as_deref()) {

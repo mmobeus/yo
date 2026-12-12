@@ -3,7 +3,8 @@
 ## Status
 
 > **Phases 1 to 4 are done:** `yo` is the Rust binary (`yo-cli` over
-> `yo-core`), with two harnesses (Claude and Codex) and one runner (iTerm),
+> `yo-core`), with two harnesses (Claude and Codex), a third (Antigravity's
+> `agy`) that launches and resumes (#216), and one runner (iTerm),
 > `yo sessions` shows what each session is doing, and `yo tui` shows it
 > live and acts on it, over the yo API's in-process implementation.
 > The bash script it replaced, `scripts/yo`, is gone; git history has it.
@@ -1248,6 +1249,9 @@ a step taken only if the person says yes at a terminal (Codex's trust).
 #59 lets `prepare` add flags for the launch (`Prepared::args`, handed on in
 `SessionSpec::args`; Codex's status line), and gives it the configured
 command, so it can see what the person passes already.
+#216 added `program`, the process a harness's sessions run as, for iTerm's
+triggers and the process table: its default command's first word, but
+`antigravity` for `agy`, which is a link to it.
 
 ```rust
 pub trait Harness {
@@ -1431,6 +1435,46 @@ pub struct SessionSpec {
   - **`--from`:** a Codex session has no `SendMessage`, so it's told to run
     `yo SESSION 'report'`, which types the report into that session
     (`report_back`, which Claude overrides with `SendMessage`).
+- **The Antigravity harness** (#216, `harness/agy.rs`) is the third, Google's
+  `agy` (checked against 1.5.30), and covers launch and resume only. What
+  it turned out to offer, and what yo uses:
+  - **Ids** are reported, as Codex's. `agy conversations list` lists every
+    conversation wherever it ran, with no directory, and the store under
+    `~/.gemini/antigravity-cli/` is SQLite (which records each one's
+    workspace), so yo reads neither. Instead, a running TUI holds
+    `presence/<id>.lock`, made when the conversation starts: at once with a
+    first prompt (`-i`), before its trust prompt. `reported_id` takes the
+    lock an `agy` process in the session's directory holds, not taken,
+    whose command line tells it the launch's codename: the first prompt
+    carries it, and `ps` gives the whole line. Two started at once in two
+    worktrees are told apart by their directories, and two in one checkout
+    (`--here`) by their codenames, so a record whose session quit early
+    never takes a later one's id. A launch whose first prompt is a slash
+    command tells none, so for it a process telling no codename counts if
+    its lock was made within a minute of the launch. A conversation resumed
+    there (`--conversation`) tells none and has an older lock. It's found
+    only while the session runs: one quit before yo looked stays `waiting?`.
+  - **Live sessions** are those locks, held by a process named
+    `antigravity` (or `agy`, as Linux names one run through the link), with
+    its directory; `/quit` leaves the file, unheld. No status: agy has none
+    yo can read without its hooks. `session_cwd` is a running session's
+    directory, and nothing for one that isn't.
+  - **The codename** goes at the end of the first message, as Claude's, since
+    agy has no system prompt flag; a slash command goes untold. A session
+    always gets a first message, as Codex's does: plain `agy` starts no
+    conversation until something is typed.
+  - **Resume** is `agy --conversation ID [-i MESSAGE]`: checked to take a
+    prompt.
+  - **Trust:** agy asks per folder, by exact path, so a worktree never
+    inherits its repo's. For a worktree of a repo yo trusts, `prepare`
+    passes `--settings '{"trustedWorkspaces":[dir]}'`, which agy applies to
+    that session and never saves; when the configured command has its own
+    `--settings`, or yo doesn't trust the repo, it warns that agy will ask.
+  - **Follow-ups**, not built: the ledger hooks (`Stop`, `SessionStart`),
+    yo's MCP server in agy, `quit_keys` for `down`, a relay
+    (`--input-format stream-json` or ACP), a settings layer and personas
+    (`--settings`, `--agent`), and whether agy's tab title clashes with
+    `yo title`.
 - **Flags that don't apply** to a session's harness (`--agent` on Codex, say)
   are an error that names the harness, not silently ignored.
 - **Status** comes from whatever the harness offers, with its live sessions:
@@ -1522,7 +1566,8 @@ pub struct LaunchSpec {
 - **The triggers name the programs, not the configured commands** (#65).
   iTerm2 3.7.9 matches a job name against the `argv[0]` basename of every
   process from the deepest foreground job up to the login shell, so a
-  wrapper that ends up running `claude` or `codex` matches too. A renamed
+  wrapper that ends up running `claude` or `codex` matches too. For `agy`,
+  the trigger names `antigravity`, the program it links to (#216). A renamed
   binary, or a harness in a container or over ssh, doesn't, and `layout:
   split` is the way out. Adding the command's first word to the triggers
   wouldn't help a wrapper script (it runs as `sh`), and could name `env` or

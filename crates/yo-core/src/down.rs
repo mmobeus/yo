@@ -591,7 +591,7 @@ fn quit_session(
         .harness(&l.harness)
         .ok()
         .and_then(|h| h.quit_keys())
-        .ok_or_else(|| format!("yo has no way to quit a {} session for you", l.harness))?;
+        .ok_or_else(|| format!("yo has no way to quit {} sessions for you", l.harness))?;
     let tty = tty_of(&*ctx.sys, l.pid).ok_or("it has no terminal")?;
     let t = match tab {
         OtherTab::Close(t) => t,

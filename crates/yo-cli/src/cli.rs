@@ -146,7 +146,7 @@ pub struct Sessions {
     /// Only repo R's sessions.
     #[arg(long, value_name = "R", value_parser = nonempty)]
     pub repo: Option<String>,
-    /// Only harness H's sessions (claude, codex).
+    /// Only harness H's sessions (claude, codex, agy).
     #[arg(long, value_name = "H", value_parser = nonempty)]
     pub harness: Option<String>,
     /// More columns (wide), or every field as JSON.
@@ -262,7 +262,7 @@ pub struct Up {
     /// Run the session as agent NAME.
     #[arg(long, value_name = "NAME", value_parser = agent_name)]
     pub agent: Option<String>,
-    /// The coding agent to run it on: claude, codex.
+    /// The coding agent to run it on: claude, codex, agy.
     #[arg(long, value_name = "H", value_parser = agent_name)]
     pub harness: Option<String>,
     /// Where it runs: iterm, tmux, or bg (in the background).

@@ -882,7 +882,7 @@ fn with_yes_one_yo_cant_reach_to_quit_is_refused_saying_why() {
     let m = refused(
         plan_down_named(&t.ctx(), &Runners::only(&shows), &e2, yes()).map(|(o, p)| (o.found, p)),
     );
-    assert!(m.contains("yo has no way to quit a claude session"), "{m}");
+    assert!(m.contains("yo has no way to quit claude sessions"), "{m}");
 }
 
 #[test]
