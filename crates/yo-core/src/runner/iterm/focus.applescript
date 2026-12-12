@@ -1,11 +1,6 @@
--- Types a message (argument 2), if any, into the iTerm2 session on a
--- terminal (argument 1), then brings it forward. Prints "found" or
--- "notfound". From bash's focus_running_session.
---
--- In that order, so keys the person presses in the window they're in while
--- it's typed stay there, rather than join the message (#230). What's
--- already in the session's input isn't cleared: it's theirs, and is sent
--- with the message.
+-- Brings forward the iTerm2 session on a terminal (argument 1) and types a
+-- message (argument 2) into it, if any. Prints "found" or "notfound". From
+-- bash's focus_running_session.
 --
 -- If no session shown is on that terminal, the tab "<window id>/<tab id>"
 -- (argument 3, if any) is brought forward instead, and "tab" printed: a
@@ -27,6 +22,10 @@ on run argv
       repeat with tt in (get tabs of ww)
         repeat with ss in (get sessions of tt)
           if (tty of ss) is want then
+            select ww
+            tell tt to select
+            tell ss to select
+            activate
             if msg is not "" then
               -- Claude reads a long burst of input as a paste, and a newline
               -- inside a paste is a line break, not Enter: type the message,
@@ -35,10 +34,6 @@ on run argv
               delay 0.5
               tell ss to write text (character id 13) newline no
             end if
-            select ww
-            tell tt to select
-            tell ss to select
-            activate
             return "found"
           end if
         end repeat

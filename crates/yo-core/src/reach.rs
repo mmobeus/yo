@@ -13,7 +13,7 @@ use crate::ledger::{Entry, Record, State, state_of};
 use crate::place::{self, PlaceTo};
 use crate::plan::{Action, Note, Plan, RelayTo};
 use crate::registry::Repo;
-use crate::runner::{LaunchSpec, Shown, Tab, Where, WindowChoice, tty_of};
+use crate::runner::{Focused, LaunchSpec, Runner, Shown, Tab, Typed, Where, WindowChoice, tty_of};
 use crate::{Ctx, Error, Result};
 
 /// How to reopen a session.
@@ -398,6 +398,35 @@ pub(crate) fn unseen(
             ))))
         }
     }
+}
+
+/// Brings forward `l`'s session (of `harness`, on `tty`, in `tab`), typing
+/// `message`, if any. One known not to be at a prompt gets the message and
+/// its Enter first, so keys the person presses meanwhile stay in the window
+/// they're in, rather than join it (#230). Any other is shown first, then
+/// typed into, so an Enter that could answer a prompt is never unseen.
+pub(crate) fn focus(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    harness: &str,
+    l: Option<&LiveSession>,
+    tty: Option<&str>,
+    tab: Option<&str>,
+    message: Option<&str>,
+) -> Result<Focused> {
+    let sys = &*ctx.sys;
+    if let (Some(t), Some(m)) = (tty, message)
+        && waits(ctx, harness, l) == Waits::No
+        && runner.type_line(sys, t, "", m) == Typed::Yes
+    {
+        return Ok(match runner.focus(sys, t, tab, None)? {
+            // Its tab went, or changed, since: the message is in all the
+            // same, so it mustn't read as undelivered and be sent again.
+            Focused::NotFound | Focused::TabOnly => Focused::Yes,
+            shown => shown,
+        });
+    }
+    runner.focus(sys, tty.unwrap_or(""), tab, message)
 }
 
 /// Whether a running session waits on a person, as far as yo can tell.
@@ -1125,6 +1154,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(second.calls(), [r#"focus Some("@3") Some("hi")"#]);
+    }
+
+    /// A focused send: typed before the tab comes forward only when the
+    /// session is known not to be at a prompt (#230).
+    #[test]
+    fn a_message_goes_first_only_to_a_session_at_no_prompt() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        let shown_first = vec![r#"focus Some("@3") Some("hi")"#];
+        let typed_first = vec!["type /dev/ttys003 hi", r#"focus Some("@3") None"#];
+        for (status, want) in [
+            (r#""idle""#, &typed_first),
+            (r#""busy""#, &typed_first),
+            (r#""waiting""#, &shown_first),
+            (r#""thinking-hard""#, &shown_first),
+        ] {
+            claude(&t, &sys, 42, Some("ttys003"), status);
+            let o = ResumeOpts {
+                message: Some("hi".into()),
+                ..ResumeOpts::default()
+            };
+            let p = plan_reach(&c, &on_second(&t), State::Running { pid: 42 }, "feat", &o);
+            let second = Recorder::default();
+            let runners = Runners::pair(Untouched, &second);
+            execute(&c, &p.unwrap(), &runners, &mut Said::default()).unwrap();
+            assert_eq!(&second.calls(), want, "{status}");
+        }
+    }
+
+    /// Typed, then its tab couldn't be brought forward: still delivered, so
+    /// it isn't relayed or sent again.
+    #[test]
+    fn a_message_typed_is_delivered_though_its_tab_then_goes() {
+        let t = TempDir::new().unwrap();
+        let (c, sys) = ctx(&t);
+        claude(&t, &sys, 42, Some("ttys003"), r#""idle""#);
+        sys.answer_ok("osascript", &["-", "/dev/ttys003", "", "hi"], "typed\n");
+        let iterm = crate::runner::iterm::Iterm::new(&c.registry.defaults);
+        let live = c.live();
+        let send = |m| {
+            focus(
+                &c,
+                &iterm,
+                "claude",
+                live.iter().find(|l| l.pid == 42),
+                Some("/dev/ttys003"),
+                None,
+                m,
+            )
+            .unwrap()
+        };
+        assert_eq!(send(Some("hi")), Focused::Yes);
+        assert_eq!(send(None), Focused::NotFound);
     }
 
     #[test]

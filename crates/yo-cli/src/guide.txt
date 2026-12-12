@@ -222,8 +222,8 @@ Usage:
                        alone. Bare `yo agent` lists the registered agents.
                        A message is delivered whichever way the home is
                        reached: seeded into a new or resumed home, or, when
-                       it's already running, typed into its prompt after its
-                       iTerm tab is brought forward (with --no-focus, its tab
+                       it's already running, typed into its prompt, its
+                       iTerm tab brought forward (with --no-focus, its tab
                        is left where it is; --no-focus refuses to start a
                        home that has no session).
   yo NAME ['message'] [--no-focus] [--via=tab|relay]

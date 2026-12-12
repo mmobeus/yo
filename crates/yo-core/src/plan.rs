@@ -617,9 +617,12 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                         Typed::NotFound => Focused::NotFound,
                     },
                     (None, _, Some(_)) | (None, None, None) => Focused::NotFound,
-                    _ => runner.focus(
-                        sys,
-                        tty.as_deref().unwrap_or(""),
+                    _ => crate::reach::focus(
+                        ctx,
+                        runner,
+                        harness,
+                        ctx.live().iter().find(|l| l.pid == *pid),
+                        tty.as_deref(),
                         tab.as_deref(),
                         message.as_deref(),
                     )?,

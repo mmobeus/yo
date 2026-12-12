@@ -512,10 +512,9 @@ impl Shown {
 pub trait Runner {
     fn kind(&self) -> RunnerKind;
     fn launch(&self, sys: &dyn Sys, spec: &LaunchSpec) -> Result<Launched>;
-    /// Types `message`, if given, into the session on terminal `tty`
-    /// (`/dev/ttys003`), then brings it forward; else brings forward the
-    /// tab `tab` (as [`Launched::Opened`] gave it), if given, with nothing
-    /// typed.
+    /// Brings forward the session on terminal `tty` (`/dev/ttys003`) and
+    /// types `message` into it, if given; else the tab `tab` (as
+    /// [`Launched::Opened`] gave it), if given, with nothing typed.
     /// `Focused::NotFound` when it finds neither.
     fn focus(
         &self,

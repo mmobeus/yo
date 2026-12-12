@@ -428,12 +428,6 @@ fn focus_has_a_client_show_it_or_says_how_to_see_it() {
         &["-L", "w s", "send-keys", "-t", "%1", "-l", "--", "hi"]
     ));
 
-    // And before its window is shown, so keys pressed meanwhile stay where
-    // the person is (#230).
-    let order: Vec<String> = ran(&sys).iter().map(|a| a.join(" ")).collect();
-    let at = |s: &str| order.iter().position(|o| o.contains(s)).unwrap();
-    assert!(at("send-keys") < at("select-window"), "{order:?}");
-
     // Inside tmux, yo's own client.
     let sys = FakeSys::new("/h");
     sys.set_env("TMUX", "/s/t,1,0");
