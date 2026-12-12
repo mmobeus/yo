@@ -1,4 +1,4 @@
-//! Harnesses: the coding agents' CLIs yo runs (`claude`, `codex`). What's
+//! Harnesses: the coding agents' CLIs yo runs (`claude`, `codex`, `agy`). What's
 //! specific to one lives in its module; the core asks through [`Harness`].
 
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use crate::registry::{Registry, Repo};
 use crate::sys::Sys;
 use crate::{Ctx, Result};
 
+pub mod agy;
 pub mod claude;
 pub mod codex;
 
@@ -19,10 +20,19 @@ pub mod codex;
 pub const DEFAULT: &str = claude::NAME;
 
 pub trait Harness: Send + Sync {
-    /// `"claude"`, `"codex"`: what a ledger record's `harness` says.
+    /// `"claude"`, `"codex"`, `"agy"`: what a ledger record's `harness` says.
     fn name(&self) -> &str;
     /// Its command when nothing configures one, as shell words.
     fn default_command(&self) -> &str;
+    /// The program its sessions run as, a process's name: its default
+    /// command's first word, unless that runs another (`agy` runs
+    /// `antigravity`).
+    fn program(&self) -> &str {
+        self.default_command()
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+    }
     /// The environment variables that say where its own config is
     /// (`CLAUDE_CONFIG_DIR`), which a runner starting a clean environment
     /// for sessions keeps.
@@ -712,6 +722,16 @@ pub fn runs(sys: &dyn Sys, pid: u32, program: &str) -> bool {
         })
 }
 
+/// Whether two paths name the same directory, as written or resolved
+/// (`/tmp` is `/private/tmp`).
+pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(x), Ok(y)) if x == y
+        )
+}
+
 /// A permission prompt from a harness's `PermissionRequest` hook.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permission {
@@ -775,7 +795,11 @@ pub fn can_ask(sys: &dyn Sys) -> bool {
 
 /// Every harness yo has.
 pub fn all() -> Vec<Box<dyn Harness>> {
-    vec![Box::new(claude::Claude), Box::new(codex::Codex)]
+    vec![
+        Box::new(claude::Claude),
+        Box::new(codex::Codex),
+        Box::new(agy::Agy),
+    ]
 }
 
 /// A configured command's program, with any variables it sets before it
@@ -808,14 +832,13 @@ pub fn no_background(harness: &str) -> crate::Error {
     ))
 }
 
-/// The program each harness runs (the first word of its default command):
-/// the job names iTerm2's triggers watch for, to put its tab in yo's
-/// workgroup.
+/// The program each harness runs ([`Harness::program`]): the job names
+/// iTerm2's triggers watch for, to put its tab in yo's workgroup.
 pub fn programs() -> Vec<String> {
     all()
         .iter()
-        .filter_map(|h| h.default_command().split_whitespace().next())
-        .map(str::to_string)
+        .map(|h| h.program().to_string())
+        .filter(|p| !p.is_empty())
         .collect()
 }
 
@@ -847,8 +870,8 @@ mod tests {
     use crate::sys::{CommandSpec, RealSys, Sys};
 
     #[test]
-    fn programs_are_each_harness_s_first_word() {
-        assert_eq!(programs(), ["claude", "codex"]);
+    fn programs_are_what_each_harness_runs() {
+        assert_eq!(programs(), ["claude", "codex", "antigravity"]);
     }
 
     #[test]

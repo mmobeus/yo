@@ -596,7 +596,7 @@ fn start_options_are_the_configs_with_the_default_harness_first(way: Way) {
     let o = local.start_options().unwrap();
     assert_eq!(o.repos, ["api", "web"]);
     assert_eq!(o.profiles, ["work"]);
-    assert_eq!(o.harnesses, ["codex", "claude"]);
+    assert_eq!(o.harnesses, ["codex", "claude", "agy"]);
     assert_eq!(o.default_repo.as_deref(), Some("api"));
 }
 both!(start_options_are_the_configs_with_the_default_harness_first);

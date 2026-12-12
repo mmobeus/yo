@@ -1503,3 +1503,106 @@ fn a_background_session_records_where_it_is_taken_over() {
     );
     assert_eq!(record(&p).record.runner, Some(RunnerKind::Tmux));
 }
+
+#[test]
+fn an_agy_session() {
+    let t = T::new("");
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat", "do it"]);
+            r.harness = Some("agy".into());
+            r.model = Some("gemini-4-hydrogen-high".into());
+        })
+        .unwrap();
+    let r = &record(&p).record;
+    assert_eq!(r.harness.as_deref(), Some("agy"));
+    assert_eq!(r.session_id, None, "agy reports its own, later");
+    assert!(r.created_at.is_some(), "what the id is learned against");
+    let l = launch(&p);
+    assert_eq!(l.argv.command, "agy");
+    // A worktree of a repo yo trusts is trusted for this session only:
+    // agy asks for each folder, and a worktree doesn't inherit its repo's.
+    let (wt, _) = worktree(&p);
+    let trust = serde_json::json!({ "trustedWorkspaces": [wt] }).to_string();
+    assert_eq!(
+        l.argv.args[..5],
+        [
+            "--settings",
+            trust.as_str(),
+            "--model",
+            "gemini-4-hydrogen-high",
+            "-i"
+        ]
+    );
+    let brief = l.argv.args.last().unwrap();
+    assert!(brief.starts_with("do it (FYI, your codename"), "{brief}");
+    assert!(!p.notes.iter().any(|n| matches!(n, Note::Warn(_))));
+
+    // Its own --settings would clash: then agy asks in the tab.
+    let t = T::new(r#", "harnesses": {"agy": {"args": ["--settings", "s.json"]}}"#);
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.harness = Some("agy".into());
+        })
+        .unwrap();
+    assert_eq!(launch(&p).argv.args[0], "-i");
+    assert!(p.notes.iter().any(|n| matches!(n,
+        Note::Warn(s) if s.starts_with("agy will ask to trust"))));
+
+    // Flags it has nothing for name it.
+    let t = T::new("");
+    let m = refused(t.plan(|r| {
+        r.args = args(&["x"]);
+        r.harness = Some("agy".into());
+        r.agent = Some("cindy".into());
+    }));
+    assert!(
+        m.starts_with("--agent: the agy harness has no agents"),
+        "{m}"
+    );
+}
+
+#[test]
+fn an_agy_session_where_agy_or_yo_says_about_trust() {
+    // In place, in a folder agy already trusts: nothing to say or pass.
+    let t = T::new("");
+    let api = t.clone("api");
+    fs::create_dir_all(t.home.join(".gemini/antigravity-cli")).unwrap();
+    fs::write(
+        t.home.join(".gemini/antigravity-cli/settings.json"),
+        serde_json::json!({ "trustedWorkspaces": [api] }).to_string(),
+    )
+    .unwrap();
+    let here = |r: &mut CreateRequest| {
+        r.args = args(&["-"]);
+        r.mode = Some(Mode::Here);
+        r.harness = Some("agy".into());
+    };
+    let p = t.plan(here).unwrap();
+    assert_eq!(launch(&p).argv.args[0], "-i");
+    assert!(!p.notes.iter().any(|n| matches!(n, Note::Warn(_))));
+    // In place where it doesn't: yo didn't make the folder, so agy asks.
+    fs::remove_file(t.home.join(".gemini/antigravity-cli/settings.json")).unwrap();
+    let p = t.plan(here).unwrap();
+    assert_eq!(launch(&p).argv.args[0], "-i");
+    assert!(p.notes.iter().any(|n| matches!(n,
+        Note::Warn(s) if s.starts_with("agy will ask to trust"))));
+
+    // A worktree of a repo yo doesn't trust: agy asks.
+    let h = t.home.display();
+    fs::write(
+        t.home.join("config.json"),
+        format!(r#"{{"profiles": {{"u": {{"trust": false, "repos": {{"api": {{"path": "{h}/src/api"}}}}}}}}}}"#),
+    )
+    .unwrap();
+    let p = t
+        .plan(|r| {
+            r.args = args(&["feat"]);
+            r.harness = Some("agy".into());
+        })
+        .unwrap();
+    assert_eq!(launch(&p).argv.args[0], "-i");
+    assert!(p.notes.iter().any(|n| matches!(n,
+        Note::Warn(s) if s.starts_with("agy will ask to trust"))));
+}
