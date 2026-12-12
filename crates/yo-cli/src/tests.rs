@@ -1265,7 +1265,10 @@ fn resume_from_its_own_old_pane_types_there_once_yo_is_done() {
     let args: Vec<&str> = spawned.args.iter().map(String::as_str).collect();
     // `_type-in-pane --runner=iterm -- PID TTY`, then the script's own.
     assert_eq!(args[..3], ["_type-in-pane", "--runner=iterm", "--"]);
-    let typed = [&["-"], &args[5..]].concat();
+    let (line, script_args) = args[5..].split_last().unwrap();
+    // Clear of keys pressed there meanwhile.
+    let line = format!("\u{15}\u{15}{line}");
+    let typed = [&["-"], script_args, &[line.as_str()]].concat();
     sys.answer_ok("osascript", &typed, "ok\n");
     let out = yo(&sys, &api, &args);
     assert_eq!(out.code, 0, "{}", out.err);

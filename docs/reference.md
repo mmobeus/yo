@@ -754,7 +754,8 @@ instead of opening another tab, when all of these hold:
 - neither `--tab` nor `--new-window` was given.
 
 Otherwise the session gets a new tab, as before. Anything half typed at the
-prompt is abandoned (ctrl-c) before the command.
+prompt is abandoned (ctrl-c) before the command, and keys pressed while yo
+waits for the new prompt are cleared (ctrl-u).
 
 Run from the pane itself, yo has already said "reopening" when the command is
 typed, so it can't fall back to a new tab: nothing is typed if the shell isn't

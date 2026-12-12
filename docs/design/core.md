@@ -1521,6 +1521,17 @@ then a detached `yo _type-in-pane` types once yo has exited, and types
 nothing (with no new tab) if the shell doesn't come back in time. Anything
 else gets a new tab.
 
+**A launch is typed, clear of keys already pressed** (#230). Both runners
+type the command into the new tab's shell, and a key pressed while that shell
+started used to land in front of it (`hcd ...`). So the line starts with
+ctrl-u, twice (the first is spent if ctrl-v came before it), and goes in one
+write with its Enter (`runner::shell_input`): what was pressed is cleared,
+and nothing lands inside. Keys pressed afterwards wait for the session.
+Having the terminal run the command instead (iTerm's `command`, tmux's
+`COMMAND`) was tried and not used: stopped with ctrl-z, the session is lost,
+since the shell left behind has no job to `fg`; in zsh an interrupt closes
+the tab; and iTerm expands `\(...)` in it.
+
 ```rust
 pub trait Runner {
     fn kind(&self) -> RunnerKind;                                  // iterm | tmux | ... (a background session isn't a runner)

@@ -180,7 +180,10 @@ fn marked(sys: &dyn Sys, key: &str) -> Vec<Marked> {
 fn retype(sys: &dyn Sys, r: &Retype) -> bool {
     let typed = sys
         .cmd()
-        .run(&script(REUSE, &[&r.pane, &r.title, &r.marker, &r.line]))
+        .run(&script(
+            REUSE,
+            &[&r.pane, &r.title, &r.marker, &super::shell_input(&r.line)],
+        ))
         .is_ok_and(|o| o.success() && o.text() == "ok");
     if typed {
         hold_title(sys, &r.title);
@@ -850,7 +853,8 @@ impl Runner for Iterm {
         // what's typed before it's ready (#64). So the session's pane gets
         // one line, the cd and the command together: lost, nothing runs,
         // rather than the command in the profile's directory. The split
-        // pane is only a shell, so it gets the cd alone.
+        // pane is only a shell, so it gets the cd alone. Each clears keys
+        // pressed before it (`shell_input`).
         let cd = format!("cd {}", shell_word(&spec.dir.to_string_lossy()));
         let run = format!("{cd} && {}", spec.argv.line());
         if spec.reuse
@@ -863,8 +867,8 @@ impl Runner for Iterm {
             "-".to_string(),
             spec.title.clone(),
             profile,
-            cd,
-            run,
+            super::shell_input(&cd),
+            super::shell_input(&run),
             self.width.clone(),
             self.height.clone(),
             w.to_string(),
@@ -1106,8 +1110,8 @@ mod tests {
             "-",
             &s.title,
             "worksesh",
-            "cd '/w/a b'",
-            "cd '/w/a b' && claude --name n",
+            "\u{15}\u{15}cd '/w/a b'",
+            "\u{15}\u{15}cd '/w/a b' && claude --name n",
             "1403",
             "824",
             "1512",
@@ -1424,8 +1428,8 @@ mod tests {
                     "-",
                     &s.title,
                     "",
-                    "cd '/w/a b'",
-                    "cd '/w/a b' && claude --name n",
+                    "\u{15}\u{15}cd '/w/a b'",
+                    "\u{15}\u{15}cd '/w/a b' && claude --name n",
                     "1403",
                     "824",
                     "0",
@@ -1453,6 +1457,8 @@ mod tests {
 
     const KEY: &str = "src__api-worktrees__feat";
     const RUN: &str = "cd '/w/a b' && claude --name n";
+    /// [`RUN`] as it's typed: clear of keys already pressed there (#230).
+    const TYPED: &str = "\u{15}\u{15}cd '/w/a b' && claude --name n";
 
     fn resuming() -> LaunchSpec {
         LaunchSpec {
@@ -1499,7 +1505,7 @@ mod tests {
         running_from(&sys, "ttys001", 11, 12, "vim");
         login_shell_on(&sys, "ttys002", 21);
         let s = resuming();
-        sys.answer_ok("osascript", &["-", "B", &s.title, "yo:yo", RUN], "ok\n");
+        sys.answer_ok("osascript", &["-", "B", &s.title, "yo:yo", TYPED], "ok\n");
         assert_eq!(
             iterm(Layout::Split).launch(&sys, &s).unwrap(),
             Launched::Reused {
@@ -1507,7 +1513,7 @@ mod tests {
                 tab: Some("pty-W/2".into()),
             }
         );
-        assert_eq!(ran(&sys, REUSE), [["-", "B", &s.title, "yo:yo", RUN]]);
+        assert_eq!(ran(&sys, REUSE), [["-", "B", &s.title, "yo:yo", TYPED]]);
         assert!(ran(&sys, OPEN).is_empty());
         // The title is kept, as for a new tab.
         assert_eq!(sys.spawned()[0].args, ["-", s.title.as_str()]);
@@ -1556,7 +1562,11 @@ mod tests {
             login_shell_on(&sys, "ttys001", 11);
             let s = resuming();
             if let Some(a) = &answer {
-                sys.answer("osascript", &["-", "A", &s.title, "yo:yo", RUN], a.clone());
+                sys.answer(
+                    "osascript",
+                    &["-", "A", &s.title, "yo:yo", TYPED],
+                    a.clone(),
+                );
             }
             let _ = iterm(Layout::Split).launch(&sys, &s);
             let open = ran(&sys, OPEN).remove(0);
@@ -1633,7 +1643,7 @@ mod tests {
             marker: "yo:yo".into(),
             line: RUN.into(),
         };
-        let args = ["-", "A", "t", "yo:yo", RUN];
+        let args = ["-", "A", "t", "yo:yo", TYPED];
         let sys = FakeSys::new("/h");
         sys.answer_ok("osascript", &args, "ok\n");
         login_shell_on(&sys, "ttys001", 11);

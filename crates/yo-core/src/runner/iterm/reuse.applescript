@@ -6,7 +6,8 @@
 -- typed, which the command would otherwise run with: ctrl-u would leave what
 -- follows the cursor in bash, a continuation prompt's earlier lines, and vi
 -- command mode. Then it waits for the new prompt, since a long line typed
--- while the shell isn't reading yet can be cut off.
+-- while the shell isn't reading yet can be cut off. The command starts with
+-- ctrl-u, for keys pressed during that wait (#230).
 on run argv
   set want to item 1 of argv
   set winTitle to item 2 of argv

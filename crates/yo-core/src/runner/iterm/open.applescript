@@ -7,7 +7,9 @@ on run argv
   set winTitle to item 1 of argv
   set profileName to item 2 of argv
   -- setupCmd: the split pane's cd. runCmd: the session's cd and command, as
-  -- one line, so a line the starting shell drops runs nothing (#64).
+  -- one line, so a line the starting shell drops runs nothing (#64). Each
+  -- starts with ctrl-u, for keys pressed while the shell started, and is
+  -- written with its Enter in one `write text`, so none land inside (#230).
   set setupCmd to item 3 of argv
   set runCmd to item 4 of argv
   set winW to (item 5 of argv) as integer
