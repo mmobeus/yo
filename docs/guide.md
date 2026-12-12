@@ -460,8 +460,8 @@ which hands work to workers that report back.*
 yo my-fix 'rebase on main'
 ```
 
-If the session is running, its tab comes to the front and your message is
-typed in. With `--no-focus`, the message is typed in and the tab stays where
+If the session is running, your message is typed in and its tab comes to the
+front. A draft already in its input is sent along with the message. With `--no-focus`, the message is typed in and the tab stays where
 it is, unless the session is waiting on you (a permission prompt, say): then
 yo doesn't send it, since an Enter you didn't see could answer the prompt.
 If yo can't tell whether it's waiting, the tab comes forward. If the session

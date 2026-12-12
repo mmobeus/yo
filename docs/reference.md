@@ -577,15 +577,20 @@ With no flags and at most a message, `yo NAME ['message']` tries, in order:
    like (`yo setpu`: "'setpu' looks like `yo setup`"), and starts nothing.
    `yo -- NAME` always starts a session named NAME; so does any flag.
 
-Reaching a running session brings its tab forward (its iTerm tab, or its
-tmux window) and types the message in, then Enter. In tmux, with no client
-attached to show it, yo selects its window, types the message all the same,
-and prints the `tmux attach` that shows it. If its tab is showing the workgroup's CLI, the tab comes
+Reaching a running session types the message into it, then Enter, and then
+brings its tab forward (its iTerm tab, or its tmux window). In tmux, with no
+client attached to show it, yo types the message all the same, selects its
+window, and prints the `tmux attach` that shows it. If its tab is showing the workgroup's CLI, the tab comes
 forward but nothing is typed. If it has no tab, a Claude session gets the
 message through the relay (below); otherwise yo says how else to reach it,
 or to end it and resume it. Reaching a stopped one resumes it with the message as its first
 prompt. Any flag, or `--` before NAME, skips steps 2–5 and the mistyped
 command check, except `--dry-run`, `--no-focus` and `--via`.
+
+Keys you press while it's typed (about half a second) stay in the tab you're
+in. If that's the session's own tab, they can end up in the message. A draft
+already in the session's input isn't cleared: the message is added to it, and
+Enter sends both. With `--no-focus` too.
 
 `--no-focus` types the message into a running session's tab without
 bringing the tab forward, and says so: for scripts, or a session messaging

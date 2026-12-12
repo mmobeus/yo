@@ -598,10 +598,13 @@ impl Runner for Tmux {
         let Some(p) = self.on_tty(sys, tty) else {
             return Ok(Focused::NotFound);
         };
-        let shown = self.show(sys, &p.pane);
+        // Typed first, so keys the person presses meanwhile stay where they
+        // are, rather than join the message (#230). A draft in its input
+        // isn't cleared: it's theirs, and is sent with the message.
         if let Some(m) = message {
             let _ = self.type_keys(sys, &p.pane, "", m);
         }
+        let shown = self.show(sys, &p.pane);
         Ok(if shown {
             Focused::Yes
         } else {
