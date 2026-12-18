@@ -3082,6 +3082,11 @@ been scaffolding for that one day. Instead:
     `YO_DRY_LAUNCH`, `down` doesn't close the tab it runs in (bash closed it)
   - sweep keeps a worktree whose `git status` can't be read (bash read it
     as clean), and warns about PR listings on stderr
+  - `down` and `sweep` remove a worktree with submodules (bash failed: git
+    removes one only with `--force`, which deletes the submodules'
+    repositories too) once yo has checked each submodule, at any depth:
+    uncommitted changes, or commits on no remote, are refused (`down`) or
+    kept (`sweep`) like the worktree's own, naming the submodule (#236)
   - an agent's home in an untrusted repo gets no copied
     `settings.local.json` or `mirror` files (bash copied them, trust or
     not); a home's fetch happens while planning, before the agent check

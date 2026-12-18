@@ -11,7 +11,7 @@ use crate::fake::{FakeSys, TempDir};
 use crate::harness::{Argv, Capabilities, Harness, SessionSpec};
 use crate::ledger::Record;
 use crate::plan::execute;
-use crate::realgit::{GitSys, Said, run};
+use crate::realgit::{GitSys, Said, add_submodule, run, run_sub};
 use crate::runner::Runners;
 use crate::sys::Sys;
 
@@ -289,6 +289,68 @@ fn applying_removes_only_what_was_planned_and_never_forces() {
     let keys: Vec<String> = t.ctx.ledger().all().into_iter().map(|e| e.key.0).collect();
     assert_eq!(keys.len(), 3, "{keys:?}");
     assert!(!run(&t.clone, &["branch", "--list"]).contains(" cwd"));
+}
+
+/// Landed worktrees with a checked-out submodule: git removes one only
+/// forced, so sweep checks the submodule itself, keeps one with work in
+/// it, and forces the rest.
+#[test]
+fn a_landed_worktree_with_a_submodule_is_swept_unless_it_holds_work() {
+    let t = setup();
+    add_submodule(&t.home, &t.clone);
+    for n in ["subs", "subwork", "sublate"] {
+        run(
+            &t.clone,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                n,
+                &t.wt(n).to_string_lossy(),
+                "origin/main",
+            ],
+        );
+        run_sub(&t.wt(n), &["submodule", "update", "-q", "--init"]);
+    }
+    run(
+        &t.wt("subwork").join("sub"),
+        &["commit", "-q", "--allow-empty", "-m", "c"],
+    );
+    // Back to the commit the worktree records, as `git submodule update`
+    // would: only the submodule's reflog has the new one.
+    run(&t.wt("subwork").join("sub"), &["checkout", "-q", "HEAD~1"]);
+    assert_eq!(run(&t.wt("subwork"), &["status", "--porcelain"]), "");
+
+    let (reports, _, plan) = plan_sweep(&t.ctx, &t.home, &SweepOpts::default()).unwrap();
+    let v = verdicts(&reports);
+    let get = |n: &str| v.iter().find(|(name, ..)| name == n).unwrap().clone();
+    assert_eq!(get("subs").1, Verdict::Dead);
+    assert_eq!(
+        get("subwork"),
+        (
+            "subwork".into(),
+            Verdict::Keep,
+            "work in submodule sub".into()
+        )
+    );
+    assert!(swept(&plan).contains(&"subs".to_string()));
+    assert!(swept(&plan).contains(&"sublate".to_string()));
+
+    // A change in the submodule after it was classified: kept, and said why.
+    fs::write(t.wt("sublate").join("sub/new"), "x").unwrap();
+    let mut said = Said::default();
+    execute(&t.ctx, &plan, &Runners::dry(), &mut said).unwrap();
+    assert!(!t.wt("subs").exists());
+    assert!(t.wt("subwork").is_dir());
+    assert!(t.wt("sublate").join("sub/new").is_file());
+    assert!(
+        said.0
+            .iter()
+            .any(|s| s.starts_with("kept sublate:") && s.contains("sub: ?? new")),
+        "{:?}",
+        said.0
+    );
 }
 
 #[test]

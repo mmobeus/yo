@@ -39,7 +39,7 @@ use crate::ledger::{Entry, Key, Record};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Mode;
 use crate::runner::{RunnerKind, Runners, Seen, Sought, Tabs, tty_of};
-use crate::{Ctx, Error, Result, git};
+use crate::{Ctx, Error, Result, git, submodules};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DownOpts {
@@ -133,7 +133,10 @@ fn remove_worktree(ctx: &Ctx, top: &Path, o: DownOpts, plan: &mut Plan) -> Resul
         .ok_or_else(|| Error::Refused("couldn't identify the repo from its remotes".into()))?;
     let branch =
         git::git(sys, top, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "?".into());
-    let dirty = git::git_lines(sys, top, &["status", "--porcelain"]).unwrap_or_default();
+    let mut dirty = git::git_lines(sys, top, &["status", "--porcelain"]).unwrap_or_default();
+    // Its submodules' work, lost with it: their repositories are under the
+    // worktree's git dir.
+    dirty.extend(submodules::check(sys, top).work);
     let upstream = git::remote_for(
         sys,
         &repo.path,
@@ -153,6 +156,7 @@ fn remove_worktree(ctx: &Ctx, top: &Path, o: DownOpts, plan: &mut Plan) -> Resul
         path: top.to_path_buf(),
         // Only when it was asked for (--discard, or yes at the prompt after
         // being shown the changes): git refuses a dirty worktree otherwise.
+        // One with submodules is forced anyway, after a check, when it runs.
         force: !dirty.is_empty(),
     });
     plan.actions.push(Action::PruneWorktrees {

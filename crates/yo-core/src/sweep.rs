@@ -3,8 +3,11 @@
 //!
 //! What's never swept: the primary clone (not listed at all), the current
 //! directory, an agent's home, a worktree a live session runs in, and one
-//! with uncommitted changes. Removal never uses `--force`, so a worktree
-//! that turned dirty after it was classified is kept by git itself.
+//! with uncommitted changes, in it or in its submodules. Removal never uses
+//! `--force`, so a worktree that turned dirty after it was classified is
+//! kept by git itself; except one with submodules, which git removes only
+//! forced: yo checks it the same way right before, and forces only when
+//! nothing would be lost.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,7 +18,7 @@ use crate::harness::LiveSession;
 use crate::ledger::{Entry, Key};
 use crate::plan::{Action, Note, Plan};
 use crate::registry::Repo;
-use crate::{Ctx, Error, Result, git};
+use crate::{Ctx, Error, Result, git, submodules};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verdict {
@@ -166,6 +169,13 @@ fn classify(a: &Ask<'_>, w: &Worktree) -> (Verdict, String) {
         return (Verdict::Keep, "status unreadable".into());
     };
     let n_dirty = status.len();
+    // Lost with the worktree, though its own status may not show it.
+    if n_dirty == 0
+        && let Some(first) = submodules::check(sys, &w.path).work.first()
+    {
+        let name = first.split_once(": ").map_or(first.as_str(), |(n, _)| n);
+        return (Verdict::Keep, format!("work in submodule {name}"));
+    }
     let Some(branch) = w.branch.as_deref().filter(|_| !w.detached) else {
         // A PR-review checkout at the PR's head with no branch: nothing is
         // lost by removing it.

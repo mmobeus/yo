@@ -20,7 +20,7 @@ as `--flag=value` or `--flag value`.
 | --- | --- |
 | `yo [flags] [INPUT] [message]` | start a session (see [flags](#flags-for-starting-a-session)) |
 | `yo NAME ['message'] [--no-focus] [--via=tab\|relay]` | reach a session, agent home or home by name ([`yo NAME`](#yo-name)) |
-| `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept), forget it, end its claude if it's still running in this tab, close its tab. A [background session](#background-sessions) is stopped through its harness instead, wherever yo runs (Claude's with `claude stop`, from inside it a moment after yo is done; Codex's turn interrupted, from inside it left to end), and the tab taking it over is closed. Aliases `rm`, `teardown` |
+| `yo down [--dry-run] [--yes [--discard]]` | tear down the session you're in: remove its worktree (branch kept; with `--yes`, refused if that would lose uncommitted work, in it or in a submodule, without `--discard`), forget it, end its claude if it's still running in this tab, close its tab. A [background session](#background-sessions) is stopped through its harness instead, wherever yo runs (Claude's with `claude stop`, from inside it a moment after yo is done; Codex's turn interrupted, from inside it left to end), and the tab taking it over is closed. Aliases `rm`, `teardown` |
 | `yo down NAME [--dry-run] [--yes [--discard]]` | tear down another session from outside it: end it if it's running, remove its worktree (branch kept; same refusals), forget it, close its recorded tab (the whole tab, CLI peer too). One still working is asked about, and refused with `--yes`. A Codex session is quit first by typing into its tab (its input box emptied, then `/quit`, then a wait of up to 10s for it to exit), where its tab shows it, since a signal leaves its terminal in a mess; one yo can't reach that way is ended, as a Claude one is. One whose harness can't say whether it's working (a Codex session whose rollout yo can't make out) and that yo can't reach that way is asked about, and refused with `--yes`, saying why, as is one that doesn't exit (asked and answered yes, one that doesn't exit is ended). The tab is closed only if it still shows the session's title or terminal. A [background session](#background-sessions) is stopped through its harness (`claude stop`, or Codex's turn interrupted; its conversation kept), never signalled, and the tab taking it over is closed if it still is. Refused for a worktree yo's own session runs in, whoever else runs there |
 | `yo down --children [--dry-run] [--yes [--discard]]` | tear down the sessions this one started (recorded with `--from` naming it) that are done, Codex ones quit as `down NAME` quits them (one that doesn't exit is left with `--yes`, ended without it once you've said yes); those still working (or that yo can't tell about and can't quit), or with uncommitted work without `--discard`, are skipped and listed |
 | `yo sessions [flags]` | list the ledger and what each session is doing, those that need you first ([`yo sessions`](#yo-sessions)). Alias `ls` |
@@ -536,7 +536,7 @@ so yo leaves the message as it is and passes the codename with
 | `DEAD` | PR merged, no commits beyond base, or a clean PR-review checkout | yes |
 | `STALE` | unmerged commits | with `--include-stale` |
 | `SUSP` | a session `resume-all` would bring back | with `--include-suspended` |
-| `KEEP` | uncommitted changes, an open PR, a live session, the current directory, or an agent's home | never |
+| `KEEP` | uncommitted changes, in it or in a submodule (or commits a submodule has on no remote), an open PR, a live session, the current directory, or an agent's home | never |
 
 ## Flags for starting a session
 
@@ -1006,6 +1006,10 @@ list):
 - Create's progress reads a little differently: `codename:`, `session:` and
   `brief:` lines, and no git chatter.
 - `down --yes` with uncommitted work refuses up front, naming the changes.
+- `down` and `sweep` remove a worktree with submodules (git does that only
+  with `--force`) once yo has checked each submodule: uncommitted changes,
+  or commits on no remote, would go with it, and are refused like the
+  worktree's own, naming the submodule.
 - `sweep` keeps a worktree whose `git status` can't be read.
 - An agent's home in an untrusted repo gets no copied `settings.local.json`
   or `mirror` files.

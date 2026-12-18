@@ -11,8 +11,8 @@ use crate::events::Via;
 use crate::harness::{BgCall, Prep, QuitKeys};
 use crate::ledger::{Entry, Key};
 use crate::runner::{Focused, LaunchSpec, Launched, OwnPane, RunnerKind, Runners, Typed, tty_of};
-use crate::sys::CommandSpec;
-use crate::{Ctx, Error, Result, git};
+use crate::sys::{CommandSpec, Sys};
+use crate::{Ctx, Error, Result, git, submodules};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plan {
@@ -82,7 +82,9 @@ pub enum Action {
     PutRecord(Box<Entry>),
     DropRecord(Key),
     /// `git worktree remove`; `force` only when losing uncommitted work was
-    /// asked for.
+    /// asked for. Without it, one with submodules (which git removes only
+    /// forced) is checked right before, and forced only if nothing in it or
+    /// them would be lost ([`remove_worktree`]).
     RemoveWorktree {
         repo: PathBuf,
         path: PathBuf,
@@ -92,8 +94,9 @@ pub enum Action {
         repo: PathBuf,
     },
     /// Sweep's removal of one worktree: never forced, so git keeps one that
-    /// turned dirty since it was classified; then its record goes, and its
-    /// branch with `delete_branch`.
+    /// turned dirty since it was classified (one with submodules is checked
+    /// the same way first, then forced: [`remove_worktree`]); then its
+    /// record goes, and its branch with `delete_branch`.
     SweepWorktree {
         repo: PathBuf,
         path: PathBuf,
@@ -391,13 +394,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                 let _ = ctx.ledger().drop(k);
             }
             Action::RemoveWorktree { repo, path, force } => {
-                let p = path.to_string_lossy();
-                let mut args = vec!["worktree", "remove"];
-                if *force {
-                    args.push("--force");
-                }
-                args.push(&p);
-                git::git_do(sys, repo, &args)?;
+                remove_worktree(sys, repo, path, *force)?;
             }
             Action::PruneWorktrees { repo } => {
                 let _ = git::git(sys, repo, &["worktree", "prune"]);
@@ -412,8 +409,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, runners: &Runners<'_>, out: &mut dyn Repo
                     .file_name()
                     .map(|f| f.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let p = path.to_string_lossy();
-                if let Err(e) = git::git_do(sys, repo, &["worktree", "remove", &p])
+                if let Err(e) = remove_worktree(sys, repo, path, false)
                     && path.is_dir()
                 {
                     out.note(&Note::Warn(format!("kept {name}: {e}")));
@@ -897,4 +893,41 @@ fn mirror(sys: &dyn crate::sys::Sys, from: &Path, to: &Path, files: &[String]) -
         }
     }
     notes
+}
+
+/// `git worktree remove` of `path`, forced when `force` (losing its work was
+/// asked for). Unforced, git refuses one with uncommitted changes, which
+/// keeps one that turned dirty since it was planned; but it refuses one with
+/// submodules too, dirty or not. So for that one yo checks, here, right
+/// before, what git would and what forcing would lose besides (its
+/// submodules' changes and commits on no remote), refuses naming it, and
+/// forces only when there's none.
+fn remove_worktree(sys: &dyn Sys, repo: &Path, path: &Path, force: bool) -> Result<()> {
+    let p = path.to_string_lossy();
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    } else {
+        let subs = submodules::check(sys, path);
+        if subs.any {
+            // Untracked files whatever config says: forcing deletes them.
+            let mut lost = git::git_lines(
+                sys,
+                path,
+                &["status", "--porcelain", "--untracked-files=normal"],
+            )
+            .unwrap_or_else(|| vec!["couldn't read its status".into()]);
+            lost.extend(subs.work);
+            if !lost.is_empty() {
+                let lines: String = lost.iter().map(|l| format!("\n    {l}")).collect();
+                return Err(Error::Failed(format!(
+                    "{} has submodules, so removing it means forcing, and that would lose:{lines}",
+                    path.display()
+                )));
+            }
+            args.push("--force");
+        }
+    }
+    args.push(&p);
+    git::git_do(sys, repo, &args)
 }
