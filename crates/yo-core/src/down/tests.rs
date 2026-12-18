@@ -428,7 +428,7 @@ fn a_worktree_with_a_submodule_against_real_git() {
     run(&clone, &["push", "-q", "origin", "HEAD:main"]);
     add_submodule(&home, &clone);
     let wt = |n: &str| home.join("src/api-worktrees").join(n);
-    for n in ["clean", "hidden", "commit", "deinit", "late"] {
+    for n in ["clean", "hidden", "commit", "deinit", "untracked", "late"] {
         run(
             &clone,
             &[
@@ -474,6 +474,14 @@ fn a_worktree_with_a_submodule_against_real_git() {
     for n in ["commit", "deinit"] {
         assert_eq!(run(&wt(n), &["status", "--porcelain"]), "");
     }
+    // An untracked file the worktree's own status hides: planning (with
+    // git's status) doesn't see it, so the check right before forcing must.
+    run(
+        &wt("untracked"),
+        &["config", "--worktree", "status.showUntrackedFiles", "no"],
+    );
+    fs::write(wt("untracked").join("top"), "x").unwrap();
+    assert_eq!(run(&wt("untracked"), &["status", "--porcelain"]), "");
 
     let cfg = home.join("c.json");
     fs::write(
@@ -521,6 +529,13 @@ fn a_worktree_with_a_submodule_against_real_git() {
     let (_, plan) = plan_down(&ctx, &Runners::dry(), &wt("commit"), discard).unwrap();
     execute(&ctx, &plan, &Runners::dry(), &mut Said(Vec::new())).unwrap();
     assert!(!wt("commit").exists());
+
+    let (_, plan) = plan_down(&ctx, &Runners::dry(), &wt("untracked"), yes).unwrap();
+    let err = execute(&ctx, &plan, &Runners::dry(), &mut Said(Vec::new()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("?? top"), "{err}");
+    assert!(wt("untracked").join("top").is_file());
 
     // Clean when planned, a change in the submodule by the time it runs:
     // kept, and said why.
