@@ -75,11 +75,16 @@ fn checked_out(sys: &dyn Sys, dir: &Path, parent: &str, s: &mut Submodules) {
         }
         s.any = true;
         let name = under(parent, p);
-        // `none`: whatever .gitmodules or config say to ignore.
+        // Whatever .gitmodules or config say to ignore or not show.
         match git::git_lines(
             sys,
             &sm,
-            &["status", "--porcelain", "--ignore-submodules=none"],
+            &[
+                "status",
+                "--porcelain",
+                "--ignore-submodules=none",
+                "--untracked-files=normal",
+            ],
         ) {
             Some(lines) => s.work.extend(lines.iter().map(|l| format!("{name}: {l}"))),
             None => s.work.push(format!("{name}: couldn't read its status")),

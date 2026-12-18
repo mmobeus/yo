@@ -428,7 +428,7 @@ fn a_worktree_with_a_submodule_against_real_git() {
     run(&clone, &["push", "-q", "origin", "HEAD:main"]);
     add_submodule(&home, &clone);
     let wt = |n: &str| home.join("src/api-worktrees").join(n);
-    for n in ["clean", "hidden", "commit", "late"] {
+    for n in ["clean", "hidden", "commit", "deinit", "late"] {
         run(
             &clone,
             &[
@@ -443,16 +443,37 @@ fn a_worktree_with_a_submodule_against_real_git() {
         );
         run_sub(&wt(n), &["submodule", "update", "-q", "--init"]);
     }
-    // A change git's own status of the worktree doesn't show.
-    run(&wt("hidden"), &["config", "submodule.sub.ignore", "dirty"]);
+    // A change git's own status of the worktree doesn't show (config for
+    // that worktree alone), and the submodule's own status hides untracked
+    // files.
+    run(&clone, &["config", "extensions.worktreeConfig", "true"]);
+    run(
+        &wt("hidden"),
+        &["config", "--worktree", "submodule.sub.ignore", "dirty"],
+    );
+    run(
+        &wt("hidden").join("sub"),
+        &["config", "status.showUntrackedFiles", "no"],
+    );
     fs::write(wt("hidden").join("sub/f"), "x").unwrap();
     assert_eq!(run(&wt("hidden"), &["status", "--porcelain"]), "");
-    // A commit only the submodule's repository, under the worktree's git
-    // dir, has.
-    run(
-        &wt("commit").join("sub"),
-        &["commit", "-q", "--allow-empty", "-m", "c"],
+    assert_eq!(
+        run(&wt("hidden").join("sub"), &["status", "--porcelain"]),
+        ""
     );
+    // A commit only the submodule's repository, under the worktree's git
+    // dir, has: left behind, as `git submodule update` would, so the
+    // worktree's own status is clean; and the same in a submodule no longer
+    // checked out.
+    for n in ["commit", "deinit"] {
+        let sub = wt(n).join("sub");
+        run(&sub, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        run(&sub, &["checkout", "-q", "HEAD~1"]);
+    }
+    run(&wt("deinit"), &["submodule", "deinit", "-q", "sub"]);
+    for n in ["commit", "deinit"] {
+        assert_eq!(run(&wt(n), &["status", "--porcelain"]), "");
+    }
 
     let cfg = home.join("c.json");
     fs::write(
@@ -484,8 +505,14 @@ fn a_worktree_with_a_submodule_against_real_git() {
     // Work only in the submodule: refused with --yes, naming it.
     let m = refused(plan_down(&ctx, &Runners::dry(), &wt("hidden"), yes));
     assert!(m.contains("\n        sub: ?? f\n"), "{m}");
-    let m = refused(plan_down(&ctx, &Runners::dry(), &wt("commit"), yes));
-    assert!(m.contains("\n        sub: 1 commit on no remote\n"), "{m}");
+    // The submodule's commit is all there is to lose.
+    for n in ["commit", "deinit"] {
+        let m = refused(plan_down(&ctx, &Runners::dry(), &wt(n), yes));
+        assert!(
+            m.contains("lost:\n        sub: 1 commit on no remote\n    Commit"),
+            "{n}: {m}"
+        );
+    }
     // --discard loses it, as asked.
     let discard = DownOpts {
         yes: true,

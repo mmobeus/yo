@@ -910,8 +910,13 @@ fn remove_worktree(sys: &dyn Sys, repo: &Path, path: &Path, force: bool) -> Resu
     } else {
         let subs = submodules::check(sys, path);
         if subs.any {
-            let mut lost = git::git_lines(sys, path, &["status", "--porcelain"])
-                .unwrap_or_else(|| vec!["couldn't read its status".into()]);
+            // Untracked files whatever config says: forcing deletes them.
+            let mut lost = git::git_lines(
+                sys,
+                path,
+                &["status", "--porcelain", "--untracked-files=normal"],
+            )
+            .unwrap_or_else(|| vec!["couldn't read its status".into()]);
             lost.extend(subs.work);
             if !lost.is_empty() {
                 let lines: String = lost.iter().map(|l| format!("\n    {l}")).collect();
