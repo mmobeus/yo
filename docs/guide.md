@@ -79,7 +79,8 @@ yo down
 ```
 
 It warns about anything uncommitted or unpushed, removes the worktree (the
-branch is kept), and closes the tab. If claude is still running in the tab
+branch is kept; a submodule's repository goes with it, so its uncommitted
+changes and commits on no remote are warned about too), and closes the tab. If claude is still running in the tab
 (you ran `yo down` in the CLI shell), it ends claude first, and says so
 before you confirm: closing a tab while it shows CLI would leave claude
 running with no tab. A session running in another tab is left alone.
@@ -344,7 +345,8 @@ yo sweep            # dry run: shows what's merged, unmerged, or still in use
 yo sweep --apply    # remove the merged ones (branches kept)
 ```
 
-It never removes a worktree with uncommitted changes, an open PR, or a
+It never removes a worktree with uncommitted changes (in it or in a
+submodule), an open PR, or a
 session that's running or would be resumed. `yo forget <name>` drops a session
 from yo's records without touching its directory.
 

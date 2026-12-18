@@ -86,3 +86,34 @@ impl Report for Said {
     fn doing(&mut self, _: &Action) {}
     fn launched(&mut self, _: &LaunchSpec, _: &Launched) {}
 }
+
+/// `git -c protocol.file.allow=always -C dir args...`: git refuses a
+/// submodule from a local path otherwise.
+pub(crate) fn run_sub(dir: &Path, args: &[&str]) -> String {
+    let mut all = vec!["-c", "protocol.file.allow=always"];
+    all.extend_from_slice(args);
+    run(dir, &all)
+}
+
+/// A repo with one commit, on its own bare origin under `home`, added to
+/// `clone` as submodule `sub`, committed and pushed to `clone`'s origin's
+/// `main`.
+pub(crate) fn add_submodule(home: &Path, clone: &Path) {
+    let origin = home.join("sub.git");
+    let src = home.join("sub-src");
+    std::fs::create_dir_all(&src).unwrap();
+    run(home, &["init", "-q", "--bare", &origin.to_string_lossy()]);
+    run(&src, &["init", "-q"]);
+    run(&src, &["commit", "-q", "--allow-empty", "-m", "s"]);
+    run(
+        &src,
+        &["push", "-q", &origin.to_string_lossy(), "HEAD:main"],
+    );
+    run_sub(
+        clone,
+        &["submodule", "add", "-q", &origin.to_string_lossy(), "sub"],
+    );
+    run(clone, &["commit", "-q", "-m", "sub"]);
+    run(clone, &["push", "-q", "origin", "HEAD:main"]);
+    run(clone, &["fetch", "-q", "origin"]);
+}

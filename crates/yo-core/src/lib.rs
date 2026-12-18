@@ -45,6 +45,7 @@ pub mod session;
 pub mod setup;
 mod sock;
 pub mod status;
+pub mod submodules;
 pub mod sweep;
 pub mod sys;
 pub mod ws;
